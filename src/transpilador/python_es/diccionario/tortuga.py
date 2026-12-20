@@ -11,13 +11,14 @@ frase. Si el color está en una variable, se cambia al ejecutar
 
 from __future__ import annotations
 
+import ast
 import keyword
 import re
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 from ...normalizar import normalizar
 from ..formas import definir_macros_py
-from ..lexico import NUMERO, PALABRA, TEXTO, nombre_python
+from ..lexico import NUMERO, PALABRA, SIMBOLO, TEXTO, nombre_python
 from ..nodos import Nodo, Resultado, nombre
 from . import Entrada
 from . import macros  # noqa: F401  (los sinónimos compartidos: <mostrar>...)
@@ -29,6 +30,20 @@ Valores = Dict[str, Any]
 #: Todas las entradas usan el módulo de la tortuga (se importa solo).
 TORTUGA = ("turtle",)
 
+#: «avanza 100 sin pintar»: moverse con el lápiz levantado solo esa vez.
+_FRASES_SIN_PINTAR = [
+    "sin pintar", "sin dibujar", "sin trazar", "sin dejar rastro", "sin rastro", "sin dejar raya",
+    "sin pintar nada", "con el lapiz levantado", "con el lapiz arriba", "con el lapiz subido",
+]
+_ARTICULOS = frozenset("el la los las lo un una unos unas".split())
+_SIN_PINTAR = tuple(
+    sorted(
+        {tuple(w for w in normalizar(f).split() if w not in _ARTICULOS) for f in _FRASES_SIN_PINTAR},
+        key=len,
+        reverse=True,
+    )
+)
+
 definir_macros_py(
     {
         "tortuga_avanzar": [
@@ -37,7 +52,7 @@ definir_macros_py(
         ],
         "tortuga_retroceder": ["retrocede", "retroceder", "retroceda", "recula", "recular", "recule"],
         "tortuga_girar": [
-            "gira", "girar", "gire", "giro", "tuerce", "torcer", "tuerza", "dobla", "doblar", "doble",
+            "gira", "girar", "gire", "giro", "tuerce", "torcer", "tuerza", "dobla", "doblar",
             "voltea", "voltear", "rota", "rotar", "rote",
         ],
         "tortuga_ir": [
@@ -48,7 +63,7 @@ definir_macros_py(
         "tortuga_dibujar": ["dibuja", "dibujar", "dibuje", "haz", "hacer", "traza", "trazar", "trace", "pinta", "pintar"],
         "tortuga_pasos": ["pasos", "paso", "puntos", "pixeles", "pixel", "px", "unidades", "unidad"],
         "tortuga_grados": ["grados", "grado"],
-        "tortuga_lapiz": ["lapiz", "pincel", "boli", "boligrafo", "rotulador"],
+        "tortuga_lapiz": ["lapiz", "pincel", "pluma", "boli", "boligrafo", "rotulador"],
         "tortuga_adelante": [
             "hacia adelante", "adelante", "para adelante", "hacia delante", "para delante", "al frente",
             "hacia el frente", "recto", "todo recto",
@@ -58,6 +73,7 @@ definir_macros_py(
             "pulse", "pulses", "pulsen", "se pulse", "presione", "presiones", "presionen", "se presione",
             "toque", "toques", "toquen", "se toque", "aprieten", "aprietes", "apriete",
         ],
+        "tortuga_sin_pintar": _FRASES_SIN_PINTAR,
         "tortuga_clic": [
             "hagan clic", "haga clic", "hagas clic", "se haga clic", "hagan click", "haga click", "hagas click",
             "pinchen", "pinche", "pinches", "cliquen", "clique",
@@ -122,6 +138,35 @@ COLORES: Dict[str, str] = {
     "naranja oscuro": "darkorange",
     "morado oscuro": "darkviolet",
     "violeta oscuro": "darkviolet",
+    "rojo claro": "lightcoral",
+    "rojo vivo": "red",
+    "marron claro": "chocolate",
+    "marron oscuro": "saddlebrown",
+    "naranja claro": "lightsalmon",
+    "morado claro": "mediumpurple",
+    "amarillo oscuro": "goldenrod",
+    "rosa oscuro": "deeppink",
+    "cian claro": "lightcyan",
+    "cian oscuro": "darkcyan",
+    "turquesa oscuro": "darkturquoise",
+    "azul real": "royalblue",
+    "azul acero": "steelblue",
+    "azul turquesa": "turquoise",
+    "azul celeste": "skyblue",
+    "verde oliva": "olivedrab",
+    "oliva": "olivedrab",
+    "verde agua": "aquamarine",
+    "aguamarina": "aquamarine",
+    "verde azulado": "darkcyan",
+    "verde bosque": "forestgreen",
+    "verde botella": "darkgreen",
+    "verde mar": "seagreen",
+    "tomate": "tomato",
+    "chocolate": "chocolate",
+    "marfil": "ivory",
+    "anil": "#4b0082",
+    "indigo": "#4b0082",
+    "carmesi": "#dc143c",
 }
 
 _PALABRAS_COLOR = frozenset(p for clave in COLORES for p in clave.split()) | {"claro", "oscuro"}
@@ -175,6 +220,12 @@ def nombre_color(texto: str) -> Optional[str]:
 
 #: Palabras que no pueden empezar una cantidad («anda a x» no es avanzar «a por x»).
 _NO_EMPIEZA_CANTIDAD = frozenset("a al hasta hacia de del en por con para sin y e o".split())
+#: Medidas que se usan mucho como nombre de variable aunque el diccionario las
+#: conozca: «avanza lado» avanza lo que valga «lado» (aunque todavía no exista).
+_MEDIDAS = frozenset(
+    "lado lados radio diametro tamano largo ancho alto altura anchura distancia angulo giro vueltas "
+    "longitud medida grosor velocidad paso".split()
+)
 
 
 def _saltar(p: Any, i: int, j: int, palabras: FrozenSet[str]) -> int:
@@ -205,7 +256,9 @@ def _cantidad(n: Optional[Nodo], p: Any, variable: bool = True) -> Optional[Nodo
         if not variable or n.fin - n.inicio != 1 or len(n.desconocidas) != 1:
             return None
         t = p.t[n.inicio]
-        if t.tipo != PALABRA or t.clave in p.dic.palabras or t.clave in p.dic.claves_sentencia:
+        if t.tipo != PALABRA:
+            return None
+        if t.clave not in _MEDIDAS and (t.clave in p.dic.palabras or t.clave in p.dic.claves_sentencia):
             return None
         if t.original[:1].isupper():
             return None  # un nombre propio es un texto, no una cantidad
@@ -237,15 +290,46 @@ def _negativo(n: Nodo, p: Any) -> str:
     return "-" + p.envolver(n)
 
 
+def _numeros_sueltos(p: Any, i: int, j: int) -> Optional[List[float]]:
+    """«255, 128, 0» o «255 128 0»: solo números, separados por comas o espacios."""
+    valores: List[float] = []
+    tras_numero = False
+    for t in p.t[i:j]:
+        if t.tipo == SIMBOLO and t.clave == "," and tras_numero:
+            tras_numero = False
+            continue
+        if t.tipo != NUMERO:
+            return None
+        try:
+            valores.append(float(t.clave))
+        except ValueError:
+            return None
+        tras_numero = True
+    return valores if valores and tras_numero else None
+
+
+def _rgb(numeros: Sequence[float]) -> str:
+    """Tres números de color. De 0 a 255 (lo normal en los programas de dibujo) se
+    pasan a la escala de 0 a 1, que es la que usa la ventana de dibujo."""
+    if any(c > 1 for c in numeros):
+        partes: List[Any] = [round(max(0.0, min(1.0, c / 255)), 4) for c in numeros]
+    else:
+        partes = [int(c) if c == int(c) else c for c in numeros]
+    return "(%s)" % ", ".join(repr(c) for c in partes)
+
+
 def _codigo_color(p: Any, i: int, j: int) -> Optional[Tuple[str, FrozenSet[str]]]:
     """El código de un color dicho en las piezas ``i..j`` (y lo que hay que importar)."""
-    i = _saltar(p, i, j, _ANTES_DE_COLOR)
+    i = _saltar(p, i, j, _ANTES_DE_COLOR | {"rgb"})
     if i >= j:
         return None
     piezas = p.t[i:j]
     if len(piezas) == 1 and piezas[0].tipo == TEXTO:
         contenido = piezas[0].clave.strip()
         return repr(nombre_color(contenido) or contenido), frozenset()
+    numeros = _numeros_sueltos(p, i, j)
+    if numeros is not None:
+        return (_rgb(numeros), frozenset()) if len(numeros) == 3 else None
     claves = _claves(p, i, j)
     if claves is not None:
         ingles = _color_de_palabras(claves)
@@ -263,7 +347,16 @@ def _codigo_color(p: Any, i: int, j: int) -> Optional[Tuple[str, FrozenSet[str]]
     if n.tipo in ("int", "float", "bool", "none", "dict", "set", "func", "clase", "modulo", "range"):
         return None
     if n.tipo == "tuple":
-        return n.codigo, n.importa
+        try:
+            valor = ast.literal_eval(n.codigo)
+        except (ValueError, SyntaxError):
+            valor = None
+        if (
+            isinstance(valor, tuple)
+            and len(valor) == 3
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in valor)
+        ):
+            return _rgb(valor), n.importa
     return "_es.tortuga_color(%s)" % n.codigo, n.importa
 
 
@@ -290,8 +383,56 @@ def _primera_palabra(p: Any) -> str:
     return p.t[inicio].clave if 0 <= inicio < len(p.t) else ""
 
 
+def _claves_orden(p: Any) -> List[str]:
+    """Las palabras (y los «=») de la orden que se está traduciendo."""
+    inicio, fin = p.actual
+    return [t.clave for t in p.t[inicio:fin] if t.tipo == PALABRA or t.clave == "="]
+
+
 def _es_variable(p: Any, palabra: str) -> bool:
     return p.sim.buscar(palabra) is not None
+
+
+def _es_funcion_propia(p: Any, palabra: str) -> Optional[str]:
+    """El nombre real si ``palabra`` es una función que ha creado la persona («cuadrado»)."""
+    encontrado = p.sim.buscar(palabra)
+    if encontrado is not None and encontrado[1] in ("func", "clase"):
+        return encontrado[0]
+    return None
+
+
+def _tortuga_en_uso(p: Any) -> bool:
+    """True si el programa (o la sesión) ya ha usado la tortuga antes de esta orden."""
+    encontrado = p.sim.buscar("turtle")
+    return encontrado is not None and encontrado[1] == "modulo"
+
+
+#: Verbos con los que también se guarda un valor en una variable («pon x a 5»).
+_VERBOS_GUARDAR = frozenset("pon poner cambia cambiar asigna asignar establece fija fijar deja dejar".split())
+_CONECTORES_GUARDAR = frozenset(["a", "al", "como", "="])
+#: Palabras que dejan claro que se habla del dibujo («la velocidad de la tortuga»).
+_PALABRAS_DE_DIBUJO = frozenset(
+    "tortuga lapiz pincel pluma boli boligrafo rotulador dibujo ventana pantalla lienzo trazo linea raya".split()
+)
+
+
+def _para_la_tortuga(p: Any, sujeto: str) -> bool:
+    """False si la orden se entiende mejor como guardar un valor en la variable ``sujeto``.
+
+    «pon la velocidad a 5» también es guardar 5 en «velocidad». Es de la
+    tortuga si se nombra el dibujo («de la tortuga», «del lápiz»...) o si el
+    programa ya usa la tortuga; nunca si ``sujeto`` ya es una variable.
+    """
+    claves = _claves_orden(p)
+    if not claves or claves[0] not in _VERBOS_GUARDAR:
+        return True
+    if not any(c in _CONECTORES_GUARDAR for c in claves[1:]):
+        return True  # «pon el color rojo»: así no se guarda nada
+    if any(c in _PALABRAS_DE_DIBUJO for c in claves[1:]):
+        return True
+    if _es_variable(p, sujeto):
+        return False
+    return _tortuga_en_uso(p)
 
 
 def _con_importa(codigo: str, importa: FrozenSet[str]) -> Any:
@@ -303,27 +444,65 @@ def _con_importa(codigo: str, importa: FrozenSet[str]) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _orden(metodo: str, defecto: Optional[str] = None):
-    """``turtle.metodo(n)``; sin cantidad, ``defecto`` (o no encaja)."""
+def _inicio_sin_pintar(p: Any, i: int, j: int) -> Optional[int]:
+    """Dónde empieza el «sin pintar» (o «con el lápiz levantado»...) del final de ``i..j``."""
+    piezas = [(k, p.t[k].clave) for k in range(i, j) if not (p.t[k].tipo == PALABRA and p.t[k].clave in _ARTICULOS)]
+    for frase in _SIN_PINTAR:
+        cola = piezas[-len(frase):]
+        if len(cola) == len(frase) and all(p.t[k].tipo == PALABRA for k, _ in cola):
+            if tuple(c for _, c in cola) == frase:
+                return cola[0][0]
+    return None
+
+
+def _sin_pintar(p: Any) -> bool:
+    """True si la orden acaba en «sin pintar» (o «con el lápiz levantado»...)."""
+    inicio, fin = p.actual
+    return _inicio_sin_pintar(p, inicio, fin) is not None
+
+
+def _quitar_sin_pintar(p: Any, i: int, j: int) -> int:
+    """El final de ``i..j`` sin el «sin pintar» de detrás (si lo tiene)."""
+    k = _inicio_sin_pintar(p, i, j)
+    return k if k is not None and k > i else j
+
+
+def _moverse(p: Any, orden: str) -> str:
+    """La orden de moverse; con «sin pintar», con el lápiz levantado solo para ese
+    movimiento (después, el lápiz queda como estaba)."""
+    if not _sin_pintar(p):
+        return orden
+    return "_pintaba = turtle.isdown()\nturtle.penup()\n%s\nif _pintaba:\n    turtle.pendown()" % orden
+
+
+def _orden(metodo: str, defecto: Optional[str] = None, moverse: bool = False):
+    """``turtle.metodo(n)``; sin cantidad, ``defecto`` (o no encaja).
+
+    Con ``moverse``, entiende también «... sin pintar».
+    """
 
     def codigo(v: Valores, p: Any) -> Optional[str]:
         if "n" not in v:
-            return None if defecto is None else "turtle.%s(%s)" % (metodo, defecto)
-        n = _cantidad(v["n"], p)
-        if n is None:
-            return None
-        return "turtle.%s(%s)" % (metodo, n.codigo)
+            if defecto is None:
+                return None
+            orden = "turtle.%s(%s)" % (metodo, defecto)
+        else:
+            n = _cantidad(v["n"], p)
+            if n is None:
+                return None
+            orden = "turtle.%s(%s)" % (metodo, n.codigo)
+        return _moverse(p, orden) if moverse else orden
 
     return codigo
 
 
-def _poner_color(metodo: str, sujeto: str = "", cuantos: int = 1):
+def _poner_color(metodo: str, sujeto: str = "color", cuantos: int = 1):
     """``turtle.color('red')``: el color dicho en español (o el de una variable)."""
 
     def codigo(v: Valores, p: Any) -> Any:
         c: Nodo = v["c"]
-        if sujeto and _primera_palabra(p) in ("pon", "poner", "cambia", "cambiar") and _es_variable(p, sujeto):
-            return None  # «pon color a rojo» con una variable «color»: es guardar un valor
+        if not _para_la_tortuga(p, sujeto):
+            return None  # «cambia el color a rojo» sin dibujo: es guardar un valor en «color»
         leidos = _colores(p, c.inicio, c.fin, cuantos)
         if leidos is None:
             return None
@@ -344,7 +523,7 @@ _ANTES_DE_VELOCIDAD = frozenset("de del la el tortuga dibujo".split())
 
 
 def _velocidad(v: Valores, p: Any) -> Optional[str]:
-    if _primera_palabra(p) in ("pon", "poner", "cambia", "cambiar") and _es_variable(p, "velocidad"):
+    if not _para_la_tortuga(p, "velocidad"):
         return None
     c: Nodo = v["v"]
     i = _saltar(p, c.inicio, c.fin, _ANTES_DE_VELOCIDAD)
@@ -366,7 +545,7 @@ _ANTES_DE_GROSOR = frozenset("de del el la lapiz pincel linea trazo raya".split(
 def _grosor(v: Valores, p: Any) -> Optional[str]:
     if "g" not in v:
         return _grosor_palabra(p)
-    if _primera_palabra(p) in ("pon", "poner", "cambia", "cambiar") and _es_variable(p, "grosor"):
+    if not _para_la_tortuga(p, "grosor"):
         return None
     c: Nodo = v["g"]
     i = _saltar(p, c.inicio, c.fin, _ANTES_DE_GROSOR)
@@ -387,7 +566,7 @@ def _grosor_palabra(p: Any) -> Optional[str]:
     return "turtle.pensize(%d)" % _GROSORES[claves] if claves in _GROSORES else None
 
 
-_ANTES_DE_RADIO = frozenset("de del radio con el un una tamaño".split())
+_ANTES_DE_RADIO = frozenset("de del radio con el un una tamano".split())
 _ANTES_DE_LADO = frozenset("a al hacia por la el mano su".split())
 
 
@@ -438,7 +617,7 @@ def _arco(grados: Optional[str]):
     return codigo
 
 
-_ANTES_DE_TAMANO = frozenset("de del tamaño un una el la".split())
+_ANTES_DE_TAMANO = frozenset("de del tamano un una el la".split())
 
 
 def _punto(v: Valores, p: Any) -> Any:
@@ -484,28 +663,89 @@ def _coma_decimal(n: Nodo, p: Any) -> Optional[Tuple[str, str]]:
     return str(int(m.group(1))), str(int(m.group(2)))
 
 
+#: Palabras que se saltan delante de un punto: «al punto 100, 50», «a la posición x, y».
+_ANTES_DE_PUNTO = frozenset("el la un una punto posicion coordenadas coordenada sitio lugar".split())
+
+
+def _dos_numeros(p: Any, i: int, j: int) -> Optional[Tuple[str, str]]:
+    """«100 50» o «-100 -20»: dos números seguidos, sin coma."""
+    numeros: List[str] = []
+    k = i
+    while k < j:
+        signo = ""
+        if p.t[k].tipo == SIMBOLO and p.t[k].clave == "-" and k + 1 < j:
+            signo = "-"
+            k += 1
+        if p.t[k].tipo != NUMERO:
+            return None
+        numeros.append(signo + p.t[k].clave)
+        k += 1
+    if len(numeros) != 2:
+        return None
+    return numeros[0], numeros[1]
+
+
+def _argumentos_punto(p: Any, i: int, j: int) -> Optional[List[str]]:
+    """Un punto dicho en ``i..j``: «100, 50», «100 50», «100 y 50», «0,0» o una
+    variable que guarda el punto. Devuelve ``[x, y]`` o ``[punto]``."""
+    i = _saltar(p, i, j, _ANTES_DE_PUNTO)
+    if i >= j:
+        return None
+    for k in range(i + 1, j - 1):
+        t = p.t[k]
+        if (t.tipo == SIMBOLO and t.clave == ",") or (t.tipo == PALABRA and t.clave in ("y", "e")):
+            x = _cantidad_en(p, i, k)
+            y = _cantidad_en(p, k + 1, j)
+            if x is not None and y is not None:
+                return [x.codigo, y.codigo]
+    dos = _dos_numeros(p, i, j)
+    if dos is not None:
+        return list(dos)
+    q = p.expresion_completa(i, j)
+    if q is None:
+        return None
+    partes = _coma_decimal(q, p)
+    if partes is not None:
+        return list(partes)
+    if q.desconocido or q.dudoso or q.desconocidas or q.es_literal:
+        return None
+    if q.tipo in ("int", "float", "str", "bool", "none", "dict", "set", "func", "clase", "modulo", "range"):
+        return None
+    return [q.codigo]
+
+
 def _ir_a(v: Valores, p: Any) -> Optional[str]:
     if "q" not in v:
         x = _cantidad(v["x"], p)
         y = _cantidad(v["y"], p)
         if x is None or y is None:
             return None
-        return "turtle.goto(%s, %s)" % (x.codigo, y.codigo)
+        return _moverse(p, "turtle.goto(%s, %s)" % (x.codigo, y.codigo))
     q: Nodo = v["q"]
-    partes = _coma_decimal(q, p)
-    if partes is not None:
-        return "turtle.goto(%s, %s)" % partes
-    if q.desconocido or q.dudoso or q.es_literal:
+    argumentos = _argumentos_punto(p, q.inicio, _quitar_sin_pintar(p, q.inicio, q.fin))
+    if argumentos is None:
         return None
-    if q.tipo in ("int", "float", "str", "bool", "none", "dict", "set", "func", "clase", "modulo", "range"):
-        return None
-    return "turtle.goto(%s)" % q.codigo
+    return _moverse(p, "turtle.goto(%s)" % ", ".join(argumentos))
+
+
+#: Palabras que pueden ser el sitio al que se vuelve: «vuelve al centro».
+_SITIOS_DE_INICIO = ("centro", "inicio", "origen")
+
+
+def _volver_al_centro(v: Valores, p: Any) -> Optional[str]:
+    claves = _claves_orden(p)
+    sitio = next((c for c in claves if c in _SITIOS_DE_INICIO), "")
+    if sitio and _es_variable(p, sitio):
+        return None  # «ve al centro» con una variable «centro»: es ir a ese punto
+    if sitio == "inicio" and p.sim.bucles and not _tortuga_en_uso(p):
+        return None  # dentro de un bucle, «vuelve al inicio» puede ser pasar a la siguiente vuelta
+    return _moverse(p, "turtle.home()")
 
 
 def _ir_a_un_lado(metodo: str):
     def codigo(v: Valores, p: Any) -> Optional[str]:
         n = _cantidad(v["n"], p)
-        return "turtle.%s(%s)" % (metodo, n.codigo) if n is not None else None
+        return _moverse(p, "turtle.%s(%s)" % (metodo, n.codigo)) if n is not None else None
 
     return codigo
 
@@ -518,15 +758,32 @@ _DIRECCIONES = {
 _ANTES_DE_DIRECCION = frozenset("el la lo a al hacia de del".split())
 
 
+#: «gira hacia arriba» mira hacia arriba; «gira hacia la derecha» es girar 90 grados.
+_VERBOS_GIRAR = frozenset(
+    "gira girar gire giro tuerce torcer tuerza dobla doblar voltea voltear rota rotar rote girate vuelvete".split()
+)
+
+
 def _mirar(v: Valores, p: Any) -> Optional[str]:
     d: Nodo = v["d"]
+    girando = _primera_palabra(p) in _VERBOS_GIRAR
     i = _saltar(p, d.inicio, d.fin, _ANTES_DE_DIRECCION)
     j = d.fin
-    if j > i and p.t[j - 1].clave in ("grados", "grado"):
-        j -= 1
     claves = _claves(p, i, j)
     if claves is not None and len(claves) == 1 and claves[0] in _DIRECCIONES:
+        if girando and claves[0] in ("derecha", "izquierda"):
+            return None
         return "turtle.setheading(%d)" % _DIRECCIONES[claves[0]]
+    if claves in (("centro",), ("origen",)) and not _es_variable(p, claves[0]):
+        return "turtle.setheading(turtle.towards(0, 0))"
+    k = _saltar(p, i, j, _ANTES_DE_PUNTO)
+    punto = _argumentos_punto(p, k, j)
+    if punto is not None and (k > i or len(punto) == 2):
+        return "turtle.setheading(turtle.towards(%s))" % ", ".join(punto)
+    if girando:
+        return None
+    if j > i and p.t[j - 1].clave in ("grados", "grado"):
+        j -= 1
     n = _cantidad_en(p, i, j, variable=False)
     return "turtle.setheading(%s)" % n.codigo if n is not None else None
 
@@ -551,9 +808,12 @@ def _bloque_relleno(v: Valores, p: Any) -> Any:
     return _con_importa("with _es.tortuga_relleno(turtle, %s):" % leido[0], leido[1])
 
 
+_VERBOS_MOSTRAR = frozenset("muestra muestrame mostrar ensena ensename ensenar".split())
+
+
 def _mostrar_tortuga(v: Valores, p: Any) -> Optional[str]:
-    if _es_variable(p, "tortuga"):
-        return None  # «muestra tortuga» con una variable «tortuga»: es enseñar su valor
+    if _primera_palabra(p) in _VERBOS_MOSTRAR and (_es_variable(p, "tortuga") or not _tortuga_en_uso(p)):
+        return None  # «muestra la tortuga» sin dibujo: es enseñar ese texto (o la variable)
     return "turtle.showturtle()"
 
 
@@ -567,7 +827,7 @@ _ANTES_DE_FORMA = frozenset("de del a al en un una el la".split())
 
 
 def _forma(v: Valores, p: Any) -> Optional[str]:
-    if _primera_palabra(p) in ("pon", "poner", "cambia", "cambiar") and _es_variable(p, "forma"):
+    if not _para_la_tortuga(p, "forma"):
         return None
     s: Nodo = v["s"]
     i = _saltar(p, s.inicio, s.fin, _ANTES_DE_FORMA)
@@ -597,7 +857,7 @@ def _escribir(v: Valores, p: Any) -> Optional[str]:
 
 
 def _titulo(v: Valores, p: Any) -> Optional[str]:
-    if _primera_palabra(p) in ("pon", "poner", "cambia", "cambiar") and _es_variable(p, "titulo"):
+    if not _para_la_tortuga(p, "titulo"):
         return None
     t: Nodo = v["t"]
     if t.dudoso:
@@ -763,17 +1023,24 @@ def _estrella(v: Valores, p: Any) -> Optional[str]:
 
 
 def _la_tortuga(v: Valores, p: Any) -> Any:
-    """«La tortuga avanza 100», «tortuga, gira a la derecha»: lo mismo que la orden sola."""
+    """«La tortuga avanza 100», «tortuga, gira a la derecha»: lo mismo que la orden sola.
+
+    También varias seguidas: «la tortuga avanza 100 y gira a la derecha».
+    """
     orden: Nodo = v["orden"]
-    analisis = p.sentencia(orden.inicio, orden.fin)
-    if analisis is None or len(analisis.lista) != 1 or analisis.penalizacion:
+    analisis = p.sentencias(orden.inicio, orden.fin)
+    if analisis is None or not analisis.lista or analisis.penalizacion:
         return None
-    s = analisis.lista[0]
-    if s.clase != "sentencia" or s.entrada is None or not any(s.entrada is e for e in ENTRADAS):
-        return None
-    if s.entrada.codigo is _la_tortuga:
-        return None
-    return Resultado(s.codigo, importa=frozenset(s.importa))
+    codigos: List[str] = []
+    importa: FrozenSet[str] = frozenset()
+    for s in analisis.lista:
+        if s.clase != "sentencia" or s.entrada is None or not any(s.entrada is e for e in ENTRADAS):
+            return None
+        if getattr(s.entrada.codigo, "original", None) is _la_tortuga:
+            return None
+        codigos.append(s.codigo)
+        importa |= frozenset(s.importa)
+    return Resultado("\n".join(codigos), importa=importa)
 
 
 # ---------------------------------------------------------------------------
@@ -794,7 +1061,6 @@ ENTRADAS: List[Entrada] = [
             "da {n} <tortuga_pasos> [<tortuga_adelante>]",
             "(mueve|mover|lleva|llevar|desplaza|desplazar) [a] tortuga {n} [<tortuga_pasos>] [<tortuga_adelante>]",
             "<tortuga_dibujar> [una] (linea|raya|recta) [recta] [de] {n} [<tortuga_pasos>]",
-            "av {n}",
         ],
         codigo=_orden("forward"),
         clase="sentencia",
@@ -818,7 +1084,6 @@ ENTRADAS: List[Entrada] = [
             "da {n} <tortuga_pasos> <tortuga_atras>",
             "<tortuga_atras> {n} [<tortuga_pasos>]",
             "(retrocede|retroceder) {n} [<tortuga_pasos>] <tortuga_atras>",
-            "re {n}",
         ],
         codigo=_orden("backward"),
         clase="sentencia",
@@ -837,7 +1102,7 @@ ENTRADAS: List[Entrada] = [
             "<tortuga_girar> {n} [<tortuga_grados>] [hacia|para|a] derecha",
             "derecha {n} [<tortuga_grados>]",
             "<tortuga_girar> {n} [<tortuga_grados>]",
-            "(gd|giraderecha) {n}",
+            "giraderecha [{n}]",
         ],
         codigo=_orden("right", "90"),
         clase="sentencia",
@@ -858,7 +1123,7 @@ ENTRADAS: List[Entrada] = [
             "<tortuga_girar> [hacia|para|a] izquierda [{n} [<tortuga_grados>]]",
             "<tortuga_girar> {n} [<tortuga_grados>] [hacia|para|a] izquierda",
             "izquierda {n} [<tortuga_grados>]",
-            "(gi|giraizquierda) {n}",
+            "giraizquierda [{n}]",
         ],
         codigo=_orden("left", "90"),
         clase="sentencia",
@@ -905,7 +1170,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="turtle.setx(x)",
         formas=[
-            "(<tortuga_ir>|mueve la tortuga) (en|a lo|por) (horizontal|ancho) (a|al|hasta) {n}",
+            "(<tortuga_ir>|mueve la tortuga) (en|por la) horizontal (a|al|hasta) {n}",
             "(pon|cambia) [la] (x|equis) de [la] tortuga (a|en) {n}",
         ],
         codigo=_ir_a_un_lado("setx"),
@@ -917,7 +1182,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="turtle.sety(y)",
         formas=[
-            "(<tortuga_ir>|mueve la tortuga) (en|a lo|por) (vertical|alto) (a|al|hasta) {n}",
+            "(<tortuga_ir>|mueve la tortuga) (en|por la) vertical (a|al|hasta) {n}",
             "(pon|cambia) [la] (coordenada y|altura) de [la] tortuga (a|en) {n}",
         ],
         codigo=_ir_a_un_lado("sety"),
@@ -929,14 +1194,14 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="turtle.home()",
         formas=[
-            "<tortuga_volver> (al|a) (centro|inicio|origen|principio|casa|salida|punto de partida|punto de inicio)",
+            "<tortuga_volver> (al|a) (centro|inicio|origen)",
             "(colocate|ponte|situate) en el centro",
         ],
         codigo="turtle.home()",
         clase="sentencia",
         importa=TORTUGA,
         descripcion="La tortuga vuelve al centro mirando a la derecha, como al principio",
-        ejemplos=[("vuelve al centro", "turtle.home()"), ("regresa a casa", "turtle.home()")],
+        ejemplos=[("vuelve al centro", "turtle.home()"), ("ve al origen", "turtle.home()")],
     ),
     Entrada(
         python="turtle.setheading(grados)",
@@ -965,7 +1230,7 @@ ENTRADAS: List[Entrada] = [
             "<tortuga_lapiz> (arriba|levantado|fuera|alzado)",
             "(deja|dejar|para|parar) de (pintar|dibujar|trazar)",
             "no (pintes|dibujes|pintar|dibujar|pinte|dibuje)",
-            "(subelapiz|sl)",
+            "subelapiz",
         ],
         codigo="turtle.penup()",
         clase="sentencia",
@@ -980,7 +1245,7 @@ ENTRADAS: List[Entrada] = [
             "<tortuga_lapiz> (abajo|bajado|apoyado)",
             "(empieza|empezar|comienza|comenzar|vuelve|volver) a (pintar|dibujar|trazar)",
             "sigue (pintando|dibujando)",
-            "(bajalapiz|bl)",
+            "bajalapiz",
         ],
         codigo="turtle.pendown()",
         clase="sentencia",
@@ -991,10 +1256,10 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="turtle.pensize(grosor)",
         formas=[
-            "(grosor|ancho|anchura) {g:texto}",
-            "(lapiz|linea|trazo|raya) de (grosor|ancho) {g:texto}",
+            "grosor {g:texto}",
+            "(lapiz|linea|trazo|raya) de grosor {g:texto}",
             "(lapiz|linea|trazo|raya) (fino|fina|delgado|delgada|grueso|gruesa|gordo|gorda|muy grueso|muy gruesa|muy fino|muy fina)",
-            "(pon|poner|cambia|cambiar|usa|usar) [el] (grosor|ancho) [del lapiz|de la linea|del trazo] (a|en|de) {g:texto}",
+            "(pon|poner|cambia|cambiar|usa|usar) [el] grosor [del lapiz|de la linea|del trazo] (a|en|de) {g:texto}",
         ],
         codigo=_grosor,
         clase="sentencia",
@@ -1056,7 +1321,7 @@ ENTRADAS: List[Entrada] = [
             "relleno [de color|de|en] {c:texto}",
             "(pon|poner|cambia|cambiar|usa|usar) [el] (relleno|color de relleno) (de|a|en) {c:texto}",
         ],
-        codigo=_poner_color("fillcolor"),
+        codigo=_poner_color("fillcolor", "relleno"),
         clase="sentencia",
         importa=TORTUGA,
         descripcion="Elige el color con el que se rellenarán las figuras (sin empezar a rellenar todavía)",
@@ -1294,7 +1559,7 @@ ENTRADAS: List[Entrada] = [
             "(escondete|ocultate|desaparece|hazte invisible|vuelvete invisible|se esconde|se oculta)",
             "tortuga invisible",
             "(haz|hacer|pon|poner) invisible [a] [la] tortuga",
-            "(ot|ocultatortuga)",
+            "ocultatortuga",
         ],
         codigo="turtle.hideturtle()",
         clase="sentencia",
@@ -1309,7 +1574,7 @@ ENTRADAS: List[Entrada] = [
             "(aparece|muestrate|hazte visible|vuelvete visible|se muestra)",
             "tortuga visible",
             "(haz|hacer|pon|poner) visible [a] [la] tortuga",
-            "(mt|muestratortuga)",
+            "muestratortuga",
         ],
         codigo=_mostrar_tortuga,
         clase="sentencia",
@@ -1386,7 +1651,7 @@ ENTRADAS: List[Entrada] = [
         python="turtle.clear()",
         formas=[
             "(borra|borrar|limpia|limpiar) [todo] [el|la] (dibujo|pantalla|lienzo|ventana|tablero)",
-            "(borrapantalla|bp)",
+            "borrapantalla",
         ],
         codigo="turtle.clear()",
         clase="sentencia",
@@ -1631,3 +1896,38 @@ ENTRADAS: List[Entrada] = [
         ],
     ),
 ]
+
+
+# ---------------------------------------------------------------------------
+# Cada orden de la tortuga deja apuntado que el programa ya la usa
+# ---------------------------------------------------------------------------
+
+#: Lo que se apunta: el módulo de la tortuga ya está en uso (ver :func:`_tortuga_en_uso`).
+_TORTUGA_EN_USO = ("turtle", "modulo")
+
+
+def _apuntar_tortuga(codigo: Any) -> Any:
+    """Envuelve el código de una orden para que deje apuntada la tortuga.
+
+    Así, «cambia el color a rojo» después de «avanza 100» es de la tortuga
+    (y en un programa que no dibuja, es guardar «rojo» en «color»).
+    """
+
+    def con_tortuga(v: Valores, p: Any) -> Any:
+        r = codigo(v, p) if callable(codigo) else p.rellenar(codigo, v)
+        if r is None:
+            return None
+        if not isinstance(r, Resultado):
+            r = Resultado(r)
+        if _TORTUGA_EN_USO not in r.define:
+            r.define = list(r.define) + [_TORTUGA_EN_USO]
+        return r
+
+    con_tortuga.original = codigo  # type: ignore[attr-defined]
+    return con_tortuga
+
+
+for _entrada in ENTRADAS:
+    if _entrada.clase in ("sentencia", "bloque"):
+        _entrada.codigo = _apuntar_tortuga(_entrada.codigo)
+del _entrada

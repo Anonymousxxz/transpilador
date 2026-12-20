@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from ...normalizar import normalizar
 from ..formas import RELLENO, definir_macros_py
 from ..lexico import NUMERO, PALABRA, SIMBOLO
-from ..nodos import Nodo, Resultado
+from ..nodos import Nodo, Resultado, literal
 from . import ADJETIVO, COMPARACION, POSTFIJO, SUMA, Entrada
 
 CATEGORIA = "Módulos"
@@ -40,6 +40,7 @@ definir_macros_py(
         "modulos_elegir": ["elige", "escoge", "elegir", "escoger", "coge", "coger", "toma", "tomar", "selecciona", "seleccionar"],
         "modulos_tirar": ["tira", "lanza", "tirar", "lanzar", "echa", "echar", "arroja", "arrojar"],
         "modulos_grados": ["grados", "grado", "º"],
+        "modulos_dia": ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"],
         "modulos_radianes": ["radianes", "radian", "rad"],
         "modulos_repetidos": [
             "mas repetidos", "mas repetidas", "mas frecuentes", "mas comunes", "que mas se repiten",
@@ -355,9 +356,19 @@ def _sigue(p: Any, *palabras: str) -> bool:
     return fin < p.n and p.t[fin].tipo == PALABRA and p.t[fin].clave in palabras
 
 
+def _sigue_frase(p: Any, *grupos: Sequence[str]) -> bool:
+    """Lo que va justo detrás de la forma son estas palabras (una de cada grupo, en orden)."""
+    k = p.actual[1]
+    for grupo in grupos:
+        if k >= p.n or p.t[k].tipo != PALABRA or p.t[k].clave not in grupo:
+            return False
+        k += 1
+    return True
+
+
 def _decimal_al_azar(v: Valores, p: Any) -> Optional[Nodo]:
     if "a" not in v:
-        if _sigue(p, "entre", "de", "del", "desde"):
+        if _sigue(p, "entre", "de", "del", "desde") or _sigue_frase(p, ("con",), ("decimales",), ("entre", "de", "del", "desde")):
             # «un número al azar entre 1 y 10» partido por el «y»: no es esto.
             return None
         return p.nodo("random.random()", "float", importa=("random",))
@@ -368,11 +379,34 @@ def _decimal_al_azar(v: Valores, p: Any) -> Optional[Nodo]:
     return p.nodo("random.uniform(%s, %s)" % (a.codigo, b.codigo), "float", [a, b], importa=("random",))
 
 
+def _en_fila(x: Nodo) -> str:
+    """El código de una colección que el azar puede recorrer por posiciones.
+
+    ``random.choice`` y compañía no aceptan conjuntos ni diccionarios: se
+    convierten en lista (de un diccionario salen sus claves).
+    """
+    if x.tipo in ("set", "dict"):
+        return "list(%s)" % x.codigo
+    return x.codigo
+
+
 def _elegir(v: Valores, p: Any) -> Optional[Nodo]:
     x: Nodo = v["x"]
     if not _es_coleccion(x) or (x.es_literal and x.tipo != "str"):
         return None
-    return p.nodo("random.choice(%s)" % x.codigo, None, [x], importa=("random",))
+    return p.nodo("random.choice(%s)" % _en_fila(x), None, [x], importa=("random",))
+
+
+def _elegir_suelto(v: Valores, p: Any) -> Optional[Nodo]:
+    """«elige lista», «coge frutas»: solo con el nombre de una lista (o una lista escrita).
+
+    «coge el primero de lista» es coger ese elemento, no uno al azar.
+    """
+    x: Nodo = v["x"]
+    escrita = (x.es_literal and x.tipo == "str") or (x.tipo == "list" and x.codigo.startswith("["))
+    if not (x.nombre_simple and x.codigo == x.nombre_simple) and not escrita:
+        return None
+    return _elegir(v, p)
 
 
 def _elegir_entre(v: Valores, p: Any) -> Optional[Nodo]:
@@ -385,7 +419,8 @@ def _elegir_entre(v: Valores, p: Any) -> Optional[Nodo]:
     lista = "[%s]" % ", ".join(e.codigo for e in elementos)
     nodo = p.nodo("random.choice(%s)" % lista, None, elementos, importa=("random",))
     # Las palabras sueltas son las opciones (textos a propósito): no cuentan como desconocidas.
-    return nodo.con(desconocidas=())
+    dudoso = any(e.dudoso and not e.desconocido for e in elementos)
+    return nodo.con(desconocidas=(), dudoso=dudoso)
 
 
 def _letra_al_azar(v: Valores, p: Any) -> Optional[Nodo]:
@@ -394,7 +429,7 @@ def _letra_al_azar(v: Valores, p: Any) -> Optional[Nodo]:
     x: Nodo = v["x"]
     if not _es_coleccion(x):
         return None
-    return p.nodo("random.choice(%s)" % x.codigo, "str" if x.tipo == "str" else None, [x], importa=("random",))
+    return p.nodo("random.choice(%s)" % _en_fila(x), "str" if x.tipo == "str" else None, [x], importa=("random",))
 
 
 def _palabra_al_azar(v: Valores, p: Any) -> Optional[Nodo]:
@@ -403,7 +438,7 @@ def _palabra_al_azar(v: Valores, p: Any) -> Optional[Nodo]:
         return None
     if x.tipo == "str":
         return p.nodo("random.choice(%s.split())" % p.envolver(x), "str", [x], importa=("random",))
-    return p.nodo("random.choice(%s)" % x.codigo, None, [x], importa=("random",))
+    return p.nodo("random.choice(%s)" % _en_fila(x), None, [x], importa=("random",))
 
 
 def _muestra(v: Valores, p: Any) -> Optional[Nodo]:
@@ -412,7 +447,7 @@ def _muestra(v: Valores, p: Any) -> Optional[Nodo]:
     lista: Nodo = v["l"]
     if not _es_numero(n) or not _es_coleccion(lista) or (lista.es_literal and lista.tipo != "str"):
         return None
-    return p.nodo("random.sample(%s, %s)" % (lista.codigo, n.codigo), "list", [lista, n], importa=("random",))
+    return p.nodo("random.sample(%s, %s)" % (_en_fila(lista), n.codigo), "list", [lista, n], importa=("random",))
 
 
 def _con_repeticion(v: Valores, p: Any) -> Optional[Nodo]:
@@ -421,7 +456,7 @@ def _con_repeticion(v: Valores, p: Any) -> Optional[Nodo]:
     lista: Nodo = v["l"]
     if not _es_numero(n) or not _es_coleccion(lista) or (lista.es_literal and lista.tipo != "str"):
         return None
-    return p.nodo("random.choices(%s, k=%s)" % (lista.codigo, n.codigo), "list", [lista, n], importa=("random",))
+    return p.nodo("random.choices(%s, k=%s)" % (_en_fila(lista), n.codigo), "list", [lista, n], importa=("random",))
 
 
 def _barajado(v: Valores, p: Any) -> Optional[Nodo]:
@@ -429,7 +464,7 @@ def _barajado(v: Valores, p: Any) -> Optional[Nodo]:
     x: Nodo = v["x"]
     if not _es_coleccion(x) or x.es_literal:
         return None
-    return p.nodo("random.sample(%s, len(%s))" % (x.codigo, x.codigo), "list", [x], importa=("random",))
+    return p.nodo("random.sample(%s, len(%s))" % (_en_fila(x), x.codigo), "list", [x], importa=("random",))
 
 
 def _barajar(v: Valores, p: Any) -> Optional[Resultado]:
@@ -481,7 +516,32 @@ def _hora(v: Valores, p: Any) -> Nodo:
     return p.nodo("time.strftime('%H:%M:%S')", "str", importa=("time",))
 
 
-_PALABRAS_INICIO = ("inicio", "principio", "comienzo", "empiezo", "arranque", "programa", "el inicio")
+def _hora_comparada(operador: str):
+    """«son más de las 8» → ``datetime.datetime.now().hour >= 8`` (las horas van de 0 a 23)."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        if "a" in v:
+            a: Nodo = v["a"]
+            b: Nodo = v["b"]
+            if not (_es_numero(a) and _es_numero(b)):
+                return None
+            texto = "%s <= datetime.datetime.now().hour < %s" % (a.codigo, b.codigo)
+            return p.nodo(texto, "bool", [a, b], importa=("datetime",), comparacion="hora")
+        h: Nodo = v["h"]
+        if not _es_numero(h):
+            return None
+        texto = "datetime.datetime.now().hour %s %s" % (operador, h.codigo)
+        return p.nodo(texto, "bool", [h], importa=("datetime",), comparacion="hora")
+
+    return codigo
+
+
+def _hora_en_punto(v: Valores, p: Any) -> Optional[Nodo]:
+    h: Nodo = v["h"]
+    if not _es_numero(h):
+        return None
+    texto = "datetime.datetime.now().hour == %s and datetime.datetime.now().minute == 0" % h.codigo
+    return p.nodo(texto, "bool", [h], importa=("datetime",), comparacion="hora")
 
 
 def _segundos_desde(factor: int):
@@ -489,11 +549,11 @@ def _segundos_desde(factor: int):
 
     def codigo(v: Valores, p: Any) -> Optional[Nodo]:
         x: Nodo = v["x"]
-        if x.desconocido:
-            if factor == 1 and len(x.desconocidas) == 1 and _palabra(x) in _PALABRAS_INICIO:
-                return p.nodo("time.time()", "float", importa=("time",)).con(desconocidas=())
-            return None
-        if not _es_numero(x):
+        # «desde el inicio» sin haber guardado antes el reloj: Python no sabe cuándo empezó
+        # el programa (se queda como texto); «desde 1970» es el reloj tal cual.
+        if factor == 1 and x.es_literal and x.valor == 1970:
+            return p.nodo("time.time()", "float", importa=("time",))  # el reloj cuenta desde 1970
+        if x.desconocido or x.es_literal or not _es_numero(x):
             return None
         texto = "time.time() - %s" % p.envolver(x)
         if factor != 1:
@@ -541,7 +601,8 @@ def _leer_fecha(texto: str) -> Optional[Tuple[Optional[int], int, int]]:
             dia, mes = int(m.group(1)), int(m.group(3))
             ano = int(m.group(4)) if m.group(4) else None
             if ano is not None and ano < 100:
-                ano += 2000
+                # «5/3/90» es de 1990 y «5/3/27», de 2027.
+                ano += 2000 if ano <= datetime.date.today().year % 100 + 10 else 1900
         else:
             m = _RE_EN_LETRA.match(limpio)
             if not m or m.group(2) not in _NUMERO_MES:
@@ -608,7 +669,12 @@ def _fecha(n: Any, p: Any) -> Optional[Nodo]:
         return p.nodo(_HOY, "fecha", importa=("datetime",), inicio=n.inicio, fin=n.fin)
     if n.tipo == "fecha":
         return n
-    if n.desconocido or n.es_literal or n.tipo in _NO_NUMERO + ("int", "float"):
+    if n.desconocido or n.desconocidas or n.es_literal:
+        return None
+    if n.tipo == "str":
+        # Una fecha guardada como texto («x vale hoy» guarda «20/12/2026»).
+        return p.nodo("_es.como_fecha(%s)" % n.codigo, "fecha", [n])
+    if n.tipo in _NO_NUMERO + ("int", "float"):
         return None
     if n.tipo == "objeto" and n.nombre_simple:
         valor = p.sim.ns.get(n.nombre_simple)
@@ -626,7 +692,7 @@ def _dentro_de(unidad: str, signo: str):
     con_hora = unidad in ("hours", "minutes", "seconds")
 
     def codigo(v: Valores, p: Any) -> Optional[Nodo]:
-        n: Nodo = v["n"]
+        n: Nodo = v["n"] if "n" in v else literal(1)  # «dentro de una semana»
         if not _es_numero(n):
             return None
         base = _AHORA if con_hora else _HOY
@@ -658,11 +724,63 @@ def _fecha_mas(unidad: str, signo: str):
     return codigo
 
 
+def _meses(n: Nodo, p: Any, por: int) -> str:
+    """Los meses que son ``n`` (meses, o años si ``por`` es 12), calculados ya si es un número."""
+    valor = p.entero(n)
+    if valor is not None:
+        return str(valor * por)
+    return n.codigo if por == 1 else "%d * %s" % (por, p.envolver(n))
+
+
+def _dentro_de_meses(por: int, signo: str):
+    """«dentro de 2 meses», «hace 1 año»: la misma fecha unos meses (o años) después o antes."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        n: Nodo = v["n"] if "n" in v else literal(1)  # «dentro de un mes», «hace un año»
+        if not _es_numero(n):
+            return None
+        meses = _meses(n, p, por)
+        if signo == "-":
+            meses = "-" + (meses if meses.isdigit() else "(%s)" % meses)
+        return p.nodo("_es.fecha_mas_meses(%s, %s)" % (_HOY, meses), "fecha", [n], importa=("datetime",))
+
+    return codigo
+
+
+def _fecha_mas_meses(por: int, signo: str):
+    """«la fecha 31/1/2027 más 1 mes» → ``_es.fecha_mas_meses(datetime.date(2027, 1, 31), 1)``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        f = _fecha(v["f"], p)
+        n: Nodo = v["n"]
+        if f is None or not _es_numero(n):
+            return None
+        meses = _meses(n, p, por)
+        if signo == "-":
+            meses = "-" + (meses if meses.isdigit() else "(%s)" % meses)
+        return p.nodo("_es.fecha_mas_meses(%s, %s)" % (f.codigo, meses), "fecha", [f, n])
+
+    return codigo
+
+
+def _fecha_de(v: Valores, p: Any) -> Optional[Nodo]:
+    """«la fecha de dentro de 3 días», «el día de mañana»: lo que ya es una fecha."""
+    f: Nodo = v["f"]
+    if f.tipo == "fecha" and not f.comparacion:
+        return f
+    escrita = _fecha_escrita(f, p)
+    if escrita is not None:
+        return p.nodo(_codigo_fecha(*escrita), "fecha", importa=("datetime",))
+    return None
+
+
 def _fecha_literal(v: Valores, p: Any) -> Optional[Nodo]:
     """«la fecha 25/12/2026» → ``datetime.date(2026, 12, 25)``."""
     f: Nodo = v["f"]
     escrita = _fecha_escrita(f, p)
     if escrita is None:
+        if f.tipo == "fecha" and not f.comparacion:
+            return f  # «la fecha 25/12/2026 más 7 días»: ya es una fecha
         if f.tipo == "str" and not f.desconocido and not f.es_literal:
             return p.nodo("_es.como_fecha(%s)" % f.codigo, "fecha", [f])
         return None
@@ -715,6 +833,8 @@ def _ayuda_de_fecha(ayuda: str, extra: str = "", tipo: str = "str"):
             f = _fecha(v["f"], p)
             if f is None:
                 return None
+            if f.codigo == "_es.como_fecha(%s)" % v["f"].codigo:
+                f = v["f"]  # estas ayudas ya entienden una fecha escrita en un texto
         else:
             f = p.nodo(_HOY, "fecha", importa=("datetime",))
         return p.nodo("_es.%s(%s%s)" % (ayuda, f.codigo, extra), tipo, [f])
@@ -769,14 +889,33 @@ def _anos_desde(v: Valores, p: Any) -> Optional[Nodo]:
     return p.nodo("_es.anos_cumplidos(%s)" % f.codigo, "int", [f])
 
 
-def _es_dia(v: Valores, p: Any) -> Optional[Nodo]:
-    """«si hoy es sábado» → ``_es.dia_de_la_semana(datetime.date.today()) == 'sábado'``."""
-    dia = _NUMERO_DIA.get(_palabra(v["d"]))
-    f = _fecha(v["f"], p)
-    if dia is None or f is None:
+def _tal_cual(v: Valores, p: Any) -> Nodo:
+    """Lo escrito, como texto: «mañana por la mañana» no es multiplicar dos fechas."""
+    inicio, fin = p.actual
+    return literal(p.texto_original(inicio, fin), inicio=inicio, fin=fin)
+
+
+def _fecha_segura(n: Any, p: Any) -> Optional[Nodo]:
+    """Como :func:`_fecha`, pero solo si se sabe que es una fecha (no una variable cualquiera)."""
+    f = _fecha(n, p)
+    if f is None or f.codigo.startswith("_es.como_fecha("):
         return None
-    texto = "_es.dia_de_la_semana(%s) == %r" % (f.codigo, _DIAS_SEMANA[dia])
-    return p.nodo(texto, "bool", [f], sujeto=f, comparacion="dia")
+    return f
+
+
+def _es_dia(negado: bool):
+    """«si hoy es sábado» → ``_es.dia_de_la_semana(datetime.date.today()) == 'sábado'``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        dia = _NUMERO_DIA.get(p.t[p.actual[1] - 1].clave)
+        # «si día es lunes» con un texto en «día» es la comparación de siempre.
+        f = _fecha_segura(v["f"], p)
+        if dia is None or f is None:
+            return None
+        texto = "_es.dia_de_la_semana(%s) %s %r" % (f.codigo, "!=" if negado else "==", _DIAS_SEMANA[dia])
+        return p.nodo(texto, "bool", [f], sujeto=f, comparacion="dia")
+
+    return codigo
 
 
 def _fin_de_semana(negado: bool):
@@ -890,6 +1029,52 @@ def _mas_repetidos(palabras: bool):
     return codigo
 
 
+def _importar_fechas(v: Valores, p: Any) -> Resultado:
+    """«importa fecha y hora»: un solo módulo (no «datetime» y otro llamado «hora»)."""
+    return Resultado("import datetime", define=[("datetime", "modulo")])
+
+
+# ---------------------------------------------------------------------------
+# Mostrar un resultado que lleva «y» dentro
+# ---------------------------------------------------------------------------
+
+#: Módulos de esta área (y las ayudas que usan): lo que sale de sus entradas.
+_MIS_MODULOS = frozenset(["math", "random", "time", "datetime", "calendar", "statistics", "collections"])
+_MIS_AYUDAS = (
+    "_es.es_primo(", "_es.dia_de_la_semana(", "_es.nombre_del_mes(", "_es.fecha_en_letra(", "_es.anos_cumplidos(",
+    "_es.como_fecha(", "_es.al_azar(", "_es.fecha_mas_meses(",
+)
+
+
+def _mostrar_resultado(v: Valores, p: Any) -> Optional[str]:
+    """«muestra la hora y minutos», «muestra los días entre el 1/1/2026 y el 25/12/2026».
+
+    «muestra» parte lo que sigue por las «y» (son varias cosas que enseñar). Si
+    así quedan palabras sueltas pero todo junto es un resultado de esta área
+    sin ninguna palabra suelta, se enseña ese resultado.
+    """
+    x: Nodo = v["x"]
+    if not isinstance(x, Nodo) or x.desconocido or x.desconocidas or x.dudoso:
+        return None
+    if not (x.importa & _MIS_MODULOS or any(ayuda in x.codigo for ayuda in _MIS_AYUDAS)):
+        return None
+    return "print(%s)" % x.codigo
+
+
+def _el_mas_repetido(palabras: bool):
+    """«la letra que más se repite en texto» → ``collections.Counter(texto).most_common(1)[0][0]``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        if not _es_coleccion(x) or (x.es_literal and x.tipo != "str"):
+            return None
+        datos = "%s.split()" % p.envolver(x) if palabras and x.tipo in ("str", None) else x.codigo
+        texto = "collections.Counter(%s).most_common(1)[0][0]" % datos
+        return p.nodo(texto, "str" if x.tipo == "str" else None, [x], importa=("collections",))
+
+    return codigo
+
+
 ENTRADAS: List[Entrada] = [
     # =======================================================================
     # Azar
@@ -900,6 +1085,8 @@ ENTRADAS: List[Entrada] = [
             "(numero al azar|numero aleatorio|al azar|aleatorio|numero entero al azar|entero al azar|numero entero aleatorio|entero aleatorio) (entre|de|desde) {a} (y|a|hasta) {b}",
             "<modulos_elegir> (un numero|numero) (entre|de|desde) {a} (y|a|hasta) {b} [<modulos_azar>]",
             "(sortea|sortear) [un numero] (entre|de|desde) {a} (y|a|hasta) {b}",
+            "(numero|numero entero|entero) (entre|de|desde) {a} (y|a|hasta) {b} <modulos_azar>",
+            "(genera|generar) (numero|numero entero|entero) [<modulos_azar>] (entre|de|desde) {a} (y|a|hasta) {b} [<modulos_azar>]",
         ],
         codigo=_al_azar,
         categoria="Azar",
@@ -916,6 +1103,7 @@ ENTRADAS: List[Entrada] = [
             "(numero decimal al azar|decimal al azar|numero decimal aleatorio|decimal aleatorio|numero con decimales al azar)",
             "(numero al azar|numero aleatorio|un aleatorio)",
             "(numero al azar|numero aleatorio|al azar) (entre 0 y 1|de 0 a 1) con decimales",
+            "(genera|generar) (numero|numero decimal|decimal|numero con decimales) <modulos_azar>",
         ],
         codigo=_decimal_al_azar,
         tipo="float",
@@ -929,8 +1117,10 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="random.uniform(a, b)",
         formas=[
-            "(numero decimal al azar|decimal al azar|numero decimal aleatorio|decimal aleatorio|numero con decimales al azar) (entre|de|desde) {a} (y|a|hasta) {b}",
-            "(numero al azar|numero aleatorio|al azar) con decimales (entre|de|desde) {a} (y|a|hasta) {b}",
+            "(numero decimal al azar|decimal al azar|numero decimal aleatorio|decimal aleatorio|numero con decimales al azar|numero con decimales aleatorio) (entre|de|desde) {a} (y|a|hasta) {b}",
+            "(numero al azar|numero aleatorio|al azar|aleatorio) con decimales (entre|de|desde) {a} (y|a|hasta) {b}",
+            "(numero al azar|numero aleatorio|al azar|aleatorio) (entre|de|desde) {a} (y|a|hasta) {b} con decimales",
+            "(genera|generar) (numero decimal|decimal|numero con decimales) [<modulos_azar>] (entre|de|desde) {a} (y|a|hasta) {b}",
         ],
         codigo=_decimal_al_azar,
         tipo="float",
@@ -942,8 +1132,7 @@ ENTRADAS: List[Entrada] = [
         python="random.choice(lista)",
         formas=[
             "(uno al azar de|una al azar de|elemento al azar de|cualquiera de|al azar uno de|uno aleatorio de|una aleatoria de|elemento aleatorio de|valor al azar de|numero al azar de|nombre al azar de|alguno de) {x}",
-            "<modulos_elegir> (uno|una|algo|cualquiera|alguno|alguna|un elemento) [<modulos_azar>] de {x}",
-            "<modulos_elegir> {x}",
+            "<modulos_elegir> (uno|una|algo|cualquiera|alguno|alguna|un elemento) [<modulos_azar>] de {x} [<modulos_azar>]",
         ],
         codigo=_elegir,
         categoria="Azar",
@@ -952,6 +1141,14 @@ ENTRADAS: List[Entrada] = [
             ("muestra uno al azar de lista", "print(random.choice(lista))"),
             ("ganador vale elige uno de frutas", "ganador = random.choice(frutas)"),
         ],
+    ),
+    Entrada(
+        python="random.choice(lista)",
+        formas=["<modulos_elegir> {x}"],
+        codigo=_elegir_suelto,
+        categoria="Azar",
+        descripcion="Elegir al azar de una lista diciendo solo su nombre (elige frutas, coge cartas)",
+        ejemplos=[("ganador vale elige frutas", "ganador = random.choice(frutas)")],
     ),
     Entrada(
         python="random.choice([a, b, c])",
@@ -986,7 +1183,8 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="random.sample(lista, n)",
         formas=[
-            "{n} [<modulos_cosas>] (<modulos_azar>|distintos al azar|distintas al azar|sin repetir) de {l}",
+            "{n} [<modulos_cosas>] [distintos|distintas|diferentes] <modulos_azar> [sin repetir|distintos|distintas|diferentes] de {l}",
+            "{n} [<modulos_cosas>] (sin repetir|distintos|distintas|diferentes) <modulos_azar> de {l}",
             "<modulos_elegir> {n} [<modulos_cosas>] [<modulos_azar>|distintos|distintas|sin repetir] de {l} [<modulos_azar>]",
             "(muestra al azar|muestra aleatoria) de {n} [<modulos_cosas>] de {l}",
         ],
@@ -1011,7 +1209,7 @@ ENTRADAS: List[Entrada] = [
         tipo="list",
         categoria="Azar",
         descripcion="Varios al azar de una lista, aunque alguno se repita",
-        ejemplos=[("muestra 5 al azar de colores con repetición", "print(random.choices(colores, k=5))")],
+        ejemplos=[("muestra 5 al azar de lista con repetición", "print(random.choices(lista, k=5))")],
     ),
     Entrada(
         python="random.shuffle(lista)",
@@ -1042,7 +1240,8 @@ ENTRADAS: List[Entrada] = [
         python="random.randint(1, 6)",
         formas=[
             "<modulos_tirar> dado [de {c} caras]",
-            "(tira un dado|un dado|dado) [de {c} caras]",
+            "(tira un dado|un dado|dado)",
+            "(tira un dado|un dado|dado) de {c} caras",
             "<modulos_tirar> {n} dados [de {c} caras]",
             "(resultado de un dado|lo que sale en el dado|tirada de dado|tirada de un dado)",
         ],
@@ -1223,6 +1422,8 @@ ENTRADAS: List[Entrada] = [
             "(seno|sen) de {x} en grados",
             "(seno|sen) en grados de {x}",
             "(seno|sen) de {x} [<modulos_grados>]",
+            "(seno|sen) (de|del) angulo [de] {r} (<modulos_radianes>|en radianes)",
+            "(seno|sen) (de|del) angulo [de] {x} [<modulos_grados>]",
         ],
         codigo=_trigonometria("sin"),
         tipo="float",
@@ -1241,6 +1442,8 @@ ENTRADAS: List[Entrada] = [
             "(coseno|cos) de {x} en grados",
             "(coseno|cos) en grados de {x}",
             "(coseno|cos) de {x} [<modulos_grados>]",
+            "(coseno|cos) (de|del) angulo [de] {r} (<modulos_radianes>|en radianes)",
+            "(coseno|cos) (de|del) angulo [de] {x} [<modulos_grados>]",
         ],
         codigo=_trigonometria("cos"),
         tipo="float",
@@ -1259,6 +1462,8 @@ ENTRADAS: List[Entrada] = [
             "(tangente|tg) de {x} en grados",
             "(tangente|tg) en grados de {x}",
             "(tangente|tg) de {x} [<modulos_grados>]",
+            "(tangente|tg) (de|del) angulo [de] {r} (<modulos_radianes>|en radianes)",
+            "(tangente|tg) (de|del) angulo [de] {x} [<modulos_grados>]",
         ],
         codigo=_trigonometria("tan"),
         tipo="float",
@@ -1354,7 +1559,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="math.log10(x)",
-        formas=["(logaritmo|log) decimal de {x}"],
+        formas=["(logaritmo|log) decimal de {x}", "log10 de {x}"],
         codigo=_mat("log10"),
         tipo="float",
         categoria="Matemáticas",
@@ -1363,7 +1568,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="math.log2(x)",
-        formas=["(logaritmo|log) binario de {x}"],
+        formas=["(logaritmo|log) binario de {x}", "log2 de {x}"],
         codigo=_mat("log2"),
         tipo="float",
         categoria="Matemáticas",
@@ -1530,6 +1735,69 @@ ENTRADAS: List[Entrada] = [
         ],
     ),
     Entrada(
+        python="datetime.datetime.now().hour >= h",
+        formas=[
+            "(son mas de las|es mas tarde de las|es despues de las|pasan de las|ya pasan de las) {h}",
+            "(es mas de la|es mas tarde de la|es despues de la|pasa de la|ya pasa de la) {h}",
+            "(sean mas de las|sea mas tarde de las|sea despues de las|sea mas de la|sea despues de la) {h}",
+        ],
+        codigo=_hora_comparada(">="),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria="Fechas y horas",
+        descripcion="Si ya es esa hora o más tarde (las horas van de 0 a 23)",
+        ejemplos=[("si son más de las 20 muestra buenas noches", "if datetime.datetime.now().hour >= 20:\n    print('buenas noches')")],
+    ),
+    Entrada(
+        python="datetime.datetime.now().hour < h",
+        formas=[
+            "(son menos de las|es antes de las|es mas pronto de las|es mas temprano de las|aun no son las|todavia no son las) {h}",
+            "(es menos de la|es antes de la|aun no es la|todavia no es la) {h}",
+            "(sean menos de las|sea antes de las|sea mas pronto de las|sea menos de la|sea antes de la) {h}",
+        ],
+        codigo=_hora_comparada("<"),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria="Fechas y horas",
+        descripcion="Si todavía no ha llegado esa hora (las horas van de 0 a 23)",
+        ejemplos=[("si es antes de las 12 muestra buenos días", "if datetime.datetime.now().hour < 12:\n    print('buenos días')")],
+    ),
+    Entrada(
+        python="datetime.datetime.now().hour == h",
+        formas=["(son las|es la|sean las|sea la) {h}"],
+        codigo=_hora_comparada("=="),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria="Fechas y horas",
+        descripcion="Si ahora es esa hora (cualquier minuto de ella)",
+        ejemplos=[("si son las 14 muestra a comer", "if datetime.datetime.now().hour == 14:\n    print('a comer')")],
+    ),
+    Entrada(
+        python="datetime.datetime.now().hour == h and datetime.datetime.now().minute == 0",
+        formas=["(son las|es la|sean las|sea la) {h} en punto"],
+        codigo=_hora_en_punto,
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria="Fechas y horas",
+        descripcion="Si ahora es esa hora justa, con los minutos a cero",
+        ejemplos=[
+            (
+                "si son las 8 en punto muestra hola",
+                "if datetime.datetime.now().hour == 8 and datetime.datetime.now().minute == 0:\n    print('hola')",
+            )
+        ],
+    ),
+    Entrada(
+        python="a <= datetime.datetime.now().hour < b",
+        formas=["(es entre las|son entre las|estamos entre las) {a} y [las] {b}"],
+        codigo=_hora_comparada("entre"),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria="Fechas y horas",
+        descripcion="Si ahora es una hora entre dos (la primera cuenta, la segunda ya no)",
+        ejemplos=[("si es entre las 8 y las 15 muestra abierto", "if 8 <= datetime.datetime.now().hour < 15:\n    print('abierto')")],
+    ),
+    Entrada(
         python="time.strftime('%H:%M')",
         formas=["(hora y minutos|hora sin segundos|hora y los minutos|hora en horas y minutos|hora corta)"],
         codigo="time.strftime('%H:%M')",
@@ -1572,7 +1840,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="time.time()",
         formas=[
-            "(tiempo actual en segundos|hora actual en segundos|hora en segundos|tiempo en segundos|segundos de ahora|marca de tiempo|reloj en segundos|segundos del reloj|segundos desde 1970)",
+            "(tiempo actual en segundos|hora actual en segundos|hora en segundos|tiempo en segundos|segundos de ahora|marca de tiempo|reloj en segundos|segundos del reloj)",
             "(cronometro|el cronometro|momento actual en segundos)",
         ],
         codigo="time.time()",
@@ -1581,7 +1849,7 @@ ENTRADAS: List[Entrada] = [
         categoria="Fechas y horas",
         descripcion="Los segundos del reloj ahora mismo: sirve para medir cuánto tarda algo",
         nota="Guarda el valor al empezar y réstalo al final («los segundos desde inicio»).",
-        ejemplos=[("inicio vale el tiempo en segundos", "inicio = time.time()"), ("muestra los segundos desde el inicio", "print(time.time())")],
+        ejemplos=[("inicio vale el tiempo en segundos", "inicio = time.time()"), ("muestra los segundos desde 1970", "print(time.time())")],
     ),
     Entrada(
         python="time.time() - inicio",
@@ -1629,7 +1897,10 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="datetime.datetime.now()",
-        formas=["(fecha y hora|fecha y hora de ahora|fecha y hora actual|fecha y la hora|ahora|ahora mismo|momento actual|fecha y hora de este momento)"],
+        formas=[
+            "fecha y hora [de ahora|actual|de este momento|de hoy|completa]",
+            "(ahora|ahora mismo|momento actual|este momento|instante actual)",
+        ],
         codigo=_AHORA,
         tipo="fecha",
         importa=("datetime",),
@@ -1649,6 +1920,16 @@ ENTRADAS: List[Entrada] = [
         categoria="Fechas y horas",
         descripcion="Una fecha concreta, escrita día/mes/año",
         ejemplos=[("examen vale la fecha 25/12/2026", "examen = datetime.date(2026, 12, 25)")],
+    ),
+    Entrada(
+        python="fecha (de otra fecha)",
+        formas=["(fecha|dia) (de|del) {f}"],
+        codigo=_fecha_de,
+        precedencia=SUMA,
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="La fecha de un día dicho de otra manera: «la fecha de dentro de 3 días»",
+        ejemplos=[("muestra la fecha de dentro de 3 días", "print(datetime.date.today() + datetime.timedelta(days=3))")],
     ),
     Entrada(
         python="datetime.date(año, mes, día) (con números)",
@@ -1732,7 +2013,7 @@ ENTRADAS: List[Entrada] = [
         python="día de la semana (en español)",
         formas=[
             "dia de la semana (de|del) {f}",
-            "(que dia de la semana es|que dia de la semana cae|que dia de la semana fue|que dia de la semana sera) {f}",
+            "(que dia de la semana es|que dia de la semana cae|que dia de la semana fue|que dia de la semana sera|que dia cae|en que dia cae|que dia de la semana caera|que dia cayo) {f}",
             "(dia de la semana|dia de la semana de hoy|dia de la semana actual|que dia de la semana es hoy|que dia de la semana es|dia de la semana que es hoy)",
         ],
         codigo=_ayuda_de_fecha("dia_de_la_semana"),
@@ -1826,7 +2107,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="datetime.date.today() + datetime.timedelta(days=n)",
-        formas=["dentro de {n} (dias|dia)", "(en|de aqui a) {n} (dias|dia)", "{n} (dias|dia) (despues de hoy|a partir de hoy|desde hoy)"],
+        formas=["dentro de {n} (dias|dia)", "dentro de un dia", "(en|de aqui a) {n} (dias|dia)", "{n} (dias|dia) (despues de hoy|a partir de hoy|desde hoy)"],
         codigo=_dentro_de("days", "+"),
         tipo="fecha",
         categoria="Fechas y horas",
@@ -1835,7 +2116,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="datetime.date.today() + datetime.timedelta(weeks=n)",
-        formas=["dentro de {n} (semanas|semana)", "(de aqui a) {n} (semanas|semana)"],
+        formas=["dentro de {n} (semanas|semana)", "dentro de una semana", "(de aqui a) {n} (semanas|semana)"],
         codigo=_dentro_de("weeks", "+"),
         tipo="fecha",
         categoria="Fechas y horas",
@@ -1844,7 +2125,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="datetime.datetime.now() + datetime.timedelta(hours=n)",
-        formas=["dentro de {n} (horas|hora)"],
+        formas=["dentro de {n} (horas|hora)", "dentro de una hora"],
         codigo=_dentro_de("hours", "+"),
         tipo="fecha",
         categoria="Fechas y horas",
@@ -1853,7 +2134,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="datetime.datetime.now() + datetime.timedelta(minutes=n)",
-        formas=["dentro de {n} (minutos|minuto)"],
+        formas=["dentro de {n} (minutos|minuto)", "dentro de un minuto"],
         codigo=_dentro_de("minutes", "+"),
         tipo="fecha",
         categoria="Fechas y horas",
@@ -1862,7 +2143,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="datetime.date.today() - datetime.timedelta(days=n)",
-        formas=["hace {n} (dias|dia)", "{n} (dias|dia) (antes de hoy|atras)"],
+        formas=["hace {n} (dias|dia)", "hace un dia", "{n} (dias|dia) (antes de hoy|atras)"],
         codigo=_dentro_de("days", "-"),
         tipo="fecha",
         categoria="Fechas y horas",
@@ -1871,7 +2152,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="datetime.date.today() - datetime.timedelta(weeks=n)",
-        formas=["hace {n} (semanas|semana)", "{n} (semanas|semana) (antes de hoy|atras)"],
+        formas=["hace {n} (semanas|semana)", "hace una semana", "{n} (semanas|semana) (antes de hoy|atras)"],
         codigo=_dentro_de("weeks", "-"),
         tipo="fecha",
         categoria="Fechas y horas",
@@ -1879,8 +2160,44 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[("muestra hace 2 semanas", "print(datetime.date.today() - datetime.timedelta(weeks=2))")],
     ),
     Entrada(
+        python="dentro de n meses",
+        formas=["dentro de {n} (meses|mes)", "dentro de un mes", "(de aqui a) {n} (meses|mes)"],
+        codigo=_dentro_de_meses(1, "+"),
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="La fecha de dentro de unos meses",
+        ejemplos=[("muestra dentro de 2 meses", "print(_es.fecha_mas_meses(datetime.date.today(), 2))")],
+    ),
+    Entrada(
+        python="hace n meses",
+        formas=["hace {n} (meses|mes)", "hace un mes", "{n} (meses|mes) (antes de hoy|atras)"],
+        codigo=_dentro_de_meses(1, "-"),
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="La fecha de hace unos meses",
+        ejemplos=[("muestra hace 3 meses", "print(_es.fecha_mas_meses(datetime.date.today(), -3))")],
+    ),
+    Entrada(
+        python="dentro de n años",
+        formas=["dentro de {n} (años|año)", "dentro de un año", "(de aqui a) {n} (años|año)"],
+        codigo=_dentro_de_meses(12, "+"),
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="La fecha de dentro de unos años",
+        ejemplos=[("muestra dentro de 1 año", "print(_es.fecha_mas_meses(datetime.date.today(), 12))")],
+    ),
+    Entrada(
+        python="hace n años",
+        formas=["hace {n} (años|año)", "hace un año", "{n} (años|año) (antes de hoy|atras)"],
+        codigo=_dentro_de_meses(12, "-"),
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="La fecha de hace unos años",
+        ejemplos=[("muestra hace 10 años", "print(_es.fecha_mas_meses(datetime.date.today(), -120))")],
+    ),
+    Entrada(
         python="datetime.datetime.now() - datetime.timedelta(hours=n)",
-        formas=["hace {n} (horas|hora)"],
+        formas=["hace {n} (horas|hora)", "hace una hora"],
         codigo=_dentro_de("hours", "-"),
         tipo="fecha",
         categoria="Fechas y horas",
@@ -1889,7 +2206,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="datetime.datetime.now() - datetime.timedelta(minutes=n)",
-        formas=["hace {n} (minutos|minuto)"],
+        formas=["hace {n} (minutos|minuto)", "hace un minuto"],
         codigo=_dentro_de("minutes", "-"),
         tipo="fecha",
         categoria="Fechas y horas",
@@ -1922,6 +2239,15 @@ ENTRADAS: List[Entrada] = [
         categoria="Fechas y horas",
         descripcion="La fecha de pasado mañana",
         ejemplos=[("muestra pasado mañana", "print(datetime.date.today() + datetime.timedelta(days=2))")],
+    ),
+    Entrada(
+        python="'mañana por la mañana'",
+        formas=["(hoy|mañana|pasado mañana|ayer|anteayer) por la (mañana|tarde|noche)"],
+        codigo=_tal_cual,
+        tipo="str",
+        categoria="Fechas y horas",
+        descripcion="Un momento del día dicho con palabras: se queda como texto (no es una cuenta con fechas)",
+        ejemplos=[("muestra mañana por la mañana", "print('mañana por la mañana')")],
     ),
     Entrada(
         python="datetime.date.today() - datetime.timedelta(days=2)",
@@ -1963,6 +2289,56 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[("muestra la fecha 1/1/2027 más 2 semanas", "print(datetime.date(2027, 1, 1) + datetime.timedelta(weeks=2))")],
     ),
     Entrada(
+        python="fecha - datetime.timedelta(weeks=n)",
+        formas=["{f} (menos|-) {n} (semanas|semana)"],
+        codigo=_fecha_mas("weeks", "-"),
+        precedencia=POSTFIJO,
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="Una fecha menos unas semanas",
+        ejemplos=[("muestra la fecha 15/1/2027 menos 2 semanas", "print(datetime.date(2027, 1, 15) - datetime.timedelta(weeks=2))")],
+    ),
+    Entrada(
+        python="fecha más n meses",
+        formas=["{f} (mas|+) {n} (meses|mes)"],
+        codigo=_fecha_mas_meses(1, "+"),
+        precedencia=POSTFIJO,
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="Una fecha unos meses después (si ese día no existe, el último del mes)",
+        ejemplos=[("muestra la fecha 31/1/2027 más 1 mes", "print(_es.fecha_mas_meses(datetime.date(2027, 1, 31), 1))")],
+    ),
+    Entrada(
+        python="fecha menos n meses",
+        formas=["{f} (menos|-) {n} (meses|mes)"],
+        codigo=_fecha_mas_meses(1, "-"),
+        precedencia=POSTFIJO,
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="Una fecha unos meses antes",
+        ejemplos=[("muestra la fecha 15/3/2027 menos 2 meses", "print(_es.fecha_mas_meses(datetime.date(2027, 3, 15), -2))")],
+    ),
+    Entrada(
+        python="fecha más n años",
+        formas=["{f} (mas|+) {n} (años|año)"],
+        codigo=_fecha_mas_meses(12, "+"),
+        precedencia=POSTFIJO,
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="Una fecha unos años después",
+        ejemplos=[("muestra la fecha 29/2/2024 más 1 año", "print(_es.fecha_mas_meses(datetime.date(2024, 2, 29), 12))")],
+    ),
+    Entrada(
+        python="fecha menos n años",
+        formas=["{f} (menos|-) {n} (años|año)"],
+        codigo=_fecha_mas_meses(12, "-"),
+        precedencia=POSTFIJO,
+        tipo="fecha",
+        categoria="Fechas y horas",
+        descripcion="Una fecha unos años antes",
+        ejemplos=[("muestra la fecha 25/12/2026 menos 10 años", "print(_es.fecha_mas_meses(datetime.date(2026, 12, 25), -120))")],
+    ),
+    Entrada(
         python="(fecha - datetime.date.today()).days",
         formas=[
             "<modulos_faltan> (hasta|para) {f}",
@@ -2000,6 +2376,7 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "(años|años cumplidos|años que han pasado|cuantos años han pasado|años transcurridos) desde {f}",
             "(edad de alguien nacido el|edad de quien nacio el|edad si naciste el|edad de un nacido el|años que tiene alguien nacido el|edad del que nacio el) {f}",
+            "cuantos años tiene (alguien|quien|el que|una persona|un niño|una niña) (nacido|nacida|que nacio) el {f}",
         ],
         codigo=_anos_desde,
         precedencia=SUMA,
@@ -2010,13 +2387,23 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="es tal día de la semana",
-        formas=["{f} (es|sea|cae en|cae en un|es un|sera|fue) {d:texto}"],
-        codigo=_es_dia,
+        formas=["{f} (es|sea|cae en|cae en un|cae|es un|sera|sera un|fue|fue un) <modulos_dia>"],
+        codigo=_es_dia(False),
         precedencia=COMPARACION,
         tipo="bool",
         categoria="Fechas y horas",
         descripcion="Una fecha cae en tal día de la semana: «si hoy es sábado»",
         ejemplos=[("si hoy es sábado muestra a descansar", "if _es.dia_de_la_semana(datetime.date.today()) == 'sábado':\n    print('a descansar')")],
+    ),
+    Entrada(
+        python="no es tal día de la semana",
+        formas=["{f} no (es|sea|cae en|cae en un|cae|es un|sera|sera un|fue|fue un) <modulos_dia>"],
+        codigo=_es_dia(True),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria="Fechas y horas",
+        descripcion="Una fecha no cae en tal día de la semana: «si mañana no es domingo»",
+        ejemplos=[("si mañana no es domingo muestra a clase", "if _es.dia_de_la_semana(datetime.date.today() + datetime.timedelta(days=1)) != 'domingo':\n    print('a clase')")],
     ),
     Entrada(
         python="fecha.weekday() >= 5",
@@ -2073,6 +2460,14 @@ ENTRADAS: List[Entrada] = [
     # =======================================================================
     # Estadística
     # =======================================================================
+    Entrada(
+        python="statistics.mean(datos)",
+        formas=["(media aritmetica|promedio aritmetico|media estadistica|valor medio) de {xs:lista}"],
+        codigo=_estadistica("mean"),
+        categoria="Estadística",
+        descripcion="La media aritmética: todos los datos sumados y repartidos entre cuántos hay",
+        ejemplos=[("muestra la media aritmética de numeros", "print(statistics.mean(numeros))")],
+    ),
     Entrada(
         python="statistics.median(datos)",
         formas=["(mediana|valor central|valor del medio) de {xs:lista}"],
@@ -2236,6 +2631,27 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[("muestra las 2 letras más repetidas de texto", "print(collections.Counter(texto).most_common(2))")],
     ),
     Entrada(
+        python="collections.Counter(texto).most_common(1)[0][0]",
+        formas=[
+            "(letra|caracter) (que mas se repite|que mas sale|que mas aparece|mas repetida|mas repetido|mas frecuente|mas comun|que mas veces sale|que mas veces aparece) (de|en|del) {x}",
+        ],
+        codigo=_el_mas_repetido(False),
+        tipo="str",
+        categoria="Recuentos",
+        descripcion="La letra que más veces sale en un texto",
+        ejemplos=[("muestra la letra que más se repite en texto", "print(collections.Counter(texto).most_common(1)[0][0])")],
+    ),
+    Entrada(
+        python="collections.Counter(texto.split()).most_common(1)[0][0]",
+        formas=[
+            "palabra (que mas se repite|que mas sale|que mas aparece|mas repetida|mas frecuente|mas comun|que mas veces sale|que mas veces aparece) (de|en|del) {x}",
+        ],
+        codigo=_el_mas_repetido(True),
+        categoria="Recuentos",
+        descripcion="La palabra que más veces sale en un texto",
+        ejemplos=[("muestra la palabra más repetida de frase", "print(collections.Counter(frase.split()).most_common(1)[0][0])")],
+    ),
+    Entrada(
         python="collections.Counter(texto.split()).most_common(n)",
         formas=["{n} palabras <modulos_repetidos> (de|en|del) {x}"],
         codigo=_mas_repetidos(True),
@@ -2244,5 +2660,32 @@ ENTRADAS: List[Entrada] = [
         categoria="Recuentos",
         descripcion="Las palabras que más se repiten en un texto",
         ejemplos=[("muestra las 5 palabras más frecuentes de frase", "print(collections.Counter(frase.split()).most_common(5))")],
+    ),
+    # =======================================================================
+    # Importar
+    # =======================================================================
+    Entrada(
+        python="import datetime",
+        formas=["<importar> [el modulo|la libreria|la biblioteca] [de] (fecha|fechas) y (hora|horas)"],
+        codigo=_importar_fechas,
+        clase="sentencia",
+        categoria="Fechas y horas",
+        descripcion="Carga el módulo de las fechas y las horas (uno solo, no dos)",
+        ejemplos=[("importa fecha y hora", "import datetime"), ("usa las fechas y las horas", "import datetime")],
+    ),
+    # =======================================================================
+    # Mostrar
+    # =======================================================================
+    Entrada(
+        python="print(resultado)",
+        formas=["<mostrar> {x:expr}"],
+        codigo=_mostrar_resultado,
+        clase="sentencia",
+        categoria="Fechas y horas",
+        descripcion="Muestra un resultado de esta sección aunque lleve «y» dentro (la hora y los minutos, los días entre dos fechas...)",
+        ejemplos=[
+            ("muestra los días entre el 1/1/2026 y el 25/12/2026", "print((datetime.date(2026, 12, 25) - datetime.date(2026, 1, 1)).days)"),
+            ("muestra elige entre piedra, papel y tijera", "print(random.choice(['piedra', 'papel', 'tijera']))"),
+        ],
     ),
 ]

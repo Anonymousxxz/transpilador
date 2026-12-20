@@ -7,7 +7,7 @@ Se usan en los huecos ``{m:modulo}`` («importa matemáticas»), ``{e:error}``
 
 from __future__ import annotations
 
-from typing import Dict, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 from ...normalizar import normalizar
 
@@ -19,17 +19,26 @@ MODULOS: Dict[str, str] = {
     "matematica": "math",
     "mates": "math",
     "calculos": "math",
+    "calculo": "math",
+    "funciones matematicas": "math",
+    "operaciones matematicas": "math",
+    "trigonometria": "math",
     "aleatorio": "random",
     "aleatorios": "random",
     "azar": "random",
     "suerte": "random",
+    "numeros aleatorios": "random",
+    "numeros al azar": "random",
+    "sorteos": "random",
     "tiempo": "time",
     "reloj": "time",
     "fecha": "datetime",
     "fechas": "datetime",
     "fecha y hora": "datetime",
     "fechas y horas": "datetime",
+    "dias": "datetime",
     "calendario": "calendar",
+    "calendarios": "calendar",
     "sistema": "os",
     "sistema operativo": "os",
     "rutas": "pathlib",
@@ -43,6 +52,8 @@ MODULOS: Dict[str, str] = {
     "estadistica": "statistics",
     "estadisticas": "statistics",
     "colecciones": "collections",
+    "contadores": "collections",
+    "recuentos": "collections",
     "iteradores": "itertools",
     "herramientas de iteracion": "itertools",
     "cadenas": "string",
@@ -176,6 +187,23 @@ TIPOS: Dict[str, str] = {
 }
 
 
-def indexar(tabla: Dict[str, str]) -> Dict[Tuple[str, ...], str]:
-    """Convierte las claves en tuplas de palabras normalizadas."""
-    return {tuple(normalizar(clave).split()): valor for clave, valor in tabla.items()}
+#: Lo que se puede decir delante de un nombre: «importa las matemáticas», «el
+#: módulo de fechas», «si falla por la división entre cero». En los tipos no:
+#: «si x es la lista» compara con la variable «lista».
+_DELANTE_MODULO = ("el", "la", "los", "las", "de", "del", "de la", "de los", "de las")
+_DELANTE_ERROR = ("el", "la", "los", "las")
+
+
+def indexar(tabla: Dict[str, str], delante: Optional[Sequence[str]] = None) -> Dict[Tuple[str, ...], str]:
+    """Convierte las claves en tuplas de palabras normalizadas (también con un artículo delante)."""
+    if delante is None:
+        delante = _DELANTE_MODULO if tabla is MODULOS else _DELANTE_ERROR if tabla is ERRORES else ()
+    resultado: Dict[Tuple[str, ...], str] = {}
+    for clave, valor in tabla.items():
+        palabras = tuple(normalizar(clave).split())
+        resultado[palabras] = valor
+    for clave, valor in tabla.items():
+        palabras = tuple(normalizar(clave).split())
+        for antes in delante:
+            resultado.setdefault(tuple(antes.split()) + palabras, valor)
+    return resultado

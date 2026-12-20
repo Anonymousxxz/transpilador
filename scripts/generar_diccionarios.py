@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import unicodedata
 from typing import Callable, Dict, List
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -47,8 +48,64 @@ def _codigo(texto: str) -> str:
     return "`%s`" % texto if "`" not in texto else "<code>%s</code>" % texto
 
 
+#: Las formas se escriben sin tildes (al comparar da igual), pero aquí se
+#: enseñan con ellas. Solo palabras cuya tilde no cambia el sentido: nunca
+#: si/sí, que/qué, como/cómo, el/él, tu/tú, mi/mí, de/dé, cual/cuál,
+#: donde/dónde, cuanto/cuánto, quien/quién, esta/está, este/esté, aun/aún,
+#: solo, termino/término, continua/continúa, llego/llegó...
+_CON_TILDE = """
+    además agrégale ahí algún allá allí alfabéticamente alfanumérica
+    alfanuméricas alfanumérico alfanuméricos ángulo antepenúltima antepenúltimo
+    aquí armónica armónico asegúrate así atrás añade añádele añádeme añadir
+    bolígrafo bórrale cámara cámbiale capicúa capicúas carácter círculo código
+    colócate común constrúyete conviértete cronómetro cuántas cuántos cúbica
+    cuadrícula cuéntame decágono décima décimo déjalo demás desplázate después
+    detrás día días dígito dígitos dirígete disfrázate dodecágono elimínale
+    eneágono enseña enséñame enseñar equilátero escóndete España español están
+    estén estadístico estándar geométrica geométrico guárdalo heptágono hexágono
+    índice iníciate lánzalo lápiz librería línea líneas llámala llámalo
+    llamándola llamándolo mándale más máxima máximo mayúscula mayúsculas método
+    mínimo minúscula minúsculas módulo muéstrame muéstrate muévete múltiplo nació
+    ningún nonágono número números octágono octógono ocúltate oriéntate palíndroma
+    palíndromo palíndromos parámetros pasándole pentágono penúltima penúltimo
+    pequeño pídele píxel píxeles polígono posiciónate pregúntale propágalo
+    quédate quítale quitándole radián raíz rapidísimo rápido rápida recorrió
+    rectángulo relánzalo rellénala rellénalo renglón réstale restándole revés
+    rompió salió según semicírculo séptima séptimo será serán símbolo símbolos
+    simétrica sitúate súmale sumándole también típica título todavía
+    transfórmate triángulo última últimas último últimos vacía vacías vacío
+    vacíos vuélvete
+"""
+#: Palabras que acaban en «ion» y no llevan tilde (son de una sílaba).
+_ION_SIN_TILDE = {"ion", "guion", "pion", "prion"}
+
+
+def _sin_tildes(palabra: str) -> str:
+    descompuesta = unicodedata.normalize("NFD", palabra.lower())
+    return "".join(c for c in descompuesta if not unicodedata.combining(c))
+
+
+_TILDES = {_sin_tildes(p): p for p in _CON_TILDE.split()}
+
+
+def _con_tildes(texto: str) -> str:
+    """Pone las tildes que faltan en las palabras de una forma (solo al enseñarla)."""
+
+    def cambiar(m: "re.Match[str]") -> str:
+        palabra = m.group(0)
+        clave = _sin_tildes(palabra)
+        nueva = _TILDES.get(clave)
+        if nueva is None and clave.endswith("ion") and clave not in _ION_SIN_TILDE and len(clave) > 4:
+            nueva = palabra[:-3].lower() + "ión"  # función, posición, versión, unión...
+        if nueva is None:
+            return palabra
+        return nueva[0].upper() + nueva[1:] if palabra[0].isupper() else nueva
+
+    return re.sub(r"[^\W\d_]+", cambiar, texto)
+
+
 def _forma_legible(forma: str) -> str:
-    """``(cuanto es|calcula) {x:expr}`` → ``cuanto es / calcula ‹x›``."""
+    """``(cuanto es|calcula) {x:expr}`` → ``cuánto es / calcula ‹x›`` (con tildes)."""
     texto = re.sub(r"\{([A-Za-z_]\w*)(?::[a-z]+)?\}", r"‹\1›", forma)
 
     def macro(m: "re.Match[str]") -> str:
@@ -59,7 +116,7 @@ def _forma_legible(forma: str) -> str:
 
     texto = re.sub(r"<([a-z_][a-z0-9_]*)>", macro, texto)
     texto = texto.replace("|", " / ")
-    return re.sub(r"\s+", " ", texto).strip()
+    return _con_tildes(re.sub(r"\s+", " ", texto).strip())
 
 
 def _formas(formas: List[str], cuantas: int = 4) -> str:
@@ -132,8 +189,12 @@ def diccionario_python() -> str:
         "|---|---|",
     ]
     for nombre in sorted(MACROS_PY):
-        palabras = ", ".join(" ".join(a) for a in MACROS_PY[nombre])
-        partes.append("| %s… | %s |" % (" ".join(MACROS_PY[nombre][0]), _celda(palabras)))
+        palabras: List[str] = []
+        for alternativa in MACROS_PY[nombre]:
+            legible = _con_tildes(" ".join(alternativa))
+            if legible not in palabras:
+                palabras.append(legible)
+        partes.append("| %s… | %s |" % (palabras[0], _celda(", ".join(palabras))))
     return "\n".join(partes) + "\n"
 
 

@@ -1,14 +1,18 @@
 """Texto: mayúsculas, quitar espacios, letras por posición, buscar, comprobar, dar formato...
 
+También qué tiene un texto (cifras, mayúsculas...), lo largo que es, el orden
+alfabético y recorrer sus palabras o sus líneas.
+
 Las posiciones se cuentan como las personas: la primera letra es la 1.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 
 from ..formas import RELLENO, definir_macros_py
-from ..lexico import PALABRA
+from ..lexico import NUMERO, PALABRA, SIMBOLO, TEXTO
 from ..nodos import Destino, Nodo, Resultado, literal
 from ...normalizar import normalizar
 from . import ADJETIVO, COMPARACION, POSTFIJO, Entrada
@@ -23,6 +27,8 @@ _TEXTUALES = (None, "str", "objeto")
 _NO_NUMERO = ("str", "list", "dict", "set", "tuple", "range", "bool", "none", "func", "clase", "modulo")
 #: Tipos que nunca son un texto ni un número.
 _NO_ESCALAR = ("list", "dict", "set", "tuple", "range", "func", "clase", "modulo")
+#: Tipos que nunca son un texto.
+_NO_TEXTO = ("int", "float", "bool", "none") + _NO_ESCALAR
 
 #: Las vocales, en minúsculas (con tildes y diéresis).
 VOCALES = "aeiouáéíóúü"
@@ -53,11 +59,11 @@ definir_macros_py(
         ],
         "texto_inicio": [
             "del principio", "al principio", "del inicio", "al inicio", "de delante", "delante", "por delante",
-            "de la izquierda", "a la izquierda", "iniciales", "de antes",
+            "de la izquierda", "a la izquierda", "iniciales", "inicial", "de antes",
         ],
         "texto_final": [
             "del final", "al final", "de detras", "detras", "por detras", "de la derecha", "a la derecha",
-            "finales", "de despues",
+            "finales", "final", "de despues",
         ],
         "texto_lados": [
             "de los lados", "a los lados", "sobrantes", "de sobra", "de los extremos", "de los bordes",
@@ -86,6 +92,8 @@ CARACTERES = {
     "arroba": "@", "arrobas": "@", "comilla": '"', "comillas": '"', "comillas dobles": '"',
     "comilla simple": "'", "comillas simples": "'", "apostrofo": "'", "apostrofos": "'",
     "salto de linea": "\n", "saltos de linea": "\n", "tabulador": "\t", "tabuladores": "\t",
+    "cero": "0", "ceros": "0", "igual": "=", "iguales": "=", "signo igual": "=", "signos igual": "=",
+    "signo de igual": "=", "signos de igual": "=", "estrella": "*", "estrellas": "*",
 }
 
 #: Separadores para unir: «une palabras con comas» → «hola, adiós».
@@ -168,12 +176,34 @@ def _letra_suelta(n: Nodo, p: Any) -> Nodo:
     return literal(t.original, inicio=n.inicio, fin=n.fin)
 
 
+def _escrito(n: Nodo, p: Any) -> str:
+    """Las palabras con las que se escribió ``n``, sin artículos: «los puntos» → ``"puntos"``."""
+    palabras = [p.t[k].clave for k in range(max(n.inicio, 0), min(n.fin, len(p.t))) if p.t[k].tipo == PALABRA]
+    while palabras and (palabras[0] in RELLENO or palabras[0] in ("todas", "todos", "cada")):
+        palabras.pop(0)
+    return " ".join(palabras)
+
+
 def _caracter(n: Nodo, p: Any) -> Nodo:
     """Un carácter dicho con palabras («comas», «la letra a») o el valor tal cual."""
     n = _letra_suelta(n, p)
     clave = _clave(n)
+    if clave is None and n.nombre_simple and n.tipo in _NO_TEXTO:
+        # «frase sin puntos» aunque haya una variable «puntos» (un número):
+        # quitar un número de un texto no tiene sentido; es el signo.
+        clave = _escrito(n, p)
     if clave is not None and clave in CARACTERES:
         return literal(CARACTERES[clave], inicio=n.inicio, fin=n.fin)
+    return n
+
+
+def _suelto(n: Nodo) -> Nodo:
+    """Palabras sueltas donde va un texto («busca mundo en texto»): son ese texto.
+
+    No cuentan como palabras que no se entienden.
+    """
+    if n.desconocido and n.es_literal and isinstance(n.valor, str):
+        return n.con(desconocido=False, desconocidas=())
     return n
 
 
@@ -249,12 +279,28 @@ def _metodo(nombre: str, tipo: Optional[str] = "str", argumentos: str = ""):
     return codigo
 
 
+def _destino_de_texto(destino: Destino, p: Any, tipos: tuple = (None, "str")) -> bool:
+    """Una variable que ya existe y se puede cambiar entera.
+
+    No vale un trozo de un texto («la primera letra de nombre» → ``nombre[0]``):
+    en Python un texto no se cambia por trozos, se hace otro.
+    """
+    if destino.nuevos or destino.tipo not in tipos:
+        return False
+    if "[" in destino.codigo:
+        base = destino.codigo.split("[", 1)[0]
+        encontrado = p.sim.buscar(base) if base.isidentifier() else None
+        if encontrado is not None and encontrado[1] == "str":
+            return False
+    return True
+
+
 def _en_sitio(plantilla: str):
     """Cambia una variable de texto: «pasa nombre a mayúsculas» → ``nombre = nombre.upper()``."""
 
     def codigo(v: Valores, p: Any) -> Optional[Resultado]:
         destino: Destino = v["d"]
-        if destino.nuevos or destino.tipo not in (None, "str"):
+        if not _destino_de_texto(destino, p):
             return None
         valor = plantilla.replace("{x}", destino.codigo)
         return Resultado("%s = %s" % (destino.codigo, valor), asigna=list(destino.nombres))
@@ -272,6 +318,7 @@ def _reemplazar(v: Valores, p: Any) -> Optional[Nodo]:
     b = literal("", inicio=b.inicio, fin=b.fin) if b.tipo == "none" else _caracter(b, p)
     if a.tipo in _NO_ESCALAR or b.tipo in _NO_ESCALAR:
         return None
+    a, b = _suelto(a), _suelto(b)
     return p.nodo("%s.replace(%s, %s)" % (p.envolver(x), _codigo_texto(a, p), _codigo_texto(b, p)), "str", [x, a, b])
 
 
@@ -285,7 +332,8 @@ def _cambiar_en(v: Valores, p: Any) -> Optional[Resultado]:
     b = literal("", inicio=b.inicio, fin=b.fin) if b.tipo == "none" else _caracter(b, p)
     if a.tipo in _NO_ESCALAR or b.tipo in _NO_ESCALAR:
         return None
-    v["a"], v["b"] = a, b  # las letras sueltas ya no son palabras desconocidas
+    a, b = _suelto(a), _suelto(b)
+    v["a"], v["b"] = a, b  # las palabras sueltas son el texto: ya no son desconocidas
     return Resultado(
         "%s = %s.replace(%s, %s)" % (destino.codigo, destino.codigo, _codigo_texto(a, p), _codigo_texto(b, p)),
         asigna=list(destino.nombres),
@@ -344,7 +392,7 @@ def _quitar_en(v: Valores, p: Any) -> Optional[Resultado]:
     """«quita las comas de texto» → ``texto = texto.replace(',', '')``."""
     destino: Destino = v["d"]
     c: Nodo = v["c"]
-    if destino.nuevos or destino.tipo not in (None, "str") or not isinstance(c.valor, str):
+    if not _destino_de_texto(destino, p) or not isinstance(c.valor, str):
         return None
     palabras = c.valor.split()
     while palabras and (normalizar(palabras[0]) in RELLENO or normalizar(palabras[0]) in ("todas", "todos")):
@@ -359,6 +407,8 @@ def _quitar_en(v: Valores, p: Any) -> Optional[Resultado]:
         if not letra:
             return None
         resultado = "%s.replace(%r, '')" % (destino.codigo, letra)
+    elif normalizar(palabras[0]) in ("palabra", "trozo") and len(palabras) >= 2:
+        resultado = "%s.replace(%r, '')" % (destino.codigo, " ".join(palabras[1:]))
     else:
         resultado = _quitar_codigo(normalizar(" ".join(palabras)), destino.codigo)
     if resultado is None:
@@ -366,12 +416,44 @@ def _quitar_en(v: Valores, p: Any) -> Optional[Resultado]:
     return Resultado("%s = %s" % (destino.codigo, resultado), asigna=list(destino.nombres))
 
 
+#: Lo que se puede quitar nombrándolo («las vocales», «las comas»...).
+_QUITABLES = sorted(set(_QUITAR_GRUPOS) | {k for k, c in CARACTERES.items() if c}, key=lambda k: (-len(k.split()), k))
+
+
+def _quitar_de_en(v: Valores, p: Any) -> Optional[Resultado]:
+    """«quita de texto las vocales», «borra de frase la letra a» (primero dónde, luego qué)."""
+    destino: Destino = v["d"]
+    if not _destino_de_texto(destino, p):
+        return None
+    c: Optional[Nodo] = v.get("c")
+    if c is not None:
+        signo = _signo(_letra_suelta(c, p), p)
+        if signo is None:
+            return None
+        return Resultado("%s = %s.replace(%r, '')" % (destino.codigo, destino.codigo, signo), asigna=list(destino.nombres))
+    palabras = _palabras(p)
+    for n in (3, 2, 1):
+        que = " ".join(palabras[-n:])
+        if len(palabras) > n and que in _QUITABLES:
+            resultado = _quitar_codigo(que, destino.codigo)
+            if resultado is None:
+                return None
+            return Resultado("%s = %s" % (destino.codigo, resultado), asigna=list(destino.nombres))
+    return None
+
+
+def _falsa_variable(x: Nodo, p: Any) -> bool:
+    """«si edad son cifras» con «edad» un número: el parser prueba también a leer
+    «edad» como una variable nueva; si ya existe, esa lectura sobra."""
+    return bool(x.desconocidas) and bool(x.nombre_simple) and p.sim.buscar(x.nombre_simple) is not None
+
+
 def _comprobar(plantilla: str, tipos: tuple = _TEXTUALES):
     """Una comprobación sobre un texto: ``"{x}.isalpha()"``, ``"not {x}.isalpha()"``..."""
 
     def codigo(v: Valores, p: Any) -> Optional[Nodo]:
         x: Nodo = v["x"]
-        if x.tipo not in tipos:
+        if x.tipo not in tipos or _falsa_variable(x, p):
             return None
         texto = p.envolver(x) if x.tipo in _TEXTUALES else _como_texto(x, p)
         return p.nodo(plantilla.replace("{x}", texto), "bool", [x])
@@ -390,7 +472,7 @@ def _comparar_sin_mayusculas(plantilla: str):
     def codigo(v: Valores, p: Any) -> Optional[Nodo]:
         x: Nodo = v["x"]
         y = _letra_suelta(v["y"], p)
-        if not _textual(x, y):
+        if not _textual(x, y) or _falsa_variable(x, p):
             return None
         hijos = [x]
         if y.es_literal and isinstance(y.valor, str):
@@ -406,17 +488,21 @@ def _comparar_sin_mayusculas(plantilla: str):
 
 def _empieza_con(v: Valores, p: Any) -> Optional[Nodo]:
     x: Nodo = v["x"]
-    if x.tipo not in _TEXTUALES:
+    if x.tipo not in _TEXTUALES or _falsa_variable(x, p):
         return None
-    y = _caracter(v["y"], p)
+    y = _suelto(_caracter(v["y"], p))
+    if y.tipo in _NO_ESCALAR:
+        return None
     return p.nodo("%s.startswith(%s)" % (p.envolver(x), _codigo_texto(y, p)), "bool", [x, y])
 
 
 def _termina_en(v: Valores, p: Any) -> Optional[Nodo]:
     x: Nodo = v["x"]
-    if x.tipo not in _TEXTUALES:
+    if x.tipo not in _TEXTUALES or _falsa_variable(x, p):
         return None
-    y = _caracter(v["y"], p)
+    y = _suelto(_caracter(v["y"], p))
+    if y.tipo in _NO_ESCALAR:
+        return None
     return p.nodo("%s.endswith(%s)" % (p.envolver(x), _codigo_texto(y, p)), "bool", [x, y])
 
 
@@ -435,7 +521,7 @@ def _contar(v: Valores, p: Any) -> Optional[Nodo]:
     x: Nodo = v["x"]
     if x.tipo in ("int", "float", "bool", "none", "func", "modulo") or x.desconocido:
         return None
-    y = _caracter(v["y"], p) if x.tipo in (None, "str") else v["y"]
+    y = _suelto(_caracter(v["y"], p)) if x.tipo in (None, "str") else v["y"]
     return p.nodo("%s.count(%s)" % (p.envolver(x), y.codigo), "int", [x, y])
 
 
@@ -472,6 +558,7 @@ def _buscar(metodo: str):
         y = _caracter(v["y"], p)
         if y.tipo in _NO_ESCALAR or y.tipo in ("bool", "none"):
             return None
+        y = _suelto(y)
         return p.nodo("%s.%s(%s) + 1" % (p.envolver(x), metodo, _codigo_texto(y, p)), "int", [x, y])
 
     return codigo
@@ -688,6 +775,18 @@ def _rellenar(metodo: str):
     return codigo
 
 
+def _repetido(v: Valores, p: Any) -> Optional[Nodo]:
+    """«'-' repetido 10 veces» → ``'-' * 10``; «7 repetido 3 veces» → «777» (el número como texto)."""
+    x: Nodo = v["x"]
+    n: Nodo = v["n"]
+    if n.tipo not in (None, "int") or n.desconocido or x.tipo in ("dict", "set", "range", "func", "clase", "modulo"):
+        return None
+    x = _suelto(x)
+    if x.tipo in ("int", "float", "bool", "none"):
+        return p.nodo("%s * %s" % (_codigo_texto(x, p), p.envolver(n)), "str", [x, n])
+    return p.nodo("%s * %s" % (p.envolver(x), p.envolver(n)), x.tipo if x.tipo in ("str", "list", "tuple") else None, [x, n])
+
+
 def _codigo_de_letra(v: Valores, p: Any) -> Optional[Nodo]:
     """«el código de la letra a» → ``ord('a')``."""
     x = _letra_suelta(v["x"], p)
@@ -732,6 +831,431 @@ def _palindromo(negado: bool):
             return None
         texto = "_es.texto_es_palindromo(%s)" % x.codigo
         return p.nodo(("not " if negado else "") + texto, "bool", [x])
+
+    return codigo
+
+
+def _signo(n: Nodo, p: Any) -> Optional[str]:
+    """El carácter (o el trozo) que nombra ``n``: «los puntos» → ``"."``, «la letra a», «'!'»."""
+    c = _caracter(n, p)
+    if c.es_literal and isinstance(c.valor, str) and c.valor and not c.desconocido:
+        return c.valor
+    if c.es_literal and c.tipo == "int" and isinstance(c.valor, int) and 0 <= c.valor <= 9:
+        return str(c.valor)
+    return None
+
+
+def _quitar_lados(metodo: str):
+    """«frase sin el punto del final» → ``frase.rstrip('.')`` (los espacios, sin decir nada: ``rstrip()``)."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        if x.tipo not in _TEXTUALES:
+            return None
+        c = _signo(v["c"], p)
+        if c is None:
+            return None
+        return p.nodo("%s.%s(%s)" % (p.envolver(x), metodo, "" if c == " " else repr(c)), "str", [x])
+
+    return codigo
+
+
+def _quitar_lados_en(metodo: str):
+    """«quita los puntos del final de frase» → ``frase = frase.rstrip('.')``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        destino: Destino = v["d"]
+        if not _destino_de_texto(destino, p):
+            return None
+        c = _signo(v["c"], p)
+        if c is None:
+            return None
+        argumento = "" if c == " " else repr(c)
+        return Resultado("%s = %s.%s(%s)" % (destino.codigo, destino.codigo, metodo, argumento), asigna=list(destino.nombres))
+
+    return codigo
+
+
+def _recortar_en(cuales: str):
+    """«quita la primera letra de nombre» → ``nombre = nombre[1:]``; «las 2 últimas» → ``nombre[:-2]``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        destino: Destino = v["d"]
+        if not _destino_de_texto(destino, p):
+            return None
+        n: Optional[Nodo] = v.get("n")
+        if n is None:
+            cuantas = "1"
+        else:
+            valor = p.entero(n)
+            if (valor is not None and valor < 1) or n.tipo not in (None, "int") or n.desconocido:
+                return None
+            cuantas = n.codigo if n.atomico else "(%s)" % n.codigo
+        trozo = "[%s:]" % cuantas if cuales == "primeras" else "[:-%s]" % cuantas
+        return Resultado("%s = %s%s" % (destino.codigo, destino.codigo, trozo), asigna=list(destino.nombres))
+
+    return codigo
+
+
+def _poner_delante(v: Valores, p: Any) -> Optional[Resultado]:
+    """«añade '¡' al principio de frase» → ``frase = '¡' + frase`` (solo con textos)."""
+    destino: Destino = v["d"]
+    x: Nodo = v["x"]
+    if not _destino_de_texto(destino, p, ("str",)) or x.tipo in _NO_ESCALAR:
+        return None
+    x = _suelto(x)
+    v["x"] = x
+    return Resultado(
+        "%s = %s + %s" % (destino.codigo, p.envolver(x) if x.tipo == "str" else _codigo_texto(x, p), destino.codigo),
+        asigna=list(destino.nombres),
+    )
+
+
+def _un_espacio(v: Valores, p: Any) -> Optional[Nodo]:
+    """«texto sin espacios de más» → ``' '.join(texto.split())``."""
+    x: Nodo = v["x"]
+    if x.tipo not in _TEXTUALES:
+        return None
+    return p.nodo("' '.join(%s.split())" % p.envolver(x), "str", [x])
+
+
+def _anagrama(negado: bool):
+    """«nombre es anagrama de frase» → ``_es.texto_es_anagrama(nombre, frase)``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x = _suelto(v["x"])
+        y = _suelto(v["y"])
+        if x.tipo not in _TEXTUALES or y.tipo not in _TEXTUALES or _falsa_variable(x, p):
+            return None
+        texto = "_es.texto_es_anagrama(%s, %s)" % (x.codigo, y.codigo)
+        return p.nodo("not " + texto if negado else texto, "bool", [x, y])
+
+    return codigo
+
+
+def _sin_palabra(primera: bool):
+    """«texto sin la primera palabra» → ``' '.join(texto.split()[1:])``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        if x.tipo not in _TEXTUALES or x.desconocido:
+            return None
+        trozo = "[1:]" if primera else "[:-1]"
+        return p.nodo("' '.join(%s.split()%s)" % (p.envolver(x), trozo), "str", [x])
+
+    return codigo
+
+
+def _sin_trozo(v: Valores, p: Any) -> Optional[Nodo]:
+    """«texto sin la palabra mundo» → ``texto.replace('mundo', '')``."""
+    x: Nodo = v["x"]
+    if x.tipo not in _TEXTUALES or x.desconocido:
+        return None
+    c = _suelto(v["c"])
+    if c.tipo not in (None, "str") or (c.es_literal and not c.valor):
+        return None
+    return p.nodo("%s.replace(%s, '')" % (p.envolver(x), c.codigo), "str", [x, c])
+
+
+def _intercalar(v: Valores, p: Any) -> Optional[Nodo]:
+    """«texto con un guion entre cada letra» → ``'-'.join(texto)``; «... entre palabras» → ``'-'.join(texto.split())``."""
+    x: Nodo = v["x"]
+    if x.tipo not in _TEXTUALES or x.desconocido:
+        return None
+    c = _signo(v["c"], p)
+    if c is None:
+        return None
+    if {"palabra", "palabras"} & set(_palabras(p, desde=v["c"].fin)):
+        c = _UNIR_CON.get(_escrito(v["c"], p), c)  # «con comas entre las palabras»: coma y espacio
+        return p.nodo("%r.join(%s.split())" % (c, p.envolver(x)), "str", [x])
+    return p.nodo("%r.join(%s)" % (c, x.codigo), "str", [x])
+
+
+def _mitad(primera: bool):
+    """«la primera mitad de texto» → ``texto[:len(texto) // 2]``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        if x.tipo not in _TEXTUALES + ("list", "tuple") or x.desconocido:
+            return None
+        corte = "len(%s) // 2" % x.codigo
+        trozo = "[:%s]" % corte if primera else "[%s:]" % corte
+        return p.nodo(p.envolver(x) + trozo, x.tipo if x.tipo in ("str", "list", "tuple") else None, [x])
+
+    return codigo
+
+
+def _saltando(inicio: str):
+    """«las letras pares de texto» → ``texto[1::2]`` (la 2.ª, la 4.ª...); impares → ``texto[::2]``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        if x.tipo not in _TEXTUALES or x.desconocido:
+            return None
+        return p.nodo("%s[%s::2]" % (p.envolver(x), inicio), "str", [x])
+
+    return codigo
+
+
+def _posicion_letra(v: Valores, p: Any) -> Optional[Nodo]:
+    """«la posición de la letra m en texto» → ``_es.posicion(texto, 'm')`` (como en las listas)."""
+    x: Nodo = v["x"]
+    if x.tipo not in (None, "str") or x.desconocido:
+        return None
+    y = _suelto(_caracter(v["y"], p))
+    if y.tipo in _NO_ESCALAR or y.tipo in ("float", "bool", "none"):
+        return None
+    return p.nodo("_es.posicion(%s, %s)" % (x.codigo, _codigo_texto(y, p)), "int", [x, y])
+
+
+def _primera_mayuscula_en(v: Valores, p: Any) -> Optional[Resultado]:
+    """«pon la primera letra de nombre en mayúscula» → ``nombre = nombre[:1].upper() + nombre[1:]``."""
+    destino: Destino = v["d"]
+    if not _destino_de_texto(destino, p):
+        return None
+    d = destino.codigo
+    return Resultado("%s = %s[:1].upper() + %s[1:]" % (d, d, d), asigna=list(destino.nombres))
+
+
+#: Signos que van a los dos lados: «nombre entre comillas» → ``'"' + nombre + '"'``.
+_ENVOLTORIOS = {
+    "comillas": ('"', '"'), "dobles": ('"', '"'), "simples": ("'", "'"), "parentesis": ("(", ")"),
+    "corchetes": ("[", "]"), "llaves": ("{", "}"), "exclamacion": ("¡", "!"), "exclamaciones": ("¡", "!"),
+    "interrogacion": ("¿", "?"), "interrogaciones": ("¿", "?"), "asteriscos": ("*", "*"),
+}
+
+
+def _entre_signos(v: Valores, p: Any) -> Optional[Nodo]:
+    """«nombre entre comillas» → ``'"' + nombre + '"'``; «hola entre paréntesis» → ``'(hola)'``."""
+    x = _suelto(v["x"])
+    if x.tipo in _NO_ESCALAR:
+        return None
+    signos = None
+    for palabra in _palabras(p, desde=x.fin):
+        if palabra in _ENVOLTORIOS:
+            signos = _ENVOLTORIOS[palabra]  # la última manda: «comillas simples»
+    if signos is None:
+        return None
+    abre, cierra = signos
+    if x.es_literal and isinstance(x.valor, str):
+        return p.nodo(repr(abre + x.valor + cierra), "str", [x])
+    if x.es_literal and x.tipo == "int" and isinstance(x.valor, int):
+        return p.nodo(repr("%s%d%s" % (abre, x.valor, cierra)), "str", [x])
+    return p.nodo("%r + %s + %r" % (abre, _como_texto(x, p), cierra), "str", [x])
+
+
+_NUMERICOS = ("int", "float")
+
+
+def _minusculas(n: Nodo, p: Any) -> str:
+    if n.es_literal and isinstance(n.valor, str):
+        return repr(n.valor.lower())
+    return "%s.lower()" % p.envolver(n)
+
+
+def _orden_alfabetico(operador: str):
+    """«nombre va antes que frase» → ``nombre.lower() < frase.lower()`` (sin mirar mayúsculas)."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x = _suelto(v["x"])
+        y = _suelto(v["y"])
+        if x.tipo in _NO_ESCALAR or y.tipo in _NO_ESCALAR or {x.tipo, y.tipo} & {"none", "bool"}:
+            return None
+        if _falsa_variable(x, p):
+            return None
+        if x.tipo in _NUMERICOS and y.tipo in _NUMERICOS:
+            return p.nodo("%s %s %s" % (p.envolver(x), operador, p.envolver(y)), "bool", [x, y])
+        if x.tipo in _NUMERICOS or y.tipo in _NUMERICOS:
+            return None
+        return p.nodo("%s %s %s" % (_minusculas(x, p), operador, _minusculas(y, p)), "bool", [x, y])
+
+    return codigo
+
+
+#: Qué se cuenta para ver lo largo que es un texto.
+_UNIDADES = {
+    "letras": "letras", "letra": "letras", "caracteres": "letras", "caracter": "letras", "simbolos": "letras",
+    "palabras": "palabras", "palabra": "palabras", "lineas": "lineas", "linea": "lineas",
+    "renglones": "lineas", "renglon": "lineas",
+}
+
+#: Lo que no tiene largo.
+_SIN_LARGO = ("int", "float", "bool", "none", "func", "clase", "modulo")
+
+
+def _medida(x: Nodo, p: Any, unidad: str) -> str:
+    if unidad == "palabras":
+        return "len(%s.split())" % p.envolver(x)
+    if unidad == "lineas":
+        return "len(%s.splitlines())" % p.envolver(x)
+    return "len(%s)" % x.codigo
+
+
+def _unidad(p: Any, desde: int) -> Optional[str]:
+    for palabra in _palabras(p, desde=desde):
+        if palabra in _UNIDADES:
+            return _UNIDADES[palabra]
+    return None
+
+
+def _largo(operador: str):
+    """«texto tiene más de 5 letras» → ``len(texto) > 5``; «... palabras» → ``len(texto.split()) > 5``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        n: Nodo = v["n"]
+        if x.tipo not in _TEXTUALES or x.desconocido or n.tipo not in (None, "int") or n.desconocido:
+            return None
+        if _falsa_variable(x, p):
+            return None
+        unidad = _unidad(p, n.fin)
+        if unidad is None:
+            return None
+        return p.nodo("%s %s %s" % (_medida(x, p, unidad), operador, p.envolver(n)), "bool", [x, n])
+
+    return codigo
+
+
+def _comparar_largos(operador: str):
+    """«nombre es más largo que frase» → ``len(nombre) > len(frase)``; «... que 5» → ``len(nombre) > 5``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        y = _suelto(v["y"])
+        if x.tipo in _SIN_LARGO or x.desconocido or _falsa_variable(x, p):
+            return None
+        unidad = _unidad(p, x.fin) or "letras"
+        if unidad != "letras" and x.tipo not in _TEXTUALES:
+            return None
+        if y.tipo == "int" or p.entero(y) is not None:
+            otro = p.envolver(y)
+        elif y.tipo in _SIN_LARGO or (unidad != "letras" and y.tipo not in _TEXTUALES):
+            return None
+        else:
+            otro = _medida(y, p, unidad)
+        return p.nodo("%s %s %s" % (_medida(x, p, unidad), operador, otro), "bool", [x, y])
+
+    return codigo
+
+
+#: «texto tiene números»: si alguna letra cumple algo.
+_HAY = {
+    "cifras": "any({l}.isdigit() for {l} in {x})",
+    "mayusculas": "any({l}.isupper() for {l} in {x})",
+    "minusculas": "any({l}.islower() for {l} in {x})",
+    "letras": "any({l}.isalpha() for {l} in {x})",
+    "vocales": "any({l}.lower() in %r for {l} in {x})" % VOCALES,
+    "signos": "any(not {l}.isalnum() and not {l}.isspace() for {l} in {x})",
+    "espacios": "' ' in {x}",
+}
+
+
+def _sigue_un_valor(p: Any) -> bool:
+    """Si detrás de la forma viene un valor suelto: «tiene el número 5», «tiene el signo @»."""
+    k = p.actual[1]
+    if k >= len(p.t):
+        return False
+    t = p.t[k]
+    if t.tipo in (NUMERO, TEXTO):
+        return True
+    if t.tipo == PALABRA:
+        return len(t.clave) == 1 and t.clave not in ("y", "e", "o", "u")
+    return t.tipo == SIMBOLO and t.clave not in (",", ";", ":", ")", ".")
+
+
+def _hay(que: str, negado: bool = False):
+    """«clave tiene números» → ``any(letra.isdigit() for letra in clave)``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        if x.tipo not in _TEXTUALES or x.desconocido or _sigue_un_valor(p) or _falsa_variable(x, p):
+            return None
+        letra = "caracter" if re.search(r"\bletra\b", x.codigo) else "letra"
+        texto = _HAY[que].replace("{l}", letra).replace("{x}", p.envolver(x))
+        if negado:
+            texto = texto.replace(" in ", " not in ") if que == "espacios" else "not " + texto
+        return p.nodo(texto, "bool", [x])
+
+    return codigo
+
+
+def _tiene_trozo(negado: bool):
+    """«nombre tiene la letra a» → ``'a' in nombre``; «texto tiene la cifra 5» → ``'5' in texto``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        if x.tipo not in _TEXTUALES or x.desconocido or _falsa_variable(x, p):
+            return None
+        y = _suelto(_caracter(v["y"], p))
+        if y.tipo in _NO_ESCALAR or y.tipo in ("float", "bool", "none"):
+            return None
+        operador = "not in" if negado else "in"
+        return p.nodo("%s %s %s" % (_codigo_texto(y, p), operador, p.envolver(x)), "bool", [x, y])
+
+    return codigo
+
+
+def _letra_del_medio(v: Valores, p: Any) -> Optional[Nodo]:
+    """«la letra del medio de texto» → ``texto[len(texto) // 2]``."""
+    x: Nodo = v["x"]
+    if x.tipo not in _TEXTUALES or x.desconocido:
+        return None
+    return p.nodo("%s[len(%s) // 2]" % (p.envolver(x), x.codigo), "str", [x])
+
+
+def _tira(v: Valores, p: Any) -> Optional[Nodo]:
+    """«una línea de 10 guiones» → ``'-' * 10``."""
+    n: Nodo = v["n"]
+    if n.tipo not in (None, "int") or n.desconocido:
+        return None
+    c = _signo(v["c"], p)
+    if c is None:
+        return None
+    return p.nodo("%r * %s" % (c, p.envolver(n)), "str", [n])
+
+
+def _seguidos(v: Valores, p: Any) -> Optional[Nodo]:
+    """«10 guiones seguidos» → ``'-' * 10``."""
+    n: Nodo = v["n"]
+    if n.tipo not in (None, "int") or n.desconocido:
+        return None
+    palabras = _palabras(p, desde=n.fin)
+    while palabras and palabras[-1] in ("seguidos", "seguidas", "juntos", "juntas", "en", "fila", "linea"):
+        palabras.pop()
+    c = CARACTERES.get(" ".join(palabras))
+    if c is None:
+        return None
+    return p.nodo("%r * %s" % (c, p.envolver(n)), "str", [n])
+
+
+#: Pistas de que un texto es el nombre de un archivo (eso lo recorre «archivos»).
+_PISTAS_RUTA = ("ruta", "archivo", "fichero", "carpeta", "directorio", "path", "file", "camino", "destino", "origen")
+
+
+def _parece_ruta(n: Nodo, p: Any) -> bool:
+    nombre = normalizar(n.nombre_simple or "")
+    if any(pista in nombre for pista in _PISTAS_RUTA):
+        return True
+    valor = n.valor if n.es_literal else p.sim.ns.get(n.nombre_simple) if n.nombre_simple else None
+    return isinstance(valor, str) and bool(re.search(r"[/\\]|\.[A-Za-z0-9]{1,5}$", valor))
+
+
+def _para_cada_trozo(metodo: str):
+    """«para cada palabra de texto» → ``for palabra in texto.split():``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        iterable: Nodo = v["iterable"]
+        if iterable.tipo != "str" or iterable.desconocido or _parece_ruta(iterable, p):
+            return None
+        variable = next((w for w in _palabras(p) if w in ("palabra", "linea", "renglon")), None)
+        if variable is None:
+            return None
+        return Resultado(
+            "for %s in %s.%s():" % (variable, p.envolver(iterable), metodo),
+            define=[(variable, "str")],
+            asigna=[variable],
+            bucle=variable,
+        )
 
     return codigo
 
@@ -784,6 +1308,59 @@ _SON_ESPACIOS = [
 _EN_BLANCO = [
     "{x} (esta|estan|este|esten|es|son|sea|sean) en blanco",
     "{x} (esta|este|es|sea) vacio o (con|tiene|lleva) (solo|solamente) espacios",
+]
+_CONTIENE = "(tiene|tienen|contiene|contienen|lleva|llevan|incluye|incluyen)"
+
+
+def _formas_hay(plurales: str, singulares: str, singular_suelto: bool = True) -> List[str]:
+    """«{x} tiene [algunos] números», «{x} tiene [algún] número» (y las mismas con «no»)."""
+    algun = "[algun|alguna]" if singular_suelto else "(algun|alguna)"
+    return [
+        "{x} %s [algun|alguna|algunos|algunas] %s" % (_CONTIENE, plurales),
+        "{x} %s %s %s" % (_CONTIENE, algun, singulares),
+    ]
+
+
+def _formas_no_hay(plurales: str, singulares: str) -> List[str]:
+    return [
+        "{x} no %s [ningun|ninguna] %s" % (_CONTIENE, plurales),
+        "{x} no %s [ningun|ninguna] %s" % (_CONTIENE, singulares),
+    ]
+
+
+_GRUPOS_HAY = {
+    "cifras": ("(numeros|cifras|digitos)", "(numero|cifra|digito)", True),
+    "mayusculas": (
+        "(mayusculas|letras mayusculas|letras en mayusculas|letras en mayuscula)",
+        "(mayuscula|letra mayuscula|letra en mayuscula)",
+        True,
+    ),
+    "minusculas": (
+        "(minusculas|letras minusculas|letras en minusculas|letras en minuscula)",
+        "(minuscula|letra minuscula|letra en minuscula)",
+        True,
+    ),
+    "letras": ("letras", "letra", False),
+    "vocales": ("vocales", "vocal", True),
+    "espacios": ("(espacios|espacios en blanco|blancos)", "(espacio|espacio en blanco)", True),
+    "signos": (
+        "(signos|simbolos|signos de puntuacion|caracteres especiales|simbolos raros|caracteres raros)",
+        "(signo|simbolo|signo de puntuacion|caracter especial|simbolo raro|caracter raro)",
+        True,
+    ),
+}
+
+_TENER = "(tiene|tienen|lleva|llevan)"
+_UNIDAD = "(letras|letra|caracteres|caracter|palabras|palabra|lineas|linea|renglones|renglon)"
+_ANTES = "(va|viene|esta|queda|sale|iria|ira)"
+_ALFABETICO = "[alfabeticamente|en orden alfabetico|por orden alfabetico|en el abecedario|en el diccionario|segun el abecedario]"
+#: Signos que se repiten en fila: «10 guiones seguidos».
+_EN_FILA = "|".join(sorted(k for k in CARACTERES if k.split()[0].endswith("s") and k.split()[0] != "dos"))
+
+_SON_LETRAS_Y_ESPACIOS = [
+    "{x} (es|son) (todo|solo|solamente) letras y espacios",
+    "{x} (tiene|tienen|lleva|llevan|contiene) (solo|solamente) letras y espacios",
+    "{x} (solo|solamente) (tiene|tienen|lleva|llevan) letras y espacios",
 ]
 _ES_VOCAL = ["{x} (es|sea|son|sean) [una] (vocal|vocales)"]
 _ES_CONSONANTE = ["{x} (es|sea|son|sean) [una] (consonante|consonantes)"]
@@ -845,6 +1422,7 @@ ENTRADAS: List[Entrada] = [
         python="x.title()",
         formas=[
             "{x} (como titulo|en forma de titulo|en formato titulo|con cada palabra en mayuscula|con mayuscula en cada palabra|cada palabra con mayuscula|con las iniciales en mayuscula)",
+            "{x} con (primera letra|inicial|primera) de cada palabra en <texto_mayus>",
         ],
         codigo=_metodo("title"),
         precedencia=POSTFIJO,
@@ -898,13 +1476,42 @@ ENTRADAS: List[Entrada] = [
         descripcion="Cambia las mayúsculas por minúsculas (y al revés) en una variable de texto",
         ejemplos=[("intercambia mayúsculas y minúsculas de texto", "texto = texto.swapcase()")],
     ),
+    Entrada(
+        python="x = x.capitalize()",
+        formas=[
+            "<texto_pasar> {d:destino} (con mayuscula inicial|con la primera en mayuscula|con la primera letra en mayuscula|con la inicial en mayuscula|empezando por mayuscula)",
+            "(pon|poner) (mayuscula inicial|inicial en mayuscula|primera letra en mayuscula|primera en mayuscula) (a|en) {d:destino}",
+        ],
+        codigo=_en_sitio("{x}.capitalize()"),
+        clase="sentencia",
+        descripcion="Deja una variable de texto con la primera letra en mayúscula (y el resto en minúsculas)",
+        ejemplos=[("pon nombre con mayúscula inicial", "nombre = nombre.capitalize()")],
+    ),
+    Entrada(
+        python="x = x[:1].upper() + x[1:]",
+        formas=["<texto_pasar> (primera letra|inicial|primera) de {d:destino} (en|a) <texto_mayus>"],
+        codigo=_primera_mayuscula_en,
+        clase="sentencia",
+        descripcion="Pone en mayúscula solo la primera letra de una variable de texto (el resto se queda igual)",
+        ejemplos=[("pon la primera letra de nombre en mayúscula", "nombre = nombre[:1].upper() + nombre[1:]")],
+    ),
+    Entrada(
+        python="x = x.title()",
+        formas=[
+            "<texto_pasar> {d:destino} (como titulo|en formato titulo|en forma de titulo|con cada palabra en mayuscula|con mayuscula en cada palabra|con iniciales en mayuscula)",
+        ],
+        codigo=_en_sitio("{x}.title()"),
+        clase="sentencia",
+        descripcion="Deja una variable de texto con cada palabra empezando en mayúscula",
+        ejemplos=[("pon texto como título", "texto = texto.title()")],
+    ),
     # --- Espacios --------------------------------------------------------
     Entrada(
         python="x.strip()",
         formas=[
             "{x} sin espacios <texto_lados>",
             "{x} sin espacios (al principio ni al final|delante ni detras|ni al principio ni al final)",
-            "{x} (limpio|limpia|limpios|recortado|recortada|sin espacios de mas)",
+            "{x} (limpio|limpia|limpios|recortado|recortada)",
         ],
         codigo=_metodo("strip"),
         precedencia=POSTFIJO,
@@ -961,6 +1568,80 @@ ENTRADAS: List[Entrada] = [
         descripcion="Quita los espacios del final de una variable de texto",
         ejemplos=[("quita los espacios del final de frase", "frase = frase.rstrip()")],
     ),
+    Entrada(
+        python="x.strip(c)",
+        formas=["{x} sin {c} <texto_lados>"],
+        codigo=_quitar_lados("strip"),
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="Sin un signo (o una letra) al principio ni al final: «frase sin puntos a los lados»",
+        ejemplos=[("muestra frase sin guiones a los lados", "print(frase.strip('-'))")],
+    ),
+    Entrada(
+        python="x.lstrip(c)",
+        formas=["{x} sin {c} <texto_inicio>"],
+        codigo=_quitar_lados("lstrip"),
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="Sin un signo (o una letra) al principio: «n sin los ceros de delante»",
+        ejemplos=[("muestra respuesta sin los ceros de delante", "print(respuesta.lstrip('0'))")],
+    ),
+    Entrada(
+        python="x.rstrip(c)",
+        formas=["{x} sin {c} <texto_final>"],
+        codigo=_quitar_lados("rstrip"),
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="Sin un signo (o una letra) al final: «frase sin el punto del final»",
+        ejemplos=[("muestra frase sin el punto del final", "print(frase.rstrip('.'))")],
+    ),
+    Entrada(
+        python="x = x.strip(c)",
+        formas=["<quitar> {c} <texto_lados> (de|a|en) {d:destino}"],
+        codigo=_quitar_lados_en("strip"),
+        clase="sentencia",
+        descripcion="Quita un signo (o una letra) del principio y del final de una variable de texto",
+        ejemplos=[("quita las comillas de los lados de texto", "texto = texto.strip('\"')")],
+    ),
+    Entrada(
+        python="x = x.lstrip(c)",
+        formas=["<quitar> {c} <texto_inicio> (de|a|en) {d:destino}"],
+        codigo=_quitar_lados_en("lstrip"),
+        clase="sentencia",
+        descripcion="Quita un signo (o una letra) del principio de una variable de texto",
+        ejemplos=[("quita los ceros del principio de respuesta", "respuesta = respuesta.lstrip('0')")],
+    ),
+    Entrada(
+        python="x = x.rstrip(c)",
+        formas=["<quitar> {c} <texto_final> (de|a|en) {d:destino}"],
+        codigo=_quitar_lados_en("rstrip"),
+        clase="sentencia",
+        descripcion="Quita un signo (o una letra) del final de una variable de texto",
+        ejemplos=[("quita el punto del final de frase", "frase = frase.rstrip('.')"), ("quita el punto final de frase", "frase = frase.rstrip('.')")],
+    ),
+    Entrada(
+        python="' '.join(x.split())",
+        formas=[
+            "{x} (sin espacios de mas|sin espacios dobles|sin dobles espacios|sin espacios repetidos|con un solo espacio|con espacios simples|con los espacios arreglados)",
+        ],
+        codigo=_un_espacio,
+        tipo="str",
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="Sin espacios de más: ni a los lados ni dos seguidos en medio",
+        ejemplos=[("muestra texto sin espacios de más", "print(' '.join(texto.split()))")],
+    ),
+    Entrada(
+        python="x = ' '.join(x.split())",
+        formas=[
+            "<quitar> (espacios de mas|espacios dobles|dobles espacios|espacios repetidos) (de|a|en) {d:destino}",
+            "(arregla|arreglar|limpia|limpiar) [los] espacios (de|a|en) {d:destino}",
+        ],
+        codigo=_en_sitio("' '.join({x}.split())"),
+        clase="sentencia",
+        descripcion="Quita los espacios de más de una variable de texto (a los lados y repetidos)",
+        ejemplos=[("quita los espacios de más de texto", "texto = ' '.join(texto.split())")],
+    ),
     # --- Quitar letras ---------------------------------------------------
     Entrada(
         python="x.replace(' ', '')",
@@ -970,6 +1651,33 @@ ENTRADAS: List[Entrada] = [
         sufijo=ADJETIVO,
         descripcion="El texto sin ningún espacio (ni en medio)",
         ejemplos=[("muestra texto sin espacios", "print(texto.replace(' ', ''))")],
+    ),
+    Entrada(
+        python="' '.join(x.split()[1:])",
+        formas=["{x} sin (primera|primer) palabra"],
+        codigo=_sin_palabra(True),
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="El texto sin su primera palabra",
+        ejemplos=[("muestra texto sin la primera palabra", "print(' '.join(texto.split()[1:]))")],
+    ),
+    Entrada(
+        python="' '.join(x.split()[:-1])",
+        formas=["{x} sin (ultima|ultimo) palabra"],
+        codigo=_sin_palabra(False),
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="El texto sin su última palabra",
+        ejemplos=[("muestra texto sin la última palabra", "print(' '.join(texto.split()[:-1]))")],
+    ),
+    Entrada(
+        python="x.replace(palabra, '')",
+        formas=["{x} sin (palabra|trozo) {c}"],
+        codigo=_sin_trozo,
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="El texto sin una palabra (o un trozo) que se diga: «texto sin la palabra mundo»",
+        ejemplos=[("muestra texto sin la palabra mundo", "print(texto.replace('mundo', ''))")],
     ),
     Entrada(
         python="x.replace(c, '')",
@@ -1034,12 +1742,61 @@ ENTRADAS: List[Entrada] = [
             ("quita las tildes de texto", "texto = _es.texto_sin_tildes(texto)"),
         ],
     ),
+    Entrada(
+        python="x = x.replace(c, '') (primero dónde)",
+        formas=[
+            "<quitar> (de|del|a) {d:destino} (%s)" % "|".join(_QUITABLES),
+            "<quitar> (de|del|a) {d:destino} <texto_letra> {c}",
+        ],
+        codigo=_quitar_de_en,
+        clase="sentencia",
+        descripcion="Lo mismo dicho al revés: primero de dónde y luego qué se quita",
+        ejemplos=[
+            ("quita de texto las vocales", "texto = ''.join(letra for letra in texto if letra.lower() not in 'aeiouáéíóúü')"),
+            ("borra de frase la letra a", "frase = frase.replace('a', '')"),
+        ],
+    ),
+    Entrada(
+        python="x = x[1:]",
+        formas=[
+            "<quitar> (primera|primer) <texto_letra> (de|a) {d:destino}",
+            "<quitar> (primeras|primeros) {n} <texto_letras> (de|a) {d:destino}",
+            "<quitar> {n} (primeras|primeros) <texto_letras> (de|a) {d:destino}",
+        ],
+        codigo=_recortar_en("primeras"),
+        clase="sentencia",
+        descripcion="Quita la primera letra (o las primeras que se digan) de una variable de texto",
+        ejemplos=[("quita la primera letra de nombre", "nombre = nombre[1:]"), ("quita las 2 primeras letras de texto", "texto = texto[2:]")],
+    ),
+    Entrada(
+        python="x = x[:-1]",
+        formas=[
+            "<quitar> (ultima|ultimo) <texto_letra> (de|a) {d:destino}",
+            "<quitar> (ultimas|ultimos) {n} <texto_letras> (de|a) {d:destino}",
+            "<quitar> {n} (ultimas|ultimos) <texto_letras> (de|a) {d:destino}",
+        ],
+        codigo=_recortar_en("ultimas"),
+        clase="sentencia",
+        descripcion="Quita la última letra (o las últimas que se digan) de una variable de texto",
+        ejemplos=[("quita la última letra de nombre", "nombre = nombre[:-1]"), ("borra las 3 últimas letras de frase", "frase = frase[:-3]")],
+    ),
+    Entrada(
+        python="x = y + x",
+        formas=[
+            "(<anadir>|inserta|insertar) {x:valor} (al principio de|al inicio de|al comienzo de|delante de) {d:destino}",
+        ],
+        codigo=_poner_delante,
+        clase="sentencia",
+        descripcion="Pone un texto delante de lo que ya tiene una variable de texto",
+        ejemplos=[("añade '¡' al principio de frase", "frase = '¡' + frase")],
+    ),
     # --- Cambiar trozos --------------------------------------------------
     Entrada(
         python="x.replace(a, b)",
         formas=[
             "{x} (cambiando|reemplazando|sustituyendo|poniendo) [<texto_letra>] {a} por [<texto_letra>] {b}",
             "(reemplaza|sustituye|cambia) [<texto_letra>] {a} por [<texto_letra>] {b} en {x}",
+            "{x} con [<texto_letra>] {b} (en vez de|en lugar de) [<texto_letra>] {a}",
         ],
         codigo=_reemplazar,
         precedencia=POSTFIJO,
@@ -1068,8 +1825,10 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x.split()",
         formas=[
-            "(palabras de|las palabras de|parte en palabras|divide en palabras) {x}",
+            "(palabras de|parte en palabras|divide en palabras) {x}",
+            "lista de palabras de {x}",
             "{x} (en palabras|partido en palabras|separado en palabras|dividido en palabras|palabra a palabra|palabra por palabra)",
+            "{x} (como|en forma de|convertido en|convertida en|pasado a|pasada a) lista de palabras",
         ],
         codigo=_metodo("split", "list"),
         precedencia=POSTFIJO,
@@ -1093,8 +1852,10 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x.splitlines()",
         formas=[
-            "(lineas de|las lineas de|renglones de|los renglones de) {x}",
+            "(lineas|renglones) de {x}",
+            "lista de (lineas|renglones) de {x}",
             "{x} (en lineas|partido en lineas|separado en lineas|linea a linea|linea por linea|por lineas)",
+            "{x} (como|en forma de|convertido en|convertida en|pasado a|pasada a) lista de (lineas|renglones)",
         ],
         codigo=_metodo("splitlines", "list"),
         precedencia=POSTFIJO,
@@ -1104,13 +1865,33 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="list(x)",
-        formas=["(letras de|las letras de|caracteres de|los caracteres de) {x}", "{x} letra a letra"],
+        formas=["(letras|caracteres) de {x}", "{x} letra a letra"],
         codigo="list({x})",
         tipo="list",
         precedencia=POSTFIJO,
         sufijo=ADJETIVO,
         descripcion="Las letras de un texto, en una lista",
         ejemplos=[("muestra las letras de nombre", "print(list(nombre))")],
+    ),
+    Entrada(
+        python="for palabra in x.split()",
+        formas=["(para|por) cada palabra (de|en|dentro de|que hay en|del) {iterable:expr}"],
+        codigo=_para_cada_trozo("split"),
+        clase="bloque",
+        bloque="para",
+        descripcion="Repite algo con cada palabra de un texto",
+        nota="Si es una lista, recorre la lista; si es el nombre de un archivo, recorre las palabras del archivo.",
+        ejemplos=[("para cada palabra de texto muestra palabra", "for palabra in texto.split():\n    print(palabra)")],
+    ),
+    Entrada(
+        python="for linea in x.splitlines()",
+        formas=["(para|por) cada (linea|renglon) (de|en|dentro de|que hay en|del) {iterable:expr}"],
+        codigo=_para_cada_trozo("splitlines"),
+        clase="bloque",
+        bloque="para",
+        descripcion="Repite algo con cada línea de un texto",
+        nota="Si es un archivo, se leen sus líneas.",
+        ejemplos=[("para cada línea de texto muestra linea", "for linea in texto.splitlines():\n    print(linea)")],
     ),
     Entrada(
         python="sep.join(lista)",
@@ -1131,6 +1912,21 @@ ENTRADAS: List[Entrada] = [
             ("muestra une palabras con comas", "print(_es.unir(palabras, ', '))"),
             ("muestra une las letras de nombre sin espacios", "print(_es.unir(list(nombre), ''))"),
             ("saludo vale une frase y nombre", "saludo = _es.unir([frase, nombre], ' ')"),
+        ],
+    ),
+    Entrada(
+        python="'-'.join(x)",
+        formas=[
+            "{x} con {c} entre (cada letra|letras|letra y letra|cada caracter|caracteres|cada palabra|palabras|palabra y palabra)",
+        ],
+        codigo=_intercalar,
+        tipo="str",
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="El texto con un signo metido entre cada letra (o entre cada palabra)",
+        ejemplos=[
+            ("muestra texto con un guion entre cada letra", "print('-'.join(texto))"),
+            ("muestra texto con comas entre las palabras", "print(', '.join(texto.split()))"),
         ],
     ),
     # --- Empieza, termina, contiene ---------------------------------------
@@ -1257,6 +2053,26 @@ ENTRADAS: List[Entrada] = [
         descripcion="Si un texto termina en otro, aunque cambien las mayúsculas",
         ejemplos=[("si archivo termina en '.TXT' sin mirar mayúsculas", "if archivo.lower().endswith('.txt'):\n    pass")],
     ),
+    # --- Orden alfabético ------------------------------------------------
+    Entrada(
+        python="x.lower() < y.lower()",
+        formas=["{x} %s antes (que|de) {y} %s" % (_ANTES, _ALFABETICO), "{x} no %s despues (que|de) {y} %s" % (_ANTES, _ALFABETICO)],
+        codigo=_orden_alfabetico("<"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto va antes que otro por orden alfabético (sin mirar mayúsculas)",
+        nota="Las letras con tilde y la ñ van detrás de la z.",
+        ejemplos=[("si nombre va antes que frase alfabéticamente", "if nombre.lower() < frase.lower():\n    pass")],
+    ),
+    Entrada(
+        python="x.lower() > y.lower()",
+        formas=["{x} %s despues (que|de) {y} %s" % (_ANTES, _ALFABETICO), "{x} no %s antes (que|de) {y} %s" % (_ANTES, _ALFABETICO)],
+        codigo=_orden_alfabetico(">"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto va después que otro por orden alfabético (sin mirar mayúsculas)",
+        ejemplos=[("si nombre va después de frase", "if nombre.lower() > frase.lower():\n    pass")],
+    ),
     # --- Comprobar cómo es un texto ---------------------------------------
     Entrada(
         python="x.isdigit()",
@@ -1312,6 +2128,24 @@ ENTRADAS: List[Entrada] = [
         precedencia=COMPARACION,
         descripcion="Si un texto tiene algo que no es una letra ni una cifra",
         ejemplos=[("si clave no tiene solo letras y números", "if not clave.isalnum():\n    pass")],
+    ),
+    Entrada(
+        python="all(letra.isalpha() or letra.isspace() for letra in x)",
+        formas=_SON_LETRAS_Y_ESPACIOS,
+        codigo=_comprobar("all(letra.isalpha() or letra.isspace() for letra in {x})"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene solo letras y espacios (sirve para nombres y apellidos)",
+        ejemplos=[("si nombre tiene solo letras y espacios", "if all(letra.isalpha() or letra.isspace() for letra in nombre):\n    pass")],
+    ),
+    Entrada(
+        python="not all(letra.isalpha() or letra.isspace() for letra in x)",
+        formas=_no(_SON_LETRAS_Y_ESPACIOS),
+        codigo=_comprobar("not all(letra.isalpha() or letra.isspace() for letra in {x})"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene algo que no es una letra ni un espacio",
+        ejemplos=[("si nombre no tiene solo letras y espacios", "if not all(letra.isalpha() or letra.isspace() for letra in nombre):\n    pass")],
     ),
     Entrada(
         python="x.isupper()",
@@ -1421,12 +2255,300 @@ ENTRADAS: List[Entrada] = [
         descripcion="Si no se lee igual del derecho y del revés",
         ejemplos=[("si palabra no es capicúa", "if not _es.texto_es_palindromo(palabra):\n    pass")],
     ),
+    # --- Lo largo que es un texto -----------------------------------------
+    Entrada(
+        python="_es.texto_es_anagrama(x, y)",
+        formas=["{x} (es|son|sea|sean) [un|una] anagrama (de|que) {y}", "{x} y {y} (son|sean) anagramas"],
+        codigo=_anagrama(False),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si dos textos tienen las mismas letras en otro orden («amor» y «Roma»)",
+        nota="No mira mayúsculas, espacios, signos ni tildes.",
+        ejemplos=[("si nombre es anagrama de frase", "if _es.texto_es_anagrama(nombre, frase):\n    pass")],
+    ),
+    Entrada(
+        python="not _es.texto_es_anagrama(x, y)",
+        formas=["{x} no (es|son|sea|sean) [un|una] anagrama (de|que) {y}", "{x} y {y} no (son|sean) anagramas"],
+        codigo=_anagrama(True),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si dos textos no tienen las mismas letras",
+        ejemplos=[("si nombre no es anagrama de texto", "if not _es.texto_es_anagrama(nombre, texto):\n    pass")],
+    ),
+    Entrada(
+        python="len(x) > n",
+        formas=["{x} %s mas de {n} %s" % (_TENER, _UNIDAD)],
+        codigo=_largo(">"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene más letras (o palabras, o líneas) que un número",
+        ejemplos=[
+            ("si texto tiene más de 5 letras", "if len(texto) > 5:\n    pass"),
+            ("si frase tiene más de 3 palabras", "if len(frase.split()) > 3:\n    pass"),
+        ],
+    ),
+    Entrada(
+        python="len(x) < n",
+        formas=["{x} %s menos de {n} %s" % (_TENER, _UNIDAD)],
+        codigo=_largo("<"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene menos letras (o palabras, o líneas) que un número",
+        ejemplos=[("si nombre tiene menos de 3 letras", "if len(nombre) < 3:\n    pass")],
+    ),
+    Entrada(
+        python="len(x) >= n",
+        formas=[
+            "{x} %s (al menos|como minimo|minimo|por lo menos) {n} %s" % (_TENER, _UNIDAD),
+            "{x} no %s menos de {n} %s" % (_TENER, _UNIDAD),
+        ],
+        codigo=_largo(">="),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene por lo menos tantas letras (o palabras, o líneas)",
+        ejemplos=[("si respuesta tiene al menos 8 caracteres", "if len(respuesta) >= 8:\n    pass")],
+    ),
+    Entrada(
+        python="len(x) <= n",
+        formas=[
+            "{x} %s (como mucho|como maximo|maximo|a lo sumo) {n} %s" % (_TENER, _UNIDAD),
+            "{x} no %s mas de {n} %s" % (_TENER, _UNIDAD),
+        ],
+        codigo=_largo("<="),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene como mucho tantas letras (o palabras, o líneas)",
+        ejemplos=[("si nombre tiene como máximo 10 letras", "if len(nombre) <= 10:\n    pass")],
+    ),
+    Entrada(
+        python="len(x) == n",
+        formas=["{x} %s [exactamente|justo|justamente] {n} %s" % (_TENER, _UNIDAD)],
+        codigo=_largo("=="),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene justo tantas letras (o palabras, o líneas)",
+        ejemplos=[("si texto tiene 10 letras", "if len(texto) == 10:\n    pass")],
+    ),
+    Entrada(
+        python="len(x) != n",
+        formas=["{x} no %s [exactamente|justo|justamente] {n} %s" % (_TENER, _UNIDAD)],
+        codigo=_largo("!="),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto no tiene justo tantas letras (o palabras, o líneas)",
+        ejemplos=[("si respuesta no tiene 4 letras", "if len(respuesta) != 4:\n    pass")],
+    ),
+    Entrada(
+        python="len(x) > len(y)",
+        formas=[
+            "{x} (es|sea|son|sean) mas (largo|larga|largos|largas) (que|de) {y} [%s]" % _UNIDAD,
+            "{x} %s mas %s (que|de) {y}" % (_TENER, _UNIDAD),
+        ],
+        codigo=_comparar_largos(">"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto es más largo que otro (o que un número de letras)",
+        ejemplos=[
+            ("si nombre es más largo que frase", "if len(nombre) > len(frase):\n    pass"),
+            ("si texto tiene más palabras que frase", "if len(texto.split()) > len(frase.split()):\n    pass"),
+        ],
+    ),
+    Entrada(
+        python="len(x) < len(y)",
+        formas=[
+            "{x} (es|sea|son|sean) mas (corto|corta|cortos|cortas) (que|de) {y} [%s]" % _UNIDAD,
+            "{x} %s menos %s (que|de) {y}" % (_TENER, _UNIDAD),
+        ],
+        codigo=_comparar_largos("<"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto es más corto que otro (o que un número de letras)",
+        ejemplos=[("si nombre tiene menos letras que texto", "if len(nombre) < len(texto):\n    pass")],
+    ),
+    Entrada(
+        python="len(x) == len(y)",
+        formas=[
+            "{x} (es|sea|son|sean) igual de (largo|larga|largos|largas) que {y}",
+            "{x} (es|sea|son|sean) (tan largo|tan larga|tan largos|tan largas) como {y}",
+            "{x} %s (tantas|tantos) %s como {y}" % (_TENER, _UNIDAD),
+        ],
+        codigo=_comparar_largos("=="),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si dos textos son igual de largos",
+        ejemplos=[("si nombre es igual de largo que frase", "if len(nombre) == len(frase):\n    pass")],
+    ),
+    # --- Qué tiene un texto -----------------------------------------------
+    Entrada(
+        python="any(letra.isdigit() for letra in x)",
+        formas=_formas_hay(*_GRUPOS_HAY["cifras"]),
+        codigo=_hay("cifras"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene alguna cifra",
+        ejemplos=[("si respuesta tiene números", "if any(letra.isdigit() for letra in respuesta):\n    pass")],
+    ),
+    Entrada(
+        python="not any(letra.isdigit() for letra in x)",
+        formas=_formas_no_hay(*_GRUPOS_HAY["cifras"][:2]),
+        codigo=_hay("cifras", negado=True),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto no tiene ninguna cifra",
+        ejemplos=[("si nombre no tiene ningún número", "if not any(letra.isdigit() for letra in nombre):\n    pass")],
+    ),
+    Entrada(
+        python="any(letra.isupper() for letra in x)",
+        formas=_formas_hay(*_GRUPOS_HAY["mayusculas"]),
+        codigo=_hay("mayusculas"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene alguna letra mayúscula",
+        ejemplos=[("si respuesta tiene alguna mayúscula", "if any(letra.isupper() for letra in respuesta):\n    pass")],
+    ),
+    Entrada(
+        python="not any(letra.isupper() for letra in x)",
+        formas=_formas_no_hay(*_GRUPOS_HAY["mayusculas"][:2]),
+        codigo=_hay("mayusculas", negado=True),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto no tiene ninguna letra mayúscula",
+        ejemplos=[("si texto no tiene mayúsculas", "if not any(letra.isupper() for letra in texto):\n    pass")],
+    ),
+    Entrada(
+        python="any(letra.islower() for letra in x)",
+        formas=_formas_hay(*_GRUPOS_HAY["minusculas"]),
+        codigo=_hay("minusculas"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene alguna letra minúscula",
+        ejemplos=[("si respuesta tiene minúsculas", "if any(letra.islower() for letra in respuesta):\n    pass")],
+    ),
+    Entrada(
+        python="not any(letra.islower() for letra in x)",
+        formas=_formas_no_hay(*_GRUPOS_HAY["minusculas"][:2]),
+        codigo=_hay("minusculas", negado=True),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto no tiene ninguna letra minúscula",
+        ejemplos=[("si texto no tiene minúsculas", "if not any(letra.islower() for letra in texto):\n    pass")],
+    ),
+    Entrada(
+        python="any(letra.isalpha() for letra in x)",
+        formas=_formas_hay(*_GRUPOS_HAY["letras"]),
+        codigo=_hay("letras"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene alguna letra",
+        ejemplos=[("si respuesta tiene letras", "if any(letra.isalpha() for letra in respuesta):\n    pass")],
+    ),
+    Entrada(
+        python="not any(letra.isalpha() for letra in x)",
+        formas=_formas_no_hay("letras", "(alguna|ninguna) letra"),
+        codigo=_hay("letras", negado=True),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto no tiene ninguna letra",
+        ejemplos=[("si respuesta no tiene letras", "if not any(letra.isalpha() for letra in respuesta):\n    pass")],
+    ),
+    Entrada(
+        python="any(letra in vocales for letra in x)",
+        formas=_formas_hay(*_GRUPOS_HAY["vocales"]),
+        codigo=_hay("vocales"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene alguna vocal",
+        ejemplos=[("si frase tiene vocales", "if any(letra.lower() in 'aeiouáéíóúü' for letra in frase):\n    pass")],
+    ),
+    Entrada(
+        python="not any(letra in vocales for letra in x)",
+        formas=_formas_no_hay(*_GRUPOS_HAY["vocales"][:2]),
+        codigo=_hay("vocales", negado=True),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto no tiene ninguna vocal",
+        ejemplos=[("si texto no tiene vocales", "if not any(letra.lower() in 'aeiouáéíóúü' for letra in texto):\n    pass")],
+    ),
+    Entrada(
+        python="' ' in x",
+        formas=_formas_hay(*_GRUPOS_HAY["espacios"]),
+        codigo=_hay("espacios"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene algún espacio",
+        ejemplos=[("si texto tiene espacios", "if ' ' in texto:\n    pass")],
+    ),
+    Entrada(
+        python="' ' not in x",
+        formas=_formas_no_hay(*_GRUPOS_HAY["espacios"][:2]),
+        codigo=_hay("espacios", negado=True),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto no tiene ningún espacio",
+        ejemplos=[("si nombre no tiene espacios", "if ' ' not in nombre:\n    pass")],
+    ),
+    Entrada(
+        python="any(not letra.isalnum() ... for letra in x)",
+        formas=_formas_hay(*_GRUPOS_HAY["signos"]),
+        codigo=_hay("signos"),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene algún signo (algo que no es letra, cifra ni espacio)",
+        ejemplos=[
+            (
+                "si respuesta tiene algún símbolo",
+                "if any(not letra.isalnum() and not letra.isspace() for letra in respuesta):\n    pass",
+            )
+        ],
+    ),
+    Entrada(
+        python="not any(not letra.isalnum() ... for letra in x)",
+        formas=_formas_no_hay(*_GRUPOS_HAY["signos"][:2]),
+        codigo=_hay("signos", negado=True),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto no tiene ningún signo (solo letras, cifras y espacios)",
+        ejemplos=[
+            (
+                "si nombre no tiene signos",
+                "if not any(not letra.isalnum() and not letra.isspace() for letra in nombre):\n    pass",
+            )
+        ],
+    ),
+    Entrada(
+        python="'a' in x",
+        formas=[
+            "{x} %s <texto_letra> {y}" % _CONTIENE,
+            "{x} %s (palabra|trozo|cifra|digito|numero|signo) {y}" % _CONTIENE,
+        ],
+        codigo=_tiene_trozo(False),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto tiene una letra, una cifra, un signo o una palabra",
+        ejemplos=[
+            ("si nombre tiene la letra a", "if 'a' in nombre:\n    pass"),
+            ("si texto contiene la palabra mundo", "if 'mundo' in texto:\n    pass"),
+            ("si respuesta tiene el número 7", "if '7' in respuesta:\n    pass"),
+        ],
+    ),
+    Entrada(
+        python="'a' not in x",
+        formas=[
+            "{x} no %s <texto_letra> {y}" % _CONTIENE,
+            "{x} no %s (palabra|trozo|cifra|digito|numero|signo) {y}" % _CONTIENE,
+        ],
+        codigo=_tiene_trozo(True),
+        tipo="bool",
+        precedencia=COMPARACION,
+        descripcion="Si un texto no tiene una letra, una cifra, un signo o una palabra",
+        ejemplos=[("si nombre no tiene la letra e", "if 'e' not in nombre:\n    pass")],
+    ),
     # --- Buscar y contar -------------------------------------------------
     Entrada(
         python="x.find(y) + 1",
         formas=[
             "(busca|buscar|encuentra|localiza) [<texto_letra>] {y} (en|dentro de) {x}",
-            "(donde aparece|donde empieza|donde comienza|donde sale|en que posicion aparece|en que posicion esta|en que posicion empieza|en que lugar aparece|en que letra empieza|primera posicion de|la primera posicion de|primera vez que aparece|primera aparicion de) [<texto_letra>] {y} (en|dentro de) {x}",
+            "(donde aparece|donde empieza|donde comienza|donde sale|en que posicion aparece|en que posicion esta|en que posicion empieza|en que lugar aparece|en que letra empieza|primera posicion de|primera vez que aparece|primera aparicion de) [<texto_letra>] {y} (en|dentro de) {x}",
         ],
         codigo=_buscar("find"),
         tipo="int",
@@ -1441,7 +2563,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x.rfind(y) + 1",
         formas=[
-            "(ultima posicion de|la ultima posicion de|ultima vez que aparece|ultima aparicion de|donde aparece por ultima vez|donde esta por ultima vez) [<texto_letra>] {y} (en|dentro de) {x}",
+            "(ultima posicion de|ultima vez que aparece|ultima aparicion de|donde aparece por ultima vez|donde esta por ultima vez) [<texto_letra>] {y} (en|dentro de) {x}",
             "donde (aparece|esta|sale) [<texto_letra>] {y} por ultima vez (en|dentro de) {x}",
             "(busca|buscar) desde el final [<texto_letra>] {y} (en|dentro de) {x}",
         ],
@@ -1505,6 +2627,54 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[("muestra cuántas líneas tiene texto", "print(len(texto.splitlines()))")],
     ),
     # --- Letras por posición (la primera es la 1) -------------------------
+    Entrada(
+        python="x[:len(x) // 2]",
+        formas=["primera mitad de {x}", "mitad (primera|de delante|izquierda) de {x}"],
+        codigo=_mitad(True),
+        descripcion="La primera mitad de un texto (o de una lista)",
+        ejemplos=[("muestra la primera mitad de texto", "print(texto[:len(texto) // 2])")],
+    ),
+    Entrada(
+        python="x[len(x) // 2:]",
+        formas=["(segunda|ultima) mitad de {x}", "mitad (segunda|de detras|derecha) de {x}"],
+        codigo=_mitad(False),
+        descripcion="La segunda mitad de un texto (o de una lista)",
+        ejemplos=[("muestra la segunda mitad de texto", "print(texto[len(texto) // 2:])")],
+    ),
+    Entrada(
+        python="x[1::2]",
+        formas=["<texto_letras> (pares|en posiciones pares|en posicion par|de posiciones pares) de {x}"],
+        codigo=_saltando("1"),
+        descripcion="Las letras de las posiciones pares (la 2.ª, la 4.ª, la 6.ª...)",
+        ejemplos=[("muestra las letras pares de texto", "print(texto[1::2])")],
+    ),
+    Entrada(
+        python="x[::2]",
+        formas=[
+            "<texto_letras> (impares|en posiciones impares|en posicion impar|de posiciones impares) de {x}",
+            "<texto_letras> de {x} (de dos en dos|una si y otra no|una si y una no|saltando una)",
+        ],
+        codigo=_saltando(""),
+        descripcion="Una letra sí y otra no, empezando por la primera (la 1.ª, la 3.ª, la 5.ª...)",
+        ejemplos=[("muestra las letras impares de texto", "print(texto[::2])"), ("muestra las letras de nombre de dos en dos", "print(nombre[::2])")],
+    ),
+    Entrada(
+        python="_es.posicion(x, letra)",
+        formas=["(posicion|lugar|sitio) de <texto_letra> {y} (en|dentro de) {x}"],
+        codigo=_posicion_letra,
+        tipo="int",
+        descripcion="En qué posición está una letra dentro de un texto (la primera es la 1)",
+        nota="Igual que en las listas: si no está, avisa con un error.",
+        ejemplos=[("muestra la posición de la letra m en texto", "print(_es.posicion(texto, 'm'))")],
+    ),
+    Entrada(
+        python="x[len(x) // 2]",
+        formas=["<texto_letra> (del medio|central|de en medio|de enmedio|del centro) de {x}"],
+        codigo=_letra_del_medio,
+        tipo="str",
+        descripcion="La letra que está en el centro de un texto (con un número par de letras, la segunda de las dos del centro)",
+        ejemplos=[("muestra la letra del medio de texto", "print(texto[len(texto) // 2])")],
+    ),
     Entrada(
         python="x[n - 1]",
         formas=[
@@ -1591,7 +2761,6 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x[:n]",
         formas=[
-            "(las primeras|los primeros) {n} (letras|caracteres|elementos|simbolos) de {x}",
             "(primeras|primeros) {n} [letras|caracteres|elementos|simbolos] de {x}",
             "(las|los) {n} (primeras|primeros) [letras|caracteres|elementos|simbolos] de {x}",
         ],
@@ -1602,7 +2771,6 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x[-n:]",
         formas=[
-            "(las ultimas|los ultimos) {n} (letras|caracteres|elementos|simbolos) de {x}",
             "(ultimas|ultimos) {n} [letras|caracteres|elementos|simbolos] de {x}",
             "(las|los) {n} (ultimas|ultimos) [letras|caracteres|elementos|simbolos] de {x}",
         ],
@@ -1640,7 +2808,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="''.join(palabra[0] for palabra in x.split())",
-        formas=["(iniciales|las iniciales) de {x}"],
+        formas=["iniciales de {x}"],
         codigo=_iniciales,
         tipo="str",
         descripcion="Las iniciales de las palabras de un texto, en mayúsculas: «Ana López» → «AL»",
@@ -1648,9 +2816,43 @@ ENTRADAS: List[Entrada] = [
     ),
     # --- Repetir, rellenar y alinear -------------------------------------
     Entrada(
+        python="'-' * n",
+        formas=["(linea|raya|tira|hilera|ristra|fila) de {n} {c}"],
+        codigo=_tira,
+        tipo="str",
+        descripcion="Una línea hecha con un signo repetido: guiones, asteriscos, iguales...",
+        ejemplos=[("muestra una línea de 20 guiones", "print('-' * 20)"), ("muestra una fila de 5 '*'", "print('*' * 5)")],
+    ),
+    Entrada(
+        python="'-' * n (seguidos)",
+        formas=["{n} (%s) (seguidos|seguidas|juntos|juntas|en fila|en linea)" % _EN_FILA],
+        codigo=_seguidos,
+        tipo="str",
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="Un signo repetido tantas veces seguidas: «10 guiones seguidos»",
+        ejemplos=[("muestra 10 asteriscos seguidos", "print('*' * 10)")],
+    ),
+    Entrada(
+        python="'\"' + x + '\"'",
+        formas=[
+            "{x} entre (comillas|comillas dobles|comillas simples|parentesis|corchetes|llaves|signos de exclamacion|signos de interrogacion|exclamaciones|interrogaciones|asteriscos)",
+        ],
+        codigo=_entre_signos,
+        tipo="str",
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="El texto con un signo a cada lado: entre comillas, entre paréntesis, entre signos de exclamación...",
+        ejemplos=[
+            ("muestra nombre entre comillas", "print('\"' + nombre + '\"')"),
+            ("muestra hola entre paréntesis", "print('(hola)')"),
+            ("muestra frase entre signos de exclamación", "print('¡' + frase + '!')"),
+        ],
+    ),
+    Entrada(
         python="x * n",
         formas=["{x} repetido {n} (veces|vez)", "{x} repetida {n} (veces|vez)", "repite {x} {n} veces seguidas"],
-        codigo="{x} * {n}",
+        codigo=_repetido,
         precedencia=POSTFIJO,
         sufijo=ADJETIVO,
         descripcion="Un texto repetido varias veces",
@@ -1659,7 +2861,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x.zfill(n)",
         formas=[
-            "{x} (con ceros|rellenado con ceros|rellenada con ceros|relleno de ceros|completado con ceros) [delante|a la izquierda|por delante|al principio] (hasta|a|en|con) {n} (cifras|digitos|caracteres|posiciones|numeros)",
+            "{x} (con ceros|rellenado con ceros|rellenada con ceros|relleno de ceros|completado con ceros|completada con ceros) [delante|a la izquierda|por delante|al principio] (hasta|a|en|con) {n} [cifras|digitos|caracteres|posiciones|numeros]",
             "{x} con {n} (cifras|digitos) [con ceros delante|con ceros]",
         ],
         codigo=_rellenar("zfill"),
@@ -1799,7 +3001,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="'\\t'",
-        formas=["(tabulador|tabulacion|un tabulador)"],
+        formas=["(tabulador|tabulacion)"],
         codigo=repr("\t"),
         tipo="str",
         descripcion="Un tabulador (un hueco grande), para hacer columnas en un texto",

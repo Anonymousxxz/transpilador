@@ -2,12 +2,12 @@
 «nuevo Perro con Rex», «haz que rex ladre», «clase Perro hija de Animal»...
 
 Una clase se cuenta como se describe un tipo de cosa: qué datos tiene cada
-una («clase Perro con nombre y edad»), qué sabe hacer («sabe ladrar»), cómo
-se muestra («al mostrarlo devuelve su nombre») y de qué otra clase sale
-(«clase Perro hija de Animal»). Dentro, «su nombre» o «mi nombre» es el dato
-del propio objeto. Fuera, «el nombre de rex» lee un dato y «haz que rex
-ladre» le pide al objeto que haga algo (con el verbo conjugado, como se
-habla).
+una («clase Perro con nombre y edad», o dentro «tiene nombre y edad»), qué
+sabe hacer («sabe ladrar»), cómo se muestra («al mostrarlo devuelve su
+nombre») y de qué otra clase sale («clase Perro hija de Animal»). Dentro,
+«su nombre» o «mi nombre» es el dato del propio objeto. Fuera, «el nombre de
+rex» lee un dato y «haz que rex ladre» le pide al objeto que haga algo (con
+el verbo conjugado, como se habla).
 """
 
 from __future__ import annotations
@@ -15,12 +15,13 @@ from __future__ import annotations
 import builtins
 import inspect
 import json
+import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ...normalizar import normalizar
 from ..formas import definir_macros_py
 from ..lexico import PALABRA
-from ..nodos import Destino, Nodo, Parametro, Resultado
+from ..nodos import Destino, Nodo, Parametro, Resultado, literal
 from . import POSTFIJO, Entrada
 
 CATEGORIA = "Clases y objetos"
@@ -31,21 +32,20 @@ definir_macros_py(
     {
         # «clase Perro hija de Animal»: de qué clase sale otra.
         "clase_padre": [
-            "hija de", "hijo de", "hereda de", "que hereda de", "heredera de", "heredero de", "basada en",
-            "basado en", "derivada de", "derivado de", "que es un", "que es una", "es un", "es una", "como",
-            "tipo de", "un tipo de", "una clase de", "subclase de", "que extiende", "extiende", "a partir de",
-            "que viene de", "viene de",
+            "hija de", "hijo de", "hereda de", "que hereda de", "basada en", "basado en", "derivada de",
+            "derivado de", "que es un", "que es una", "es un", "es una", "un tipo de", "una clase de",
+            "subclase de", "a partir de",
         ],
         # «clase Perro con nombre y edad»: los datos de cada objeto.
         "clase_datos": [
             "con", "con los datos", "con datos", "con los campos", "con campos", "con los atributos",
-            "con atributos", "que tiene", "que tienen", "tiene", "de", "guarda", "que guarda", "que recibe",
+            "con atributos", "que tiene", "que tienen", "tiene", "guarda", "que guarda", "que recibe",
             "recibe",
         ],
         # «sabe ladrar», «método saludar»: lo que sabe hacer cada objeto.
         "clase_metodo": [
             "metodo", "el metodo", "un metodo", "nuevo metodo", "define el metodo", "crea el metodo", "accion",
-            "la accion", "una accion", "nueva accion", "habilidad", "sabe", "puede", "es capaz de", "sabe como",
+            "la accion", "una accion", "nueva accion", "sabe", "puede", "es capaz de",
         ],
         # «método saludar a otro», «sabe sumar con a y b»: lo que recibe.
         "clase_recibe": [
@@ -55,13 +55,12 @@ definir_macros_py(
         # «haz lo mismo que el padre»: la clase de la que sale.
         "clase_super": [
             "padre", "madre", "clase padre", "clase madre", "clase base", "superclase", "su padre", "su madre",
-            "super",
         ],
         # «al mostrarlo devuelve su nombre»: cómo se enseña un objeto.
         "clase_mostrar": [
             "al mostrarlo", "al mostrarla", "al mostrar", "al mostrarse", "al imprimirlo", "al imprimirla",
-            "al imprimir", "al escribirlo", "al escribirla", "cuando se muestra", "cuando se muestre",
-            "cuando se imprime", "al convertirlo en texto", "al pasarlo a texto",
+            "al imprimir", "al escribirlo", "al escribirla", "al ensenarlo", "al ensenarla", "cuando se muestra",
+            "cuando se muestre", "cuando se imprime", "al convertirlo en texto", "al pasarlo a texto",
         ],
         # «al crear con nombre»: lo que se hace al crear cada objeto.
         "clase_crear": [
@@ -69,10 +68,14 @@ definir_macros_py(
             "al construirla", "al empezar", "al iniciar", "al iniciarse", "cuando se crea", "cuando nace",
             "cuando se construye", "constructor",
         ],
-        # «haz que rex ladre», «dile a rex que ladre».
+        # «dile a rex que ladre».
         "clase_pedir": [
             "dile a", "di a", "pide a", "pidele a", "ordena a", "ordenale a", "manda a", "mandale a",
         ],
+        # «llama al método ladrar de rex».
+        "clase_llamar": ["llama a", "llama", "llamar a", "usa", "ejecuta", "invoca a", "invoca"],
+        # «... con Ana»: lo que se le pasa a un método.
+        "clase_pasando": ["con", "pasandole", "pasando", "usando"],
     }
 )
 
@@ -91,6 +94,11 @@ _CLAVE_ACTUAL = " metodo actual"
 _INMUTABLES = ("int", "float", "str", "bool", "none", "tuple", "range")
 _MUTABLES = ("list", "dict", "set")
 _PARECEN_ERRORES = ("Error", "Exception", "Excepcion", "Warning", "Aviso")
+
+#: «puntos 0»: un dato y el número con el que empieza.
+_RE_CON_NUMERO = re.compile(r"^([^\W\d_]\w*?)_(\d+)$")
+#: Las palabras de un nombre de clase: «PerroPastor» → Perro, Pastor.
+_RE_PARTES = re.compile(r"[A-ZÁÉÍÓÚÜÑ][a-záéíóúüñ0-9]*|[a-záéíóúüñ0-9]+")
 
 
 def _guardar(p: Any, clave: str, datos: Dict[str, Any]) -> None:
@@ -135,6 +143,8 @@ def _datos_de_clase(p: Any, nombre: Optional[str]) -> Optional[List[Tuple[str, s
         return None
     guardado = _leer(p, _CLAVE_CLASE + nombre)
     if guardado is not None:
+        if guardado.get("nombres") is None:
+            return None
         return list(zip(guardado.get("nombres", []), guardado.get("firma", [])))
     clase = _clase_viva(p, nombre)
     if clase is None:
@@ -171,6 +181,41 @@ def _es_error(p: Any, nombre: str) -> bool:
     return nombre.endswith(_PARECEN_ERRORES)
 
 
+def _nombre_de_clase_valido(p: Any, nombre: str) -> bool:
+    """«ficha vale diccionario con...» no es una ficha llamada «ValeDiccionario».
+
+    Tampoco «clase Perro sabe ladrar» es la clase «PerroSabeLadrar»: ahí
+    empieza lo que va dentro.
+    """
+    from ..parser import PALABRAS_FUNCION
+
+    partes = [normalizar(x) for x in _RE_PARTES.findall(nombre)]
+    if not partes or any(x in p.dic.claves_asignacion for x in partes):
+        return False
+    dic = p.dic
+    return not any(
+        x in dic.claves_sentencia or x in dic.claves_bloque or x in PALABRAS_FUNCION for x in partes[1:]
+    )
+
+
+def _con_valor_inicial(parametros: Sequence[Parametro]) -> List[Parametro]:
+    """«puntos 0» → el dato «puntos», que empieza valiendo 0.
+
+    Salvo que haya varios con el mismo nombre («jugador 1 y jugador 2»): ahí
+    el número es parte del nombre.
+    """
+    encontrados = [_RE_CON_NUMERO.match(x.nombre) if x.defecto is None else None for x in parametros]
+    bases = [m.group(1) for m in encontrados if m]
+    nombres = {x.nombre for x in parametros}
+    resultado: List[Parametro] = []
+    for x, m in zip(parametros, encontrados):
+        if m and bases.count(m.group(1)) == 1 and m.group(1) not in nombres:
+            resultado.append(Parametro(m.group(1), literal(int(m.group(2)))))
+        else:
+            resultado.append(x)
+    return resultado
+
+
 def _atributo(parametro: str) -> str:
     """``id_`` → ``id``: el dato se guarda con el nombre que se dijo."""
     return parametro.rstrip("_") if parametro.endswith("_") else parametro
@@ -203,6 +248,50 @@ def _ordenar_firma(partes: Iterable[Tuple[str, str, bool]]) -> List[Tuple[str, s
     return [x for x in lista if not x[2]] + [x for x in lista if x[2]]
 
 
+def _init_de_clase(
+    p: Any, padre: Optional[str], propios: Sequence[Parametro]
+) -> Tuple[List[Tuple[str, str, bool]], List[str]]:
+    """La firma y las líneas del ``__init__`` de una clase que guarda ``propios``.
+
+    Si sale de otra clase que ya guarda datos, también los pide y se los pasa.
+    """
+    heredados = _datos_de_clase(p, padre) if padre else None
+    firma, guardar = _firma_y_datos(propios)
+    if padre and heredados:
+        conocidos = {n for n, _ in heredados}
+        partes = [(n, c, "=" in c) for n, c in heredados] + [x for x in firma if x[0] not in conocidos]
+        lineas = ["super().__init__(%s)" % ", ".join(n for n, _ in heredados)]
+        lineas += [g for x, g in zip(firma, guardar) if x[0] not in conocidos]
+        return _ordenar_firma(partes), lineas
+    if padre:
+        if heredados is None and _es_error(p, padre):
+            lineas = ["super().__init__(%s)" % ", ".join(x[0] for x in firma)]
+        else:
+            lineas = ["super().__init__()"]
+        return _ordenar_firma(firma), lineas + guardar
+    return _ordenar_firma(firma), guardar
+
+
+def _definicion_init(firma: Sequence[Tuple[str, str, bool]], lineas: Sequence[str]) -> str:
+    cabecera = "def __init__(%s):" % ", ".join(["self"] + [c for _, c, _ in firma])
+    return "\n".join([cabecera] + ["    " + linea for linea in (lineas or ["pass"])])
+
+
+def _recordar_clase(
+    p: Any, nombre: str, firma: Optional[Sequence[Tuple[str, str, bool]]], lineas: Sequence[str], padre: str
+) -> None:
+    _guardar(
+        p,
+        _CLAVE_CLASE + nombre,
+        {
+            "nombres": None if firma is None else [n for n, _, _ in firma],
+            "firma": None if firma is None else [c for _, c, _ in firma],
+            "init": list(lineas),
+            "padre": padre,
+        },
+    )
+
+
 def _metodo_actual(p: Any) -> Optional[Dict[str, Any]]:
     datos = _leer(p, _CLAVE_ACTUAL)
     if datos is None or datos.get("clase") != p.sim.clase:
@@ -210,9 +299,17 @@ def _metodo_actual(p: Any) -> Optional[Dict[str, Any]]:
     return datos
 
 
-def _empezar_metodo(p: Any, nombre: str, parametros: Sequence[str]) -> None:
-    """Apunta en qué método estamos (para «haz lo mismo que el padre»)."""
-    _guardar(p, _CLAVE_ACTUAL, {"clase": p.sim.clase, "nombre": nombre, "parametros": list(parametros)})
+def _empezar_metodo(p: Any, nombre: str, parametros: Sequence[str], super_auto: Optional[str] = None) -> None:
+    """Apunta en qué método estamos (para «haz lo mismo que el padre»).
+
+    ``super_auto``: lo que ya se le pasó a la clase de arriba al crear (para
+    no hacerlo dos veces si luego se pide «créate como el padre»).
+    """
+    _guardar(
+        p,
+        _CLAVE_ACTUAL,
+        {"clase": p.sim.clase, "nombre": nombre, "parametros": list(parametros), "super_auto": super_auto},
+    )
 
 
 def _bloque_metodo(cabecera: str, lineas: Sequence[str]) -> str:
@@ -292,10 +389,15 @@ def _regular(infinitivo: str) -> Optional[Tuple[str, str]]:
 def _conjugar(nombre: str) -> List[str]:
     """Cómo se dice el verbo de un método: «ladrar» → ladra, ladre, ladran, ladren.
 
-    Solo para métodos que son un verbo en infinitivo (también «sentarse»).
+    Solo para métodos que son un verbo en infinitivo (también «sentarse»). Si
+    el nombre tiene varias palabras («cumplir años»), se conjuga la primera:
+    cumpla años.
     """
     verbo = normalizar(nombre)
-    if "_" in verbo or len(verbo) < 2 or not verbo.isalpha():
+    if "_" in verbo:
+        primera, resto = verbo.split("_", 1)
+        return [forma + "_" + resto for forma in _conjugar(primera)] if resto else []
+    if len(verbo) < 2 or not verbo.isalpha():
         return []
     if verbo.endswith(("arse", "erse", "irse")) and len(verbo) > 4:
         verbo = verbo[:-2]
@@ -306,12 +408,13 @@ def _conjugar(nombre: str) -> List[str]:
                 prefijo = verbo[: -len(irregular)]
                 formas = (prefijo + hace, prefijo + haga)
                 break
-    if formas is None:
-        formas = _regular(verbo)
-    if formas is None:
-        return []
-    hace, haga = formas
-    resultado = [hace, haga, hace + "n", haga + "n"]
+    resultado: List[str] = []
+    # También las formas regulares: «presentar» parece «pre» + «sentar», pero
+    # se dice «presente», no «presiente».
+    for par in (formas, _regular(verbo) if verbo not in _IRREGULARES else None):
+        if par is not None:
+            hace, haga = par
+            resultado += [hace, haga, hace + "n", haga + "n"]
     return [f for i, f in enumerate(resultado) if f and f not in resultado[:i]]
 
 
@@ -334,7 +437,7 @@ def _coincide(palabra: str, metodo: str) -> bool:
 
 def _metodos_de(p: Any, objeto: Optional[str]) -> List[str]:
     """Los métodos que se conocen: los de las clases de esta traducción y los del objeto."""
-    nombres = [v for k, v in p.sim.metodos.items() if not k.startswith(" ")]
+    nombres = [v for k, v in p.sim.metodos.items() if not k.startswith(" ") and not v.startswith("_")]
     if objeto:
         vivo = p.sim.ns.get(objeto)
         if vivo is not None:
@@ -357,11 +460,10 @@ def _buscar_metodo(p: Any, objeto: Optional[str], palabra: str) -> Optional[str]
     return None
 
 
-def _alias_seguro(p: Any, palabra: str) -> bool:
-    """Un verbo conjugado se puede usar como nombre del método si no es otra palabra conocida."""
+def _palabra_libre(dic: Any, palabra: str) -> bool:
+    """Un verbo conjugado puede ser el nombre de un método si no es otra palabra conocida."""
     from ..parser import PALABRAS_FUNCION
 
-    dic = p.dic
     return not (
         len(palabra) < 3
         or palabra in dic.palabras
@@ -369,12 +471,32 @@ def _alias_seguro(p: Any, palabra: str) -> bool:
         or palabra in dic.led
         or palabra in dic.nud
         or palabra in PALABRAS_FUNCION
-        or palabra in p.sim.metodos
     )
+
+
+def _alias_seguro(p: Any, palabra: str) -> bool:
+    return _palabra_libre(p.dic, palabra) and palabra not in p.sim.metodos
+
+
+def metodo_del_verbo(objeto: Any, palabra: str, dic: Any) -> Optional[str]:
+    """«ladra» → «ladrar» si el objeto (ya creado) sabe ladrar: «rex ladra» en la consola.
+
+    Solo para objetos de clases creadas por la persona.
+    """
+    clase = objeto if isinstance(objeto, type) else type(objeto)
+    clave = normalizar(palabra)
+    if getattr(clase, "__module__", "") != "__main__" or not _palabra_libre(dic, clave):
+        return None
+    for nombre in dir(clase):
+        if not nombre.startswith("_") and callable(getattr(clase, nombre, None)) and _coincide(clave, nombre):
+            return nombre
+    return None
 
 
 def _registrar_verbos(p: Any, nombre: str) -> None:
     """«rex ladra» también llama a «ladrar» (en el mismo programa)."""
+    if "_" in nombre:
+        return  # «rex cumple años»: eso se dice con «haz que» («haz que rex cumpla años»)
     for forma in _conjugar(nombre):
         if forma != normalizar(nombre) and _alias_seguro(p, forma):
             p.sim.metodos[forma] = nombre
@@ -388,53 +510,28 @@ def _registrar_verbos(p: Any, nombre: str) -> None:
 def _clase(v: Valores, p: Any) -> Optional[Resultado]:
     nombre: str = v["nombre"]
     padre: Optional[str] = v.get("padre")
-    propios: List[Parametro] = list(v.get("params") or [])
-    if padre and padre == nombre:
+    propios = _con_valor_inicial(list(v.get("params") or []))
+    if (padre and padre == nombre) or not _nombre_de_clase_valido(p, nombre):
         return None
     cabecera = "class %s(%s):" % (nombre, padre) if padre else "class %s:" % nombre
-    heredados = _datos_de_clase(p, padre) if padre else None
-    firma, guardar = _firma_y_datos(propios)
-    lineas: List[str] = []
-    if padre and heredados:
-        conocidos = {n for n, _ in heredados}
-        partes = [(n, c, "=" in c) for n, c in heredados] + [x for x in firma if x[0] not in conocidos]
-        firma_final = _ordenar_firma(partes)
-        if propios:
-            lineas.append("super().__init__(%s)" % ", ".join(n for n, _ in heredados))
-            lineas += [g for x, g in zip(firma, guardar) if x[0] not in conocidos]
-    elif padre and propios:
-        firma_final = firma
-        if heredados is None and _es_error(p, padre):
-            lineas.append("super().__init__(%s)" % ", ".join(x[0] for x in firma))
-        else:
-            lineas.append("super().__init__()")
-        lineas += guardar
-    else:
-        firma_final = firma
-        lineas += guardar
     if propios:
-        cabecera = "%s\n    def __init__(self, %s):\n%s" % (
-            cabecera,
-            ", ".join(c for _, c, _ in firma_final),
-            "\n".join("        " + linea for linea in lineas),
-        )
-    _guardar(
-        p,
-        _CLAVE_CLASE + nombre,
-        {
-            "nombres": [n for n, _, _ in firma_final],
-            "firma": [c for _, c, _ in firma_final],
-            "init": lineas if propios else [],
-            "padre": padre or "",
-        },
-    )
+        firma, lineas = _init_de_clase(p, padre, propios)
+        cabecera += "\n" + "\n".join("    " + linea for linea in _definicion_init(firma, lineas).split("\n"))
+        _recordar_clase(p, nombre, firma, lineas, padre or "")
+    else:
+        heredados = _datos_de_clase(p, padre) if padre else []
+        firma_padre = None if heredados is None else [(n, c, "=" in c) for n, c in heredados]
+        _recordar_clase(p, nombre, firma_padre, [], padre or "")
     return Resultado(cabecera, define=[(nombre, "clase")], ambito="clase", nombre=nombre)
 
 
 def _registro(v: Valores, p: Any) -> Optional[Resultado]:
     """«ficha Libro con título y autor»: una clase que solo guarda datos."""
     nombre: str = v["nombre"]
-    campos: List[Parametro] = list(v.get("params") or [])
+    if not _nombre_de_clase_valido(p, nombre):
+        return None
+    campos = _con_valor_inicial(list(v.get("params") or []))
+    campos = [x for x in campos if x.defecto is None] + [x for x in campos if x.defecto is not None]
     lineas: List[str] = []
     for x in campos:
         atributo = _atributo(x.nombre)
@@ -444,16 +541,78 @@ def _registro(v: Valores, p: Any) -> Optional[Resultado]:
             lineas.append("%s: object = dataclasses.field(default_factory=lambda: %s)" % (atributo, x.defecto.codigo))
         else:
             lineas.append("%s: object = %s" % (atributo, x.defecto.codigo))
-    codigo = "@dataclasses.dataclass(repr=False)\nclass %s:" % nombre
-    if lineas:
-        codigo += "\n" + "\n".join("    " + linea for linea in lineas)
-    firma = [(_atributo(x.nombre), "%s=%s" % (_atributo(x.nombre), x.defecto.codigo) if x.defecto else _atributo(x.nombre)) for x in campos]
-    _guardar(p, _CLAVE_CLASE + nombre, {"nombres": [n for n, _ in firma], "firma": [c for _, c in firma], "init": [], "padre": ""})
-    return Resultado(codigo, define=[(nombre, "clase")], ambito="clase", nombre=nombre, importa=frozenset(["dataclasses"]))
+    codigo = "@dataclasses.dataclass(repr=False)\nclass %s:\n%s" % (
+        nombre,
+        "\n".join("    " + linea for linea in (lineas or ["pass"])),
+    )
+    firma = [
+        (_atributo(x.nombre), "%s=%s" % (_atributo(x.nombre), x.defecto.codigo) if x.defecto else _atributo(x.nombre),
+         x.defecto is not None)
+        for x in campos
+    ]
+    _recordar_clase(p, nombre, firma, [], "")
+    return Resultado(codigo, define=[(nombre, "clase")], importa=frozenset(["dataclasses"]))
+
+
+def _tiene_datos(v: Valores, p: Any) -> Optional[Resultado]:
+    """«tiene nombre y edad» dentro de una clase: lo que guarda cada objeto al crearlo."""
+    clase = p.sim.clase
+    nuevos = _con_valor_inicial(list(v.get("params") or []))
+    if not clase or not nuevos:
+        return None
+    guardado = _leer(p, _CLAVE_CLASE + clase) or {}
+    padre = guardado.get("padre") or None
+    if guardado.get("init") and guardado.get("nombres") is not None:
+        firma = [(n, c, "=" in c) for n, c in zip(guardado["nombres"], guardado["firma"])]
+        conocidos = {n for n, _, _ in firma}
+        mas_firma, mas_lineas = _firma_y_datos([x for x in nuevos if x.nombre not in conocidos])
+        firma = _ordenar_firma(firma + mas_firma)
+        lineas = list(guardado["init"]) + mas_lineas
+    else:
+        firma, lineas = _init_de_clase(p, padre, nuevos)
+    _recordar_clase(p, clase, firma, lineas, padre or "")
+    return Resultado(_definicion_init(firma, lineas))
+
+
+def _tiene_fijo(v: Valores, p: Any) -> Optional[Resultado]:
+    """«tiene 4 patas» dentro de una clase: todos los objetos tienen ese dato igual."""
+    valor: Nodo = v["valor"]
+    if not valor.es_literal or valor.desconocidas or valor.tipo not in ("int", "float", "bool", "str"):
+        return None
+    return _para_todos(v, p)
+
+
+def _nombre_compuesto(p: Any, verbo: str, resto: str) -> Optional[str]:
+    """«sabe mostrar datos» → ``mostrar_datos``. Un nombre de varias palabras que
+    empieza por un verbo de orden («mostrar», «leer», «contar»...) no vale como
+    nombre suelto (sería otra orden), pero detrás de «sabe» o «método» sí."""
+    from ..parser import PALABRAS_FUNCION, VERBOS_MOSTRAR
+
+    primera = normalizar(verbo)
+    if not primera.endswith(("ar", "er", "ir")) or len(primera) < 4:
+        return None  # solo verbos en infinitivo
+    if primera not in VERBOS_MOSTRAR and primera not in p.dic.claves_bloque:
+        return None  # ese nombre ya lo lee la forma de siempre
+    for palabra in normalizar(resto).split("_"):
+        if (
+            palabra in VERBOS_MOSTRAR
+            or palabra in PALABRAS_FUNCION
+            or palabra in p.dic.claves_sentencia
+            or palabra in p.dic.claves_bloque
+            or palabra in p.dic.claves_continuacion
+        ):
+            return None
+    return verbo + "_" + resto
 
 
 def _definir_metodo(v: Valores, p: Any) -> Optional[Resultado]:
-    nombre: str = v["nombre"]
+    if "verbo" in v:
+        compuesto = _nombre_compuesto(p, v["verbo"], v["resto"])
+        if compuesto is None:
+            return None
+        nombre = compuesto
+    else:
+        nombre = v["nombre"]
     parametros: List[Parametro] = list(v.get("params") or [])
     if nombre.startswith("__"):
         return None
@@ -468,6 +627,14 @@ def _definir_metodo(v: Valores, p: Any) -> Optional[Resultado]:
     )
 
 
+def _llamada_al_padre(lineas: Sequence[str]) -> Optional[str]:
+    """Lo que se le pasa a la clase de arriba en ``lineas`` (si se le pasa algo)."""
+    for linea in lineas:
+        if linea.startswith("super().__init__(") and linea.endswith(")"):
+            return linea[len("super().__init__("):-1]
+    return None
+
+
 def _constructor(v: Valores, p: Any) -> Resultado:
     """«al crear con nombre»: lo que se hace al crear cada objeto.
 
@@ -475,11 +642,12 @@ def _constructor(v: Valores, p: Any) -> Resultado:
     («hija de Animal»), se siguen guardando: así no se pierde nada.
     """
     propios: List[Parametro] = list(v.get("params") or [])
-    guardado = _leer(p, _CLAVE_CLASE + (p.sim.clase or "")) or {}
+    clase = p.sim.clase or ""
+    guardado = _leer(p, _CLAVE_CLASE + clase) or {}
     firma: List[Tuple[str, str, bool]] = []
     lineas: List[str] = []
-    if guardado.get("init"):
-        firma = [(n, c, "=" in c) for n, c in zip(guardado.get("nombres", []), guardado.get("firma", []))]
+    if guardado.get("init") and guardado.get("nombres") is not None:
+        firma = [(n, c, "=" in c) for n, c in zip(guardado["nombres"], guardado["firma"])]
         lineas = list(guardado["init"])
     elif guardado.get("padre"):
         heredados = _datos_de_clase(p, guardado["padre"])
@@ -487,9 +655,12 @@ def _constructor(v: Valores, p: Any) -> Resultado:
             firma = [(n, c, "=" in c) for n, c in heredados]
             lineas = ["super().__init__(%s)" % ", ".join(n for n, _ in heredados)]
     conocidos = {n for n, _, _ in firma}
-    firma = _ordenar_firma(firma + [(x.nombre, x.codigo, x.defecto is not None) for x in propios if x.nombre not in conocidos])
+    nuevos = [(x.nombre, x.codigo, x.defecto is not None) for x in propios if x.nombre not in conocidos]
+    firma = _ordenar_firma(firma + nuevos)
     nombres = [n for n, _, _ in firma]
-    _empezar_metodo(p, "__init__", nombres)
+    if clase:
+        _recordar_clase(p, clase, firma, lineas, guardado.get("padre", ""))
+    _empezar_metodo(p, "__init__", nombres, _llamada_al_padre(lineas))
     return Resultado(
         _bloque_metodo("def __init__(%s):" % ", ".join(["self"] + [c for _, c, _ in firma]), lineas),
         define_dentro=[(n, None) for n in nombres],
@@ -499,23 +670,44 @@ def _constructor(v: Valores, p: Any) -> Resultado:
 
 
 def _al_mostrar(v: Valores, p: Any) -> Resultado:
+    """«al mostrarlo:» y lo de dentro: cómo se enseña el objeto.
+
+    Lo que devuelva se convierte en texto (si devuelve su edad, un número,
+    se ve el número; en Python tal cual daría un error).
+    """
     _empezar_metodo(p, "__repr__", [])
-    return Resultado("def __repr__(self):", ambito="funcion", nombre="__repr__")
+    return Resultado("@_es.clases_texto\ndef __repr__(self):", ambito="funcion", nombre="__repr__")
 
 
-def _dentro_de_metodo(p: Any, parametros: Sequence[str] = ()) -> Any:
+def _sin_clases(sim: Any) -> Any:
+    """Unos símbolos en los que las palabras no son clases («perro» no es la clase Perro)."""
+    buscar = sim.buscar
+
+    def buscar_sin_clases(palabra: str) -> Any:
+        encontrado = buscar(palabra)
+        return None if encontrado is not None and encontrado[1] == "clase" else encontrado
+
+    sim._clases = {}
+    sim.buscar = buscar_sin_clases
+    sim.buscar_clase = lambda palabra: None
+    return sim
+
+
+def _dentro_de_metodo(p: Any, parametros: Sequence[Tuple[str, Optional[str]]] = (), clases: bool = True) -> Any:
     """Un analizador para leer un trozo de la frase como si estuviera dentro de un método."""
     from ..parser import Parser
 
     sim = p.sim.entrar("funcion")
-    for nombre in parametros:
-        sim.definir(nombre)
+    for nombre, tipo in parametros:
+        sim.definir(nombre, tipo)
+    if not clases:
+        _sin_clases(sim)
     return Parser(p.dic, sim, p.linea, p.t)
 
 
 def _como_texto(sub: Any, i: int, j: int) -> Nodo:
     n = sub.expresion_completa(i, j)
-    if n is None or n.desconocido or n.dudoso:
+    if n is None or n.desconocido or n.dudoso or n.desconocidas or n.tipo == "bool":
         n = sub.plantilla(i, j)
     return n
 
@@ -523,7 +715,7 @@ def _como_texto(sub: Any, i: int, j: int) -> Nodo:
 def _se_muestra_como(v: Valores, p: Any) -> Optional[Resultado]:
     """«se muestra como su nombre»: el método entero en una línea."""
     texto: Nodo = v["x"]
-    sub = _dentro_de_metodo(p)
+    sub = _dentro_de_metodo(p, clases=False)
     n = _como_texto(sub, texto.inicio, texto.fin)
     valor = n.codigo if n.tipo == "str" else "_es.texto(%s)" % n.codigo
     return Resultado("def __repr__(self):\n    return %s" % valor, importa=n.importa)
@@ -554,7 +746,7 @@ def _comparar_si(metodo: str):
 
     def codigo(v: Valores, p: Any) -> Optional[Resultado]:
         texto: Nodo = v["cond"]
-        sub = _dentro_de_metodo(p, ["otro"])
+        sub = _dentro_de_metodo(p, [("otro", "objeto")], clases=False)
         condicion = sub.expresion_completa(texto.inicio, texto.fin, True)
         if condicion is None or condicion.desconocido or condicion.dudoso or condicion.desconocidas:
             return None
@@ -579,7 +771,7 @@ def _dato_inicial(v: Valores, p: Any) -> Optional[Resultado]:
     a, _ = p.actual
     if p.t[a].tipo != PALABRA or p.t[a].clave not in ("su", "sus", "mi", "mis"):
         return None
-    if not destino.simple or valor.tipo in _INMUTABLES or valor.es_literal or valor.desconocido:
+    if not destino.simple or valor.tipo not in _MUTABLES or valor.desconocido:
         return None  # lo de siempre: un dato de la clase
     return Resultado(
         "%s = _es.clases_por_objeto(%s)" % (destino.codigo, valor.codigo),
@@ -592,12 +784,33 @@ def _dato_inicial(v: Valores, p: Any) -> Optional[Resultado]:
 # ---------------------------------------------------------------------------
 
 
+def _objeto(p: Any, codigo: str, hijos: Sequence[Nodo]) -> Nodo:
+    """Un objeto nuevo. Los datos que se le dan sueltos («un Perro llamado Rex»)
+    son textos a propósito: no cuentan como palabras desconocidas."""
+    return p.nodo(codigo, "objeto", list(hijos)).con(desconocidas=())
+
+
+def _crear(p: Any, clase: str, argumentos: Sequence[Nodo], hijos: Sequence[Nodo] = ()) -> Optional[Nodo]:
+    """``Clase(datos)``. Si la clase no pide tantos datos y lo que sobra son otros
+    objetos («nuevo Perro con Rex y nuevo Perro con Toby»), son varios objetos:
+    dentro de una lista, la lista los separa (aquí no vale); suelto, una lista."""
+    datos = _datos_de_clase(p, p.sim.buscar_clase(clase) or clase)
+    if datos is not None and len(argumentos) > len(datos):
+        sobran = list(argumentos[len(datos):])
+        if all(a.tipo == "objeto" for a in sobran):
+            if getattr(p, "en_lista", 0) > 0:
+                return None
+            propios = list(argumentos[:len(datos)])
+            primero = _objeto(p, "%s(%s)" % (clase, ", ".join(a.codigo for a in propios)), list(hijos) + propios)
+            return p.nodo("[%s]" % ", ".join([primero.codigo] + [a.codigo for a in sobran]), "list", [primero] + sobran)
+    return _objeto(p, "%s(%s)" % (clase, ", ".join(a.codigo for a in argumentos)), list(hijos) + list(argumentos))
+
+
 def _nuevo(v: Valores, p: Any) -> Optional[Nodo]:
     nombre: str = v["c"]
     if p.sim.buscar_clase(nombre) is None and not isinstance(getattr(builtins, nombre, None), type):
         return None
-    argumentos = list(v.get("args") or [])
-    return p.nodo("%s(%s)" % (nombre, ", ".join(a.codigo for a in argumentos)), "objeto", argumentos)
+    return _crear(p, nombre, list(v.get("args") or []))
 
 
 def _nuevo_con_nombres(v: Valores, p: Any) -> Optional[Nodo]:
@@ -617,7 +830,7 @@ def _nuevo_con_nombres(v: Valores, p: Any) -> Optional[Nodo]:
             return None
         partes.append("%s=%s" % (real, valor.codigo))
         hijos.append(valor)
-    return p.nodo("%s(%s)" % (nombre, ", ".join(partes)), "objeto", hijos)
+    return _objeto(p, "%s(%s)" % (nombre, ", ".join(partes)), hijos)
 
 
 def _llamado(v: Valores, p: Any) -> Optional[Nodo]:
@@ -625,8 +838,7 @@ def _llamado(v: Valores, p: Any) -> Optional[Nodo]:
     clase: Nodo = v["c"]
     if clase.tipo != "clase" or not clase.nombre_simple:
         return None
-    argumentos = list(v.get("args") or [])
-    return p.nodo("%s(%s)" % (clase.codigo, ", ".join(a.codigo for a in argumentos)), "objeto", [clase] + argumentos)
+    return _crear(p, clase.codigo, list(v.get("args") or []), [clase])
 
 
 def _objeto_conocido(p: Any, nombre: str) -> Optional[str]:
@@ -636,41 +848,65 @@ def _objeto_conocido(p: Any, nombre: str) -> Optional[str]:
     return encontrado[0]
 
 
-def _pedir_metodo(v: Valores, p: Any) -> Optional[Nodo]:
-    """«haz que rex ladre», «dile a rex que salude a Ana»."""
+def _llamada(objeto: str, metodo: str, argumentos: Sequence[Nodo]) -> str:
+    return "%s.%s(%s)" % (objeto, metodo, ", ".join(a.codigo for a in argumentos))
+
+
+def _pedir_metodo(v: Valores, p: Any) -> Optional[str]:
+    """«haz que rex ladre», «dile a rex que salude a Ana», «haz que rex ladre 3 veces»."""
     objeto = _objeto_conocido(p, v["obj"])
     if objeto is None:
         return None
-    metodo = _buscar_metodo(p, objeto, v["verbo"])
+    argumentos = list(v.get("args") or [])
+    metodo = _metodo_de_varias_palabras(p, objeto, v["verbo"], v.get("args"))
+    if metodo is not None:
+        argumentos = []
+    else:
+        metodo = _buscar_metodo(p, objeto, v["verbo"])
     if metodo is None:
         return None
-    argumentos = list(v.get("args") or [])
-    return p.nodo("%s.%s(%s)" % (objeto, metodo, ", ".join(a.codigo for a in argumentos)), None, argumentos)
-
-
-def _vocativo(v: Valores, p: Any) -> Optional[Nodo]:
-    """«rex, siéntate»: se le habla al objeto."""
-    izquierda: Nodo = v["obj"]
-    if not izquierda.nombre_simple or izquierda.codigo != izquierda.nombre_simple:
+    llamada = _llamada(objeto, metodo, argumentos)
+    veces: Optional[Nodo] = v.get("n")
+    if veces is None:
+        return llamada
+    if veces.desconocido or veces.tipo not in (None, "int"):
         return None
-    objeto = _objeto_conocido(p, izquierda.codigo)
-    if objeto is None or normalizar(v["verbo"]) in p.dic.claves_sentencia:
-        return None
-    metodo = _buscar_metodo(p, objeto, v["verbo"])
-    if metodo is None:
-        return None
-    argumentos = list(v.get("args") or [])
-    return p.nodo("%s.%s(%s)" % (objeto, metodo, ", ".join(a.codigo for a in argumentos)), None, argumentos)
+    return "for _ in range(%s):\n    %s" % (veces.codigo, llamada)
 
 
-def _llamar_metodo(v: Valores, p: Any) -> Optional[Nodo]:
-    """«llama al método ladrar de rex»."""
+def _metodo_de_varias_palabras(p: Any, objeto: str, verbo: str, detras: Any) -> Optional[str]:
+    """«haz que ana muestre datos» → el método «mostrar datos»: el verbo y una o
+    dos palabras sueltas de detrás (si hay un método que se llame así)."""
+    inicio, fin = getattr(detras, "inicio", None), getattr(detras, "fin", None)
+    if inicio is None or fin is None or not 0 < fin - inicio <= 2:
+        return None
+    if any(p.t[k].tipo != PALABRA for k in range(inicio, fin)):
+        return None
+    metodo = _buscar_metodo(p, objeto, "_".join([verbo] + [p.t[k].original for k in range(inicio, fin)]))
+    return metodo if metodo is not None and "_" in metodo else None
+
+
+def _llamar_metodo(v: Valores, p: Any) -> Optional[str]:
+    """«llama al método ladrar de rex», «llama a ladrar de rex», «llama a mostrar datos de rex»."""
     objeto = _objeto_conocido(p, v["obj"])
     if objeto is None:
         return None
-    metodo = _buscar_metodo(p, objeto, v["m"]) or v["m"]
-    argumentos = list(v.get("args") or [])
-    return p.nodo("%s.%s(%s)" % (objeto, metodo, ", ".join(a.codigo for a in argumentos)), None, argumentos)
+    if "resto" in v:
+        v = dict(v, m="%s_%s" % (v["m"], v["resto"]))
+    metodo = _buscar_metodo(p, objeto, v["m"])
+    if metodo is None:
+        a, b = p.actual
+        dicho = any(p.t[k].clave in ("metodo", "accion") for k in range(a, b))
+        if not dicho:
+            return None  # sin decir «método», tiene que ser uno que se conozca
+        metodo = v["m"]
+    return _llamada(objeto, metodo, list(v.get("args") or []))
+
+
+def _mi_metodo(v: Valores, p: Any) -> Optional[str]:
+    """«llama a mi método ladrar» dentro de un método: otro método del mismo objeto."""
+    metodo = _buscar_metodo(p, None, v["m"]) or v["m"]
+    return _llamada("self", metodo, list(v.get("args") or []))
 
 
 def _copia_objeto(v: Valores, p: Any) -> Optional[Nodo]:
@@ -704,8 +940,18 @@ def _argumentos_padre(p: Any, metodo: Dict[str, Any], dados: Optional[Sequence[N
     return ", ".join(propios)
 
 
+def _ya_se_hizo(p: Any, metodo: Dict[str, Any], texto: str) -> bool:
+    """True si al crear ya se le pasó eso mismo a la clase de arriba (y lo apunta)."""
+    if metodo.get("nombre") != "__init__" or metodo.get("super_auto") is None:
+        return False
+    if metodo["super_auto"].replace(" ", "") != texto.replace(" ", ""):
+        return False
+    _guardar(p, _CLAVE_ACTUAL, dict(metodo, super_auto=None))
+    return True
+
+
 def _como_el_padre(v: Valores, p: Any) -> Optional[Nodo]:
-    """«haz lo mismo que el padre»: lo que hace este mismo método en la clase de la que sale."""
+    """«lo mismo que el padre»: lo que devuelve este mismo método en la clase de la que sale."""
     metodo = _metodo_actual(p)
     if metodo is None:
         return None
@@ -716,12 +962,26 @@ def _como_el_padre(v: Valores, p: Any) -> Optional[Nodo]:
     return p.nodo("super().%s(%s)" % (metodo["nombre"], texto), None, argumentos)
 
 
-def _crear_como_el_padre(v: Valores, p: Any) -> Optional[Nodo]:
+def _hacer_como_el_padre(v: Valores, p: Any) -> Optional[str]:
+    """«haz lo mismo que el padre»: hace lo que hace este mismo método en la clase de la que sale."""
+    metodo = _metodo_actual(p)
+    if metodo is None:
+        return None
+    texto = _argumentos_padre(p, metodo, list(v.get("args") or []))
+    if texto is None:
+        return None
+    if _ya_se_hizo(p, metodo, texto):
+        return "pass"  # al crear ya se hizo: no hace falta repetirlo
+    return "super().%s(%s)" % (metodo["nombre"], texto)
+
+
+def _crear_como_el_padre(v: Valores, p: Any) -> Optional[str]:
     """«créate como el padre con nombre»: lo que hace la clase de la que sale al crear."""
     metodo = _metodo_actual(p) or {"nombre": "__init__", "parametros": []}
-    argumentos = list(v.get("args") or [])
-    texto = _argumentos_padre(p, dict(metodo, nombre="__init__"), argumentos)
-    return p.nodo("super().__init__(%s)" % (texto or ""), None, argumentos)
+    texto = _argumentos_padre(p, dict(metodo, nombre="__init__"), list(v.get("args") or [])) or ""
+    if _ya_se_hizo(p, metodo, texto):
+        return "pass"  # al crear ya se hizo: no hace falta repetirlo
+    return "super().__init__(%s)" % texto
 
 
 def _metodo_del_padre(v: Valores, p: Any) -> Optional[Nodo]:
@@ -739,18 +999,23 @@ def _metodo_del_padre(v: Valores, p: Any) -> Optional[Nodo]:
     return p.nodo("super().%s(%s)" % (metodo, ", ".join(a.codigo for a in argumentos)), None, argumentos)
 
 
+#: Cómo empieza una clase. «define la clase» va aparte, con más palabras
+#: fijas, para que gane a «define» (una función).
+_CLASE = (
+    "(clase|la clase|una clase|nueva clase|una nueva clase) [llamada|que se llama]",
+    "(define|crea) (la|una|una nueva) clase [llamada|que se llama]",
+)
+
 ENTRADAS: List[Entrada] = [
     # --- Definir una clase ----------------------------------------------------
     Entrada(
         python="class",
-        formas=[
-            "(clase|la clase|nueva clase|crea la clase|crea una clase|define la clase|tipo de objeto|class) {nombre:clase} [<clase_padre> {padre:clase}] [<clase_datos> {params:parametros}]",
-        ],
+        formas=[x + " {nombre:clase} [<clase_datos> {params:parametros}]" for x in _CLASE],
         codigo=_clase,
         clase="bloque",
         bloque="clase",
-        descripcion="Crea una clase: un molde para crear objetos con sus datos y lo que saben hacer",
-        nota="Con «con nombre y edad» cada objeto guarda esos datos al crearse.",
+        descripcion="Crea una clase: un molde para hacer objetos que guardan sus datos y saben hacer cosas",
+        nota="Con «con nombre y edad» cada objeto guarda esos datos al crearse; «puntos 0» empieza en 0.",
         ejemplos=[
             (
                 "clase Perro con nombre y edad",
@@ -764,13 +1029,16 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="class Hija(Padre)",
         formas=[
-            "(clase|la clase|nueva clase|crea la clase|crea una clase|define la clase) {nombre:clase} <clase_padre> {padre:clase} [<clase_datos> {params:parametros}]",
+            x + " {nombre:clase} <clase_padre> {padre:%s} [<clase_datos> {params:parametros}]" % padre
+            for x in _CLASE
+            for padre in ("error", "clase")
         ],
         codigo=_clase,
         clase="bloque",
         bloque="clase",
-        descripcion="Una clase que sale de otra: tiene todo lo de la otra y lo que se le añada",
-        nota="Si la de arriba ya guarda datos, la nueva también los pide y los guarda igual.",
+        descripcion="Crea una clase que sale de otra: tiene todo lo de la otra y lo que se le añada",
+        nota="Si la de arriba ya guarda datos, la nueva también los pide y los guarda igual. "
+        "Una clase hija de «error» sirve para avisar de errores propios.",
         ejemplos=[
             (
                 "clase Animal con nombre\nfin\nclase Perro hija de Animal\n  sabe ladrar\n    muestra guau",
@@ -783,29 +1051,72 @@ ENTRADAS: List[Entrada] = [
                 "class Gato(Animal):\n    def __init__(self, nombre, color):\n        super().__init__(nombre)\n"
                 "        self.color = color\n    pass",
             ),
+            ("clase SinSaldo hija de error", "class SinSaldo(Exception):\n    pass"),
         ],
     ),
     Entrada(
         python="@dataclass",
         formas=[
-            "(ficha|la ficha|registro|el registro|estructura|la estructura|tipo de dato|tipo de datos) {nombre:clase} (con|de|con los datos|con los campos|que tiene|que guarda) {params:parametros}",
+            "(ficha|la ficha|una ficha|registro|el registro|un registro|estructura|la estructura) [llamada|llamado|que se llama] {nombre:clase} (con|con los datos|con los campos|que tiene|que guarda|tiene|guarda) {params:parametros}",
         ],
         codigo=_registro,
-        clase="bloque",
-        bloque="clase",
-        descripcion="Una ficha: una clase que solo guarda datos (dos fichas con los mismos datos son iguales)",
+        clase="sentencia",
+        descripcion="Crea una ficha: una clase que solo guarda datos; dos fichas con los mismos datos "
+        "cuentan como iguales",
         ejemplos=[
             (
                 "ficha Libro con título, autor y año",
-                "import dataclasses\n@dataclasses.dataclass(repr=False)\nclass Libro:\n    título: object\n    autor: object\n    año: object",
+                "import dataclasses\n@dataclasses.dataclass(repr=False)\nclass Libro:\n    titulo: object\n    autor: object\n    año: object",
+            ),
+            (
+                "registro Jugador con nombre y puntos 0",
+                "@dataclasses.dataclass(repr=False)\nclass Jugador:\n    nombre: object\n    puntos: object = 0",
             ),
         ],
     ),
     # --- Dentro de la clase -------------------------------------------------
     Entrada(
+        python="def __init__(self, datos)",
+        formas=["(tiene|tienen|guarda|guardan) {params:parametros}"],
+        codigo=_tiene_datos,
+        clase="sentencia",
+        contexto="clase",
+        descripcion="Dentro de una clase, dice qué datos guarda cada objeto: se dan al crearlo",
+        ejemplos=[
+            (
+                "clase Perro\n  tiene nombre y edad",
+                "class Perro:\n    def __init__(self, nombre, edad):\n        self.nombre = nombre\n        self.edad = edad",
+            ),
+        ],
+    ),
+    Entrada(
+        python="atributo = valor (de la clase)",
+        formas=[
+            "(todos|todas) [{quienes:nombre}] (tienen|llevan|comparten) [{valor:expr}] {attr:nombre}",
+        ],
+        codigo=_para_todos,
+        clase="sentencia",
+        contexto="clase",
+        descripcion="Un dato que comparten todos los objetos de la clase",
+        ejemplos=[
+            ("clase Perro: todos los perros tienen 4 patas", "class Perro:\n    patas = 4"),
+            ("clase Perro: todos tienen cola", "class Perro:\n    cola = True"),
+        ],
+    ),
+    Entrada(
+        python="atributo = número (de la clase)",
+        formas=["(tiene|tienen|lleva|llevan) {valor:expr} {attr:nombre}"],
+        codigo=_tiene_fijo,
+        clase="sentencia",
+        contexto="clase",
+        descripcion="Un dato fijo de cada objeto de la clase, el mismo para todos: «tiene 4 patas»",
+        ejemplos=[("clase Perro\n  tiene 4 patas", "class Perro:\n    patas = 4")],
+    ),
+    Entrada(
         python="def método(self)",
         formas=[
             "(<clase_metodo>|<funcion>) [llamado|llamada|que se llama|de nombre] {nombre:nombre} [<clase_recibe> {params:parametros}] [:]",
+            "(<clase_metodo>|<funcion>) [llamado|llamada|que se llama|de nombre] {verbo:nombre} {resto:nombre} [<clase_recibe> {params:parametros}] [:]",
         ],
         codigo=_definir_metodo,
         clase="bloque",
@@ -819,6 +1130,8 @@ ENTRADAS: List[Entrada] = [
              "class Perro:\n    def saludar(self, otro):\n        print(f'hola {_es.texto(otro)}')"),
             ("clase Perro: puede correr con metros: muestra metros",
              "class Perro:\n    def correr(self, metros):\n        print(metros)"),
+            ("clase Persona: sabe mostrar datos: muestra hola",
+             "class Persona:\n    def mostrar_datos(self):\n        print('hola')"),
         ],
     ),
     Entrada(
@@ -832,7 +1145,7 @@ ENTRADAS: List[Entrada] = [
         nota="Si la clase ya guarda datos («clase Perro con nombre»), los sigue guardando.",
         ejemplos=[
             ("clase Perro: al crear: su energía vale 10",
-             "class Perro:\n    def __init__(self):\n        self.energía = 10"),
+             "class Perro:\n    def __init__(self):\n        self.energia = 10"),
             ("clase Perro: al nacer con nombre: su nombre vale nombre",
              "class Perro:\n    def __init__(self, nombre):\n        self.nombre = nombre"),
         ],
@@ -844,18 +1157,18 @@ ENTRADAS: List[Entrada] = [
         clase="bloque",
         bloque="funcion",
         contexto="clase",
-        descripcion="Cómo se enseña cada objeto al mostrarlo",
+        descripcion="Cómo se enseña cada objeto al mostrarlo: lo que devuelva es lo que se ve",
         ejemplos=[
-            ("clase Perro con nombre: al mostrarlo devuelve su nombre",
+            ("clase Perro con nombre: al mostrarlo: devuelve su nombre",
              "class Perro:\n    def __init__(self, nombre):\n        self.nombre = nombre\n"
-             "    def __repr__(self):\n        return self.nombre"),
+             "    @_es.clases_texto\n    def __repr__(self):\n        return self.nombre"),
         ],
     ),
     Entrada(
         python="def __repr__(self): return ...",
         formas=[
-            "(se muestra como|se ve como|se enseña como|se escribe como|su texto es) {x:texto}",
-            "<clase_mostrar> (devuelve|muestra|di|dice|pon|escribe|sale|se ve|aparece|enseña|es|da) {x:texto}",
+            "(se muestra como|se ve como|se ensena como|se escribe como) {x:texto}",
+            "<clase_mostrar> (devuelve|muestra|di|dice|pon|escribe|sale|se ve|aparece|ensena|es|da) {x:texto}",
         ],
         codigo=_se_muestra_como,
         clase="sentencia",
@@ -865,16 +1178,14 @@ ENTRADAS: List[Entrada] = [
             ("clase Perro con nombre: se muestra como perro su nombre",
              "class Perro:\n    def __init__(self, nombre):\n        self.nombre = nombre\n"
              "    def __repr__(self):\n        return f'perro {_es.texto(self.nombre)}'"),
-            ("clase Perro con nombre: al mostrarlo di su nombre",
+            ("clase Perro con nombre: al mostrarlo devuelve su nombre",
              "class Perro:\n    def __init__(self, nombre):\n        self.nombre = nombre\n"
              "    def __repr__(self):\n        return _es.texto(self.nombre)"),
         ],
     ),
     Entrada(
         python="def __lt__(self, otro)",
-        formas=[
-            "(se ordenan|se ordena|se comparan|se compara|van ordenados|van ordenadas) (por|segun) {attrs:nombres}",
-        ],
+        formas=["(se ordenan|se ordena|se comparan|se compara) (por|segun) {attrs:nombres}"],
         codigo=_comparar_por("<", "__lt__"),
         clase="sentencia",
         contexto="clase",
@@ -888,7 +1199,8 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="def __eq__(self, otro)",
         formas=[
-            "[dos] [{quienes:nombre}] (son iguales|son el mismo|son lo mismo) (si|cuando) (tienen|tiene) [el|la|los|las] (mismo|misma|mismos|mismas) {attrs:nombres}",
+            "(son iguales|son el mismo|son lo mismo) (si|cuando) (tienen|tiene) [el|la|los|las] (mismo|misma|mismos|mismas) {attrs:nombres}",
+            "{quienes:nombre} (son iguales|son el mismo|son lo mismo) (si|cuando) (tienen|tiene) [el|la|los|las] (mismo|misma|mismos|mismas) {attrs:nombres}",
             "(es igual a otro|es igual que otro) (si|cuando) (tienen|tiene) [el|la|los|las] (mismo|misma|mismos|mismas) {attrs:nombres}",
         ],
         codigo=_comparar_por("==", "__eq__"),
@@ -913,7 +1225,7 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[
             ("clase Perro con edad: es menor que otro si su edad es menor que la edad de otro",
              "class Perro:\n    def __init__(self, edad):\n        self.edad = edad\n"
-             "    def __lt__(self, otro):\n        return self.edad < _es.dato(otro, 'edad')"),
+             "    def __lt__(self, otro):\n        return self.edad < otro.edad"),
         ],
     ),
     Entrada(
@@ -926,29 +1238,17 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[
             ("clase Perro con nombre: es igual a otro si su nombre es igual al nombre de otro",
              "class Perro:\n    def __init__(self, nombre):\n        self.nombre = nombre\n"
-             "    def __eq__(self, otro):\n        return self.nombre == _es.dato(otro, 'nombre')"),
-        ],
-    ),
-    Entrada(
-        python="atributo = valor (de la clase)",
-        formas=["(todos|todas) [{quienes:nombre}] (tienen|llevan|comparten) [{valor:expr}] {attr:nombre}"],
-        codigo=_para_todos,
-        clase="sentencia",
-        contexto="clase",
-        descripcion="Un dato que comparten todos los objetos de la clase",
-        ejemplos=[
-            ("clase Perro: todos los perros tienen 4 patas", "class Perro:\n    patas = 4"),
-            ("clase Perro: todos tienen cola", "class Perro:\n    cola = True"),
+             "    def __eq__(self, otro):\n        return self.nombre == otro.nombre"),
         ],
     ),
     Entrada(
         python="atributo propio de cada objeto",
-        formas=["{destino:destino} [ahora] (vale|valen|es|son|empieza en|empiezan en|=) {valor:valor}"],
+        formas=["{destino:destino} [ahora] (vale|valen|es|son|=) {valor:valor}"],
         codigo=_dato_inicial,
         clase="sentencia",
         contexto="clase",
         texto_en=("valor",),
-        descripcion="Un dato con el que empieza cada objeto: «sus trucos valen lista vacía» (cada uno, el suyo)",
+        descripcion="Un dato con el que empieza cada objeto; si es una lista, cada uno tiene la suya",
         ejemplos=[
             ("clase Perro: sus trucos valen lista vacía", "class Perro:\n    trucos = _es.clases_por_objeto([])"),
         ],
@@ -957,26 +1257,24 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="super().método(...)",
         formas=[
-            "(haz|hacer) (lo mismo que|igual que|como|lo que hace) <clase_super> [(con|pasandole|pasando) {args:lista}]",
+            "(haz|hacer) (lo mismo que|igual que|como|lo que hace) <clase_super> [<clase_pasando> {args:lista}]",
         ],
-        codigo=_como_el_padre,
+        codigo=_hacer_como_el_padre,
         clase="sentencia",
         contexto="metodo",
         descripcion="Hace lo mismo que la clase de la que sale (en el método en el que se está)",
         ejemplos=[
             (
-                "clase Animal con nombre\nfin\nclase Perro hija de Animal con raza\n  al crear con nombre y raza\n"
-                "    haz lo mismo que el padre con nombre",
-                "class Animal:\n    def __init__(self, nombre):\n        self.nombre = nombre\n    pass\n"
-                "class Perro(Animal):\n    def __init__(self, nombre, raza):\n        super().__init__(nombre)\n"
-                "        self.raza = raza\n    def __init__(self, nombre, raza):\n        super().__init__(nombre)\n"
-                "        self.raza = raza\n        super().__init__(nombre)",
+                "clase Animal\n  sabe hablar\n    muestra hola\nclase Perro hija de Animal\n  sabe hablar\n"
+                "    haz lo mismo que el padre\n    muestra guau",
+                "class Animal:\n    def hablar(self):\n        print('hola')\nclass Perro(Animal):\n"
+                "    def hablar(self):\n        super().hablar()\n        print('guau')",
             ),
         ],
     ),
     Entrada(
         python="super().método(...) (valor)",
-        formas=["(lo mismo que|igual que|como) <clase_super> [(con|pasandole|pasando) {args:lista}]"],
+        formas=["(lo mismo que|igual que|como) <clase_super> [<clase_pasando> {args:lista}]"],
         codigo=_como_el_padre,
         contexto="metodo",
         descripcion="Lo que devuelve este mismo método en la clase de la que sale",
@@ -992,26 +1290,27 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="super().__init__(...)",
         formas=[
-            "(crea|create|create|nace|inicia|iniciate|empieza|construye|construyete) como <clase_super> [(con|pasandole|pasando) {args:lista}]",
+            "(crea|create|nace|inicia|iniciate|empieza|construye|construyete) como <clase_super> [<clase_pasando> {args:lista}]",
         ],
         codigo=_crear_como_el_padre,
         clase="sentencia",
         contexto="metodo",
         descripcion="Al crear el objeto, hace lo que hace al crear la clase de la que sale",
+        nota="Si al crear ya se le pasan los datos a la clase de arriba, no se repite.",
         ejemplos=[
             (
                 "clase Animal con nombre\nfin\nclase Perro hija de Animal\n  al crear con nombre\n"
                 "    créate como el padre con nombre\n    su energía vale 10",
                 "class Animal:\n    def __init__(self, nombre):\n        self.nombre = nombre\n    pass\n"
                 "class Perro(Animal):\n    def __init__(self, nombre):\n        super().__init__(nombre)\n"
-                "        super().__init__(nombre)\n        self.energía = 10",
+                "        pass\n        self.energia = 10",
             ),
         ],
     ),
     Entrada(
         python="super().otro_método(...)",
         formas=[
-            "(llama a|llama|usa|ejecuta|invoca a|invoca|haz) [el|la] [metodo|accion] {m:nombre} (de|del) <clase_super> [(con|pasandole|pasando) {args:lista}]",
+            "(<clase_llamar>|haz) [el|la] [metodo|accion] {m:nombre} (de|del) <clase_super> [<clase_pasando> {args:lista}]",
         ],
         codigo=_metodo_del_padre,
         clase="sentencia",
@@ -1028,7 +1327,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="super().otro_método(...) (valor)",
-        formas=["{m} (de|del) <clase_super> [(con|pasandole|pasando) {args:lista}]"],
+        formas=["{m} (de|del) <clase_super> [<clase_pasando> {args:lista}]"],
         codigo=_metodo_del_padre,
         precedencia=POSTFIJO,
         contexto="metodo",
@@ -1042,11 +1341,27 @@ ENTRADAS: List[Entrada] = [
             ),
         ],
     ),
+    Entrada(
+        python="self.método(...)",
+        formas=[
+            "(<clase_llamar>|haz) (mi|su) (metodo|accion) {m:nombre} [<clase_pasando> {args:lista}]",
+        ],
+        codigo=_mi_metodo,
+        clase="sentencia",
+        contexto="metodo",
+        descripcion="Dentro de un método, usa otro método del mismo objeto",
+        ejemplos=[
+            (
+                "clase Perro\n  sabe ladrar\n    muestra guau\n  sabe saludar\n    llama a mi método ladrar",
+                "class Perro:\n    def ladrar(self):\n        print('guau')\n    def saludar(self):\n        self.ladrar()",
+            ),
+        ],
+    ),
     # --- Crear y usar objetos -----------------------------------------------
     Entrada(
         python="Clase(dato=valor)",
         formas=[
-            "(nuevo|nueva|un nuevo|una nueva|crea un|crea una|crear un|crear una|otro|otra|haz un|haz una) {c:clase} (con|de|con los datos) {kw:pares}",
+            "(nuevo|nueva|un nuevo|una nueva|crea un|crea una|crear un|crear una|otro|otra) {c:clase} (con|de|con los datos) {kw:pares}",
         ],
         codigo=_nuevo_con_nombres,
         tipo="objeto",
@@ -1062,7 +1377,8 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="Clase(...)",
         formas=[
-            "(nuevo|nueva|un nuevo|una nueva|crea un|crea una|crear un|crear una|otro|otra|haz un|haz una|instancia de|una instancia de|objeto de|un objeto de|ejemplar de|un ejemplar de) {c:clase} [(con|llamado|llamada|que se llama|de|con los datos) {args:lista}]",
+            "(nuevo|nueva|un nuevo|una nueva|crea un|crea una|crear un|crear una|otro|otra|instancia de|una instancia de|objeto de|un objeto de|ejemplar de|un ejemplar de) {c:clase} [(con|llamado|llamada|que se llama|de|con los datos) {args:lista}]",
+            "(un|una) {c:clase} [(con|llamado|llamada|que se llama|con los datos) {args:lista}]",
         ],
         codigo=_nuevo,
         tipo="objeto",
@@ -1091,10 +1407,17 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="objeto.método()",
         formas=[
-            "(haz que|hacer que|que) [el|la] {obj:nombre} [se] {verbo:nombre} [[(a|al|con|de|del|en|por)] {args:lista}]",
-            "<clase_pedir> [el|la] {obj:nombre} que [se] {verbo:nombre} [[(a|al|con|de|del|en|por)] {args:lista}]",
+            "(haz que|hacer que) [el|la] {obj:nombre} [se] {verbo:nombre} (una vez|otra vez|de nuevo)",
+            "<clase_pedir> [el|la] {obj:nombre} que [se] {verbo:nombre} (una vez|otra vez|de nuevo)",
+            "(haz que|hacer que) [el|la] {obj:nombre} [se] {verbo:nombre} {n:expr} (veces|vez)",
+            "<clase_pedir> [el|la] {obj:nombre} que [se] {verbo:nombre} {n:expr} (veces|vez)",
+            "(haz que|hacer que) [el|la] {obj:nombre} [se] {verbo:nombre} [(a|al|con|de|del|en|por) {args:lista}]",
+            "(haz que|hacer que) [el|la] {obj:nombre} [se] {verbo:nombre} {args:lista}",
+            "<clase_pedir> [el|la] {obj:nombre} que [se] {verbo:nombre} [(a|al|con|de|del|en|por) {args:lista}]",
+            "<clase_pedir> [el|la] {obj:nombre} que [se] {verbo:nombre} {args:lista}",
         ],
         codigo=_pedir_metodo,
+        clase="sentencia",
         descripcion="Le pide a un objeto que haga algo que sabe hacer: «haz que rex ladre»",
         nota="El verbo va conjugado, como se habla: «ladrar» se pide con «ladre» o «ladra».",
         ejemplos=[
@@ -1106,32 +1429,29 @@ ENTRADAS: List[Entrada] = [
                 "clase Perro\n  sabe saludar a otro\n    muestra hola otro\nrex vale nuevo Perro\ndile a rex que salude a Ana",
                 "class Perro:\n    def saludar(self, otro):\n        print(f'hola {_es.texto(otro)}')\nrex = Perro()\nrex.saludar('Ana')",
             ),
-        ],
-    ),
-    Entrada(
-        python="objeto.método() (hablándole)",
-        formas=["{obj} (,|:) [se] {verbo:nombre} [[(a|al|con|de|del|en|por)] {args:lista}]"],
-        codigo=_vocativo,
-        precedencia=POSTFIJO,
-        descripcion="Se le habla al objeto y hace lo que sabe: «rex, siéntate»",
-        ejemplos=[
             (
-                "clase Perro\n  sabe sentarse\n    muestra sentado\nrex vale nuevo Perro\nrex, siéntate",
-                "class Perro:\n    def sentarse(self):\n        print('sentado')\nrex = Perro()\nrex.sentarse()",
+                "clase Perro\n  sabe ladrar\n    muestra guau\nrex vale nuevo Perro\nhaz que rex ladre 3 veces",
+                "class Perro:\n    def ladrar(self):\n        print('guau')\nrex = Perro()\nfor _ in range(3):\n    rex.ladrar()",
             ),
         ],
     ),
     Entrada(
         python="objeto.método() (llamándolo)",
         formas=[
-            "(llama a|llama|usa|ejecuta|invoca a|invoca|llamar a) [el|la] (metodo|accion) {m:nombre} (de|del) [el|la] {obj:nombre} [(con|pasandole|pasando|usando) {args:lista}]",
+            "<clase_llamar> [el|la] [metodo|accion] {m:nombre} (de|del) [el|la] {obj:nombre} [<clase_pasando> {args:lista}]",
+            "<clase_llamar> [el|la] [metodo|accion] {m:nombre} {resto:nombre} (de|del) [el|la] {obj:nombre} [<clase_pasando> {args:lista}]",
         ],
         codigo=_llamar_metodo,
-        descripcion="Usa un método de un objeto, nombrándolo",
+        clase="sentencia",
+        descripcion="Usa un método de un objeto, nombrándolo: «llama al método ladrar de rex»",
         ejemplos=[
             (
                 "clase Perro\n  sabe ladrar\n    muestra guau\nrex vale nuevo Perro\nllama al método ladrar de rex",
                 "class Perro:\n    def ladrar(self):\n        print('guau')\nrex = Perro()\nrex.ladrar()",
+            ),
+            (
+                "clase Perro\n  sabe saludar a otro\n    muestra hola otro\nrex vale nuevo Perro\nllama a saludar de rex con Ana",
+                "class Perro:\n    def saludar(self, otro):\n        print(f'hola {_es.texto(otro)}')\nrex = Perro()\nrex.saludar('Ana')",
             ),
         ],
     ),

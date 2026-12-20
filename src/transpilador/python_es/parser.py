@@ -308,11 +308,39 @@ class Parser:
         partes: List[Tuple[int, int]] = []
         inicio = i
         for p in self._posiciones(i, j):
-            if self._clave(p) in separadores and not self._y_de_numero(p):
+            if (
+                self._clave(p) in separadores
+                and not self._y_de_numero(p)
+                and not self._y_letra(p, i, j)
+                and not self._e_letra(p, i, j)
+            ):
                 partes.append((inicio, p))
                 inicio = p + 1
         partes.append((inicio, j))
         return partes
+
+    def _e_letra(self, p: int, i: int, j: int) -> bool:
+        """True si la «e» de ``p`` es un nombre y no une nada: «con e», «con a y e», «e, f»."""
+        if self._clave(p) != "e":
+            return False
+        if j - i == 1:
+            return True
+        if p == j - 1:
+            return self._clave(p - 1) in (",", "y")
+        return p == i and self._clave(p + 1) == ","
+
+    def _y_letra(self, p: int, i: int, j: int) -> bool:
+        """True si la «y» de ``p`` es la letra y (un nombre): «x e y», «x, y y z», «x, y», «y» sola."""
+        if self._clave(p) != "y":
+            return False
+        if j - i == 1:
+            return True
+        if p <= i:
+            return False
+        anterior = self._clave(p - 1)
+        if anterior in ("e", "y"):
+            return True
+        return anterior == "," and (p == j - 1 or self._clave(p + 1) in (",", "y", "e"))
 
     def _y_de_numero(self, p: int) -> bool:
         """True si la «y» de ``p`` es parte de un número: «treinta y dos»."""
@@ -661,9 +689,23 @@ class Parser:
                 # «si lista está vacía» sin variable «lista»: puede ser una
                 # variable que aún no existe (lo decide la comparación).
                 yield self._desconocida(pos, pos + 1).con(dudoso=True), pos + 1
+            elif clave not in PALABRAS_FUNCION and not keyword.iskeyword(t.original) and self._de_variable(pos + 1, limite):
+                # «el nombre de perro»: el dato de un objeto o diccionario,
+                # aunque «nombre» también sea una palabra del diccionario.
+                yield self._desconocida(pos, pos + 1), pos + 1
             return
         fin = self._absorber(pos, limite)
         yield self._desconocida(pos, fin), fin
+
+    def _de_variable(self, p: int, limite: int) -> bool:
+        """True si en ``p`` hay «de» y una variable que puede guardar datos («de perro»)."""
+        if self._clave(p) not in ("de", "del"):
+            return False
+        q = p + 1
+        while q < limite - 1 and self._clave(q) in RELLENO:
+            q += 1
+        variable = self._variable(q, limite, llamar=False) if q < limite and self._es_palabra(q) else None
+        return variable is not None and variable[0].tipo in (None, "dict", "objeto")
 
     def _sigue_comparacion(self, p: int) -> bool:
         """True si en ``p`` empieza una comparación («mayor que», «está vacía»...)."""
@@ -1071,6 +1113,12 @@ class Parser:
             objeto = self.sim.ns.get(izq.nombre_simple, None)
             if objeto is not None and callable(getattr(objeto, palabra, None)) and not palabra.startswith("_"):
                 metodo = palabra
+            elif objeto is not None:
+                # «rex ladra» en otra línea de la consola: el verbo conjugado
+                # de un método de un objeto que ya existe.
+                from .diccionario.clases import metodo_del_verbo
+
+                metodo = metodo_del_verbo(objeto, palabra, self.dic)
         if metodo is None:
             return None
         llamada = self._llamada_telegrafica(Nodo("%s.%s" % (izq.codigo, metodo), inicio=izq.inicio), pos + 1, limite)
@@ -1316,6 +1364,19 @@ class Parser:
                 valor = self._hueco(hueco.tipo, pos, p)
                 if valor is not None:
                     yield p, valor
+        elif hueco.tipo == "texto" and hueco.nombre.startswith("regla"):
+            # «los números de lista mayores que 1 y menores que 5»: la regla
+            # llega hasta donde haga falta (primero lo más largo) y la entrada
+            # decide si la entiende.
+            for p in sorted({q for q in self._posiciones(pos, limite) if q > pos} | {limite}, reverse=True):
+                if p not in vistos:
+                    yield p, literal(self.texto_original(pos, p), inicio=pos, fin=p)
+        elif hueco.tipo == "lista" and pos < limite:
+            # Primero la lista más larga; si la entrada no la quiere, con menos
+            # elementos («lista con nuevo Perro con Rex y nuevo Perro con Toby»:
+            # el segundo perro no es un dato del primero).
+            for lista, fin in self._listas_abiertas(pos, limite, rbp):
+                yield fin, lista
         else:
             r = self._hueco_abierto(hueco.tipo, pos, limite, rbp)
             if r is not None:
@@ -1399,24 +1460,8 @@ class Parser:
             finally:
                 self.condicion = antes
         if tipo == "lista":
-            nodos: List[Nodo] = []
-            p = pos
-            nivel = max(rbp, Y)
-            while True:
-                r = self.expresion(p, limite, nivel)
-                if r is None:
-                    if not nodos:
-                        return None
-                    break
-                nodos.append(r[0])
-                p = r[1]
-                if p + 1 < limite and self._clave(p) in (",", "y", "e"):
-                    siguiente = self.expresion(p + 1, limite, nivel)
-                    if siguiente is not None:
-                        p += 1
-                        continue
-                break
-            return ListaNodos(nodos, pos, p), p
+            listas = self._listas_abiertas(pos, limite, rbp)
+            return listas[0] if listas else None
         if tipo in ("nombre", "clase", "texto"):
             valor = self._hueco(tipo, pos, pos + 1)
             return (valor, pos + 1) if valor is not None else None
@@ -1432,6 +1477,36 @@ class Parser:
             if valor is not None:
                 return valor, fin
         return None
+
+    #: Cuántas listas sin cerrar se están leyendo: mientras es más de 0, lo
+    #: que se lee es un elemento de una lista («lista con nuevo Perro con Rex
+    #: y nuevo Perro con Toby»), y una entrada puede no querer comerse los demás.
+    en_lista = 0
+
+    def _listas_abiertas(self, pos: int, limite: int, rbp: int) -> List[Tuple[ListaNodos, int]]:
+        """Las listas que se pueden leer desde ``pos``: ``[(lista, fin)]``, de la más larga a la más corta."""
+        nodos: List[Nodo] = []
+        cortes: List[int] = []
+        p = pos
+        nivel = max(rbp, Y)
+        self.en_lista += 1
+        try:
+            while True:
+                r = self.expresion(p, limite, nivel)
+                if r is None:
+                    break
+                nodos.append(r[0])
+                p = r[1]
+                cortes.append(p)
+                if p + 1 < limite and self._clave(p) in (",", "y", "e"):
+                    siguiente = self.expresion(p + 1, limite, nivel)
+                    if siguiente is not None:
+                        p += 1
+                        continue
+                break
+        finally:
+            self.en_lista -= 1
+        return [(ListaNodos(nodos[:k], pos, cortes[k - 1]), cortes[k - 1]) for k in range(len(nodos), 0, -1)]
 
     def _valor(self, i: int, j: int) -> Nodo:
         """Un valor: una expresión, una lista («rojo, verde y azul») o un texto."""
@@ -1465,6 +1540,12 @@ class Parser:
                     break
                 nodos.append(n)
             else:
+                if len(nodos) > 1 and any(x.desconocidas or x.dudoso for x in nodos):
+                    # «muestra el cociente y el resto de 17 entre 5»: la «y» es de
+                    # una forma del diccionario, no separa dos valores.
+                    entero = self.expresion_completa(i, j)
+                    if entero is not None and not (entero.desconocidas or entero.dudoso or entero.desconocido):
+                        return ListaNodos([entero], i, j)
                 return ListaNodos(nodos, i, j)
         n = self.expresion_completa(i, j)
         if n is not None:
@@ -1528,10 +1609,12 @@ class Parser:
                     corte = p
                     break
             if corte is None:
-                n = self._nombre(a, b)
+                # «con saludo opcional»: un dato que se puede no dar (vale None).
+                opcional = b - a > 1 and self._clave(b - 1) in ("opcional", "opcionales")
+                n = self._nombre(a, b - 1 if opcional else b)
                 if n is None:
                     return None
-                parametros.append(Parametro(n))
+                parametros.append(Parametro(n, literal(None, inicio=b - 1, fin=b)) if opcional else Parametro(n))
                 continue
             # «nombre que por defecto es Ana», «nombre con valor por defecto Ana»:
             # el nombre es lo de antes de «que» o de «con valor».
@@ -1587,7 +1670,8 @@ class Parser:
     def _destino(self, i: int, j: int) -> Optional[Destino]:
         while i < j - 1 and self.t[i].tipo == PALABRA and self.t[i].clave in RELLENO:
             i += 1
-        partes = self._partir(i, j, {",", "y", "e"})
+        # Una sola palabra no se parte: la «y» suelta de «x e y» es la letra.
+        partes = self._partir(i, j, {",", "y", "e"}) if j - i > 1 else [(i, j)]
         if len(partes) > 1:
             destinos = []
             for a, b in partes:
@@ -1609,6 +1693,8 @@ class Parser:
             i += 1
         escrito = self.texto_original(i, j)
         n = self.expresion_completa(i, j)
+        if n is not None and n.tipo == "clase" and escrito[:1].islower() and n.codigo[:1].isupper():
+            n = None  # «perro vale nuevo Perro»: un objeto nuevo, no la clase
         if n is not None and not n.desconocido and _asignable(n.codigo):
             simples = (n.nombre_simple,) if n.nombre_simple and n.codigo == n.nombre_simple else ()
             return Destino(n.codigo, simples, (), n.tipo, n.importa, escrito)
@@ -1633,7 +1719,9 @@ class Parser:
             else:
                 return None
         crudo = "_".join(palabras)
-        if keyword.iskeyword(crudo) or normalizar(crudo) in _NO_VARIABLE:
+        # «x e y valen 1 y 2», «intercambia x e y»: tras «e» o una coma, «y» es la letra.
+        letra_y = crudo == "y" and i > 0 and self._clave(i - 1) in (",", "e")
+        if keyword.iskeyword(crudo) or (normalizar(crudo) in _NO_VARIABLE and not letra_y):
             return None
         existente = self.sim.buscar(crudo)
         real = self.sim.nombre_nuevo(crudo)
@@ -1665,6 +1753,9 @@ class Parser:
         claves = tuple(self._clave(x) or "" for x in range(k, j))
         if claves in self.dic.errores:
             return self.dic.errores[claves]
+        # «error de valor o de tipo»: el segundo se dice sin repetir «error».
+        if claves[:1] in (("de",), ("del",)) and ("error",) + claves in self.dic.errores:
+            return self.dic.errores[("error",) + claves]
         if j - k == 1 and self.t[k].tipo == PALABRA:
             original = self.t[k].original
             objeto = getattr(builtins, original, None)
@@ -1699,6 +1790,11 @@ class Parser:
         if existente:
             return existente
         partes = [nombre_python(p).rstrip("_") for p in palabras]
+        # «SinSaldo»: se respetan las mayúsculas de dentro que escribió la persona.
+        partes = [
+            "".join(c.upper() if o.isupper() else c for o, c in zip(o_, p)) if len(o_) == len(p) else p
+            for o_, p in zip(palabras, partes)
+        ]
         resultado = "".join(p[:1].upper() + p[1:] for p in partes)
         return resultado if resultado.isidentifier() and not keyword.iskeyword(resultado) else None
 
@@ -1901,6 +1997,14 @@ class Parser:
             if r is None:
                 continue
             cuerpo, siguientes = r
+            # «si x es mayor que 0 y x es par», «función sumar con a, b y c»: tras «y»,
+            # «o» o una coma, un valor suelto (que no llama a nada) sigue siendo parte
+            # de la cabecera, no lo que hay que hacer.
+            if self._clave(fin_cabecera) in ("y", "e", "o", "u", ",") and all(
+                s.clase == "expresion" and (s.tipo == "bool" or not s.codigo.rstrip().endswith(")"))
+                for s in cuerpo.lista
+            ):
+                continue
             cabecera.cuerpo = cuerpo.lista
             yield Analisis([cabecera]) + siguientes
 
@@ -1929,7 +2033,18 @@ class Parser:
             if cuerpo is None or not cuerpo.lista or any(s.clase == "cierre" for s in cuerpo.lista):
                 continue
             resto = fuera.sentencias(p, b)
-            if resto is None or not resto.lista or resto.lista[0].clase != "continuacion":
+            if resto is None or not resto.lista:
+                continue
+            # «si x es 5 muestra a y si x es 6 muestra b»: el segundo «si» va al lado
+            # del primero, no dentro (igual que en un programa de varias líneas).
+            hermano = (
+                cabecera.bloque in ("si", "osi")
+                and self._clave(p) in ("y", "pero")
+                and self._clave(p + 1) == "si"
+                and resto.lista[0].clase == "bloque"
+                and resto.lista[0].bloque == "si"
+            )
+            if resto.lista[0].clase != "continuacion" and not hermano:
                 continue
             return cuerpo, resto
         cuerpo = dentro.sentencias(q, b)

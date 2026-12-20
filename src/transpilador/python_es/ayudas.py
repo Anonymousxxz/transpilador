@@ -359,13 +359,302 @@ class Ayudas:
         letras = [c for c in self.texto_sin_tildes(valor).lower() if c.isalnum()]
         return letras == letras[::-1]
 
+    def texto_es_anagrama(self, uno: Any, otro: Any) -> bool:
+        """Si dos textos tienen las mismas letras, sin mirar mayúsculas, espacios, signos ni tildes."""
+
+        def letras(valor: Any) -> List[str]:
+            return sorted(c for c in self.texto_sin_tildes(valor).lower() if c.isalnum())
+
+        return letras(uno) == letras(otro)
+
     # --- área: colecciones ---
-    # --- área: funciones y comprensiones ---
+    # --- área: funciones ---
+    # --- área: comprensiones ---
     # --- área: sentencias ---
+    def sentencias_error(self, error: Any = None) -> str:
+        """«muestra el error» dentro de un «si falla»: qué ha fallado, explicado en español."""
+        if error is None:
+            error = sys.exc_info()[1]
+        if error is None:
+            return "no ha fallado nada"
+        from .errores import explicar_excepcion
+
+        return explicar_excepcion(error)
+
+    def sentencias_pedir_entero(self, mensaje: str = "") -> int:
+        """«pide un número entero»: vuelve a preguntar hasta que se escriba uno sin decimales."""
+        while True:
+            respuesta = self.pedir_numero(mensaje)
+            if isinstance(respuesta, int) or (isinstance(respuesta, float) and respuesta.is_integer()):
+                return int(respuesta)
+            self.imprimir("Eso no es un número entero. Escribe un número sin decimales, por favor.")
+
     # --- área: archivos y sistema ---
+    def archivos_anadir(self, ruta: Any, contenido: Any) -> None:
+        """Añade al final de un archivo, siempre en una línea nueva (una lista, un elemento por línea)."""
+        import os
+
+        ruta = str(ruta)
+        if isinstance(contenido, (list, tuple)):
+            texto = "".join(self.texto(x) + "\n" for x in contenido)
+        else:
+            texto = self.texto(contenido)
+            if not texto.endswith("\n"):
+                texto += "\n"
+        if os.path.isfile(ruta) and os.path.getsize(ruta) > 0:
+            # Si lo de antes no acababa en salto de línea, lo nuevo va en otra línea.
+            with open(ruta, "rb") as archivo:
+                archivo.seek(-1, os.SEEK_END)
+                if archivo.read(1) not in (b"\n", b"\r"):
+                    texto = "\n" + texto
+        with open(ruta, "a", encoding="utf-8") as archivo:
+            archivo.write(texto)
+
+    def archivos_guardar_csv(self, ruta: Any, filas: Any) -> None:
+        """Guarda una tabla en un archivo CSV: cada fila es una lista (o un diccionario columna → valor)."""
+        import csv
+
+        def celda(valor: Any) -> Any:
+            if valor is None:
+                return ""
+            if isinstance(valor, (int, float, str)) and not isinstance(valor, bool):
+                return valor
+            return self.texto(valor)
+
+        filas = list(filas.items()) if isinstance(filas, dict) else list(filas)
+        with open(str(ruta), "w", encoding="utf-8", newline="") as archivo:
+            if filas and all(isinstance(fila, dict) for fila in filas):
+                columnas: List[Any] = []
+                for fila in filas:
+                    columnas += [c for c in fila if c not in columnas]
+                escritor = csv.writer(archivo)
+                escritor.writerow([celda(c) for c in columnas])
+                for fila in filas:
+                    escritor.writerow([celda(fila.get(c)) for c in columnas])
+                return
+            escritor = csv.writer(archivo)
+            for fila in filas:
+                if isinstance(fila, (list, tuple)):
+                    escritor.writerow([celda(x) for x in fila])
+                else:
+                    escritor.writerow([celda(fila)])
+
     # --- área: modulos ---
+    _MODULOS_DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+    _MODULOS_MESES = (
+        "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+        "noviembre", "diciembre",
+    )
+
+    def es_primo(self, numero: Any) -> bool:
+        """Si es un número primo: un entero mayor que 1 que solo se divide entre 1 y entre sí mismo."""
+        if isinstance(numero, str):
+            numero = _numero_de_texto(numero)
+        if isinstance(numero, bool) or not isinstance(numero, (int, float)):
+            raise ErrorEs("Para saber si es primo hace falta un número, y «%s» no lo es." % self.texto(numero))
+        if isinstance(numero, float):
+            if not numero.is_integer():
+                return False
+            numero = int(numero)
+        if numero < 2:
+            return False
+        if numero < 4:
+            return True
+        if numero % 2 == 0:
+            return False
+        divisor = 3
+        while divisor * divisor <= numero:
+            if numero % divisor == 0:
+                return False
+            divisor += 2
+        return True
+
+    def _modulos_leer_fecha(self, texto: str) -> Any:
+        """«25/12/2026», «25-12-26», «2026-12-25», «25 de diciembre de 2026» o «25/12» → una fecha."""
+        import datetime
+        import unicodedata
+
+        limpio = " ".join(texto.strip().lower().split())
+        limpio = "".join(c for c in unicodedata.normalize("NFD", limpio) if not unicodedata.combining(c))
+        limpio = re.sub(r"\s*([/.-])\s*", r"\1", limpio)
+        hoy = datetime.date.today()
+        m = re.match(r"^(\d{4})([/-])(\d{1,2})\2(\d{1,2})$", limpio)
+        if m:
+            ano, mes, dia = int(m.group(1)), int(m.group(3)), int(m.group(4))
+        else:
+            m = re.match(r"^(\d{1,2})([/.-])(\d{1,2})(?:\2(\d{4}|\d{2}))?$", limpio)
+            if m:
+                dia, mes = int(m.group(1)), int(m.group(3))
+                ano = int(m.group(4)) if m.group(4) else hoy.year
+                if ano < 100:
+                    # «5/3/90» es de 1990 y «5/3/27», de 2027.
+                    ano += 2000 if ano <= hoy.year % 100 + 10 else 1900
+            else:
+                m = re.match(r"^(\d{1,2}) de ([a-z]+)(?: del? (\d{4}))?$", limpio)
+                nombre = "septiembre" if m and m.group(2) == "setiembre" else (m.group(2) if m else "")
+                if nombre not in self._MODULOS_MESES:
+                    return None
+                dia, mes = int(m.group(1)), self._MODULOS_MESES.index(nombre) + 1
+                ano = int(m.group(3)) if m.group(3) else hoy.year
+        try:
+            return datetime.date(ano, mes, dia)
+        except ValueError:
+            return None
+
+    def como_fecha(self, valor: Any) -> Any:
+        """Un día del calendario: una fecha tal cual, o un texto como «25/12/2026» convertido en fecha."""
+        import datetime
+
+        if isinstance(valor, datetime.date):
+            return valor
+        if isinstance(valor, str):
+            fecha = self._modulos_leer_fecha(valor)
+            if fecha is not None:
+                return fecha
+        raise ErrorEs("«%s» no es una fecha (se escribe así: 25/12/2026)." % self.texto(valor))
+
+    def dia_de_la_semana(self, fecha: Any) -> str:
+        """El día de la semana de una fecha, en español: «lunes», «martes»..."""
+        return self._MODULOS_DIAS[self.como_fecha(fecha).weekday()]
+
+    def nombre_del_mes(self, valor: Any) -> str:
+        """El nombre del mes en español: de un número (3 → «marzo») o de una fecha."""
+        if isinstance(valor, str) and _RE_ENTERO.match(valor.strip()):
+            valor = int(valor)
+        if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+            if valor == int(valor) and 1 <= valor <= 12:
+                return self._MODULOS_MESES[int(valor) - 1]
+            raise ErrorEs("Los meses van del 1 al 12, y %s no es uno de ellos." % self.texto(valor))
+        return self._MODULOS_MESES[self.como_fecha(valor).month - 1]
+
+    def fecha_en_letra(self, fecha: Any, completa: bool = False) -> str:
+        """«19 de diciembre de 2026»; con ``completa``, delante el día de la semana («sábado, 19 de...»)."""
+        dia = self.como_fecha(fecha)
+        texto = "%d de %s de %d" % (dia.day, self._MODULOS_MESES[dia.month - 1], dia.year)
+        if completa:
+            texto = "%s, %s" % (self._MODULOS_DIAS[dia.weekday()], texto)
+        return texto
+
+    def fecha_mas_meses(self, fecha: Any, meses: Any) -> Any:
+        """La misma fecha unos meses después (antes, si son negativos); si ese día no existe, el último del mes."""
+        import calendar
+
+        dia = self.como_fecha(fecha)
+        total = dia.year * 12 + dia.month - 1 + self._entero(meses)
+        ano, mes = divmod(total, 12)
+        if not 1 <= ano <= 9999:
+            raise ErrorEs("Esa fecha se sale del calendario (los años van del 1 al 9999).")
+        return dia.replace(year=ano, month=mes + 1, day=min(dia.day, calendar.monthrange(ano, mes + 1)[1]))
+
+    def anos_cumplidos(self, fecha: Any, hoy: Any = None) -> int:
+        """Años enteros desde una fecha hasta hoy: la edad, si es el día en que se nació."""
+        import datetime
+
+        desde = self.como_fecha(fecha)
+        hasta = datetime.date.today() if hoy is None else self.como_fecha(hoy)
+        anos = hasta.year - desde.year
+        if (hasta.month, hasta.day) < (desde.month, desde.day):
+            anos -= 1
+        return anos
+
     # --- área: clases ---
+    def clases_por_objeto(self, valor: Any) -> Any:
+        """Un dato de una clase que cada objeto recibe como copia propia.
+
+        «sus trucos valen lista vacía»: cada perro tiene su propia lista (en
+        Python tal cual, todos los perros compartirían la misma).
+        """
+        import copy
+
+        class PorObjeto:
+            nombre = ""
+
+            def __set_name__(self, clase: Any, nombre: str) -> None:
+                self.nombre = nombre
+
+            def __get__(self, objeto: Any, clase: Any = None) -> Any:
+                if objeto is None:
+                    return valor
+                propio = copy.deepcopy(valor)
+                if self.nombre:
+                    try:
+                        vars(objeto)[self.nombre] = propio  # la próxima vez ya es suyo
+                    except TypeError:
+                        pass
+                return propio
+
+        return PorObjeto()
+
+    def clases_texto(self, metodo: Callable[..., Any]) -> Callable[..., str]:
+        """Para «al mostrarlo»: lo que devuelva el método se enseña como texto.
+
+        Si devuelve un número, se ve el número (Python tal cual daría un
+        error). Si en vez de devolver algo lo muestra («al mostrarlo: muestra
+        su nombre»), se ve eso. Si no, la clase con sus datos.
+        """
+        import functools
+
+        ayudas = self
+
+        @functools.wraps(metodo)
+        def como_texto(objeto: Any) -> str:
+            antes = ayudas._salida
+            mostrado: List[str] = []
+            ayudas._salida = mostrado.append
+            try:
+                valor = metodo(objeto)
+            finally:
+                ayudas._salida = antes
+            if isinstance(valor, str):
+                return valor
+            if valor is None and mostrado:
+                return "".join(mostrado).rstrip("\n")
+            if valor is None:
+                datos = getattr(objeto, "__dict__", {})
+                return "%s(%s)" % (
+                    type(objeto).__name__,
+                    ", ".join("%s=%s" % (k, ayudas.texto(v, True)) for k, v in datos.items() if not k.startswith("_")),
+                )
+            return ayudas.texto(valor)
+
+        return como_texto
+
     # --- área: tortuga ---
+    def tortuga_color(self, valor: Any) -> Any:
+        """Un color guardado en una variable, como lo entiende la ventana de dibujo.
+
+        «azul claro» → ``lightblue``; un nombre que ya entiende se queda igual;
+        tres números de 0 a 255 se pasan a la escala de 0 a 1.
+        """
+        if isinstance(valor, str):
+            from .diccionario.tortuga import nombre_color
+
+            return nombre_color(valor) or valor.strip()
+        if (
+            isinstance(valor, (tuple, list))
+            and len(valor) == 3
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in valor)
+        ):
+            if any(c > 1 for c in valor):
+                return tuple(round(max(0.0, min(1.0, c / 255)), 4) for c in valor)
+            return tuple(valor)
+        return valor
+
+    def tortuga_relleno(self, tortuga: Any, color: Any = None) -> Any:
+        """Para ``with``: lo que se dibuja dentro sale relleno (del color que se diga)."""
+        import contextlib
+
+        @contextlib.contextmanager
+        def relleno() -> Any:
+            if color is not None:
+                tortuga.fillcolor(self.tortuga_color(color))
+            tortuga.begin_fill()
+            try:
+                yield
+            finally:
+                tortuga.end_fill()
+
+        return relleno()
 
 
 def crear_espacio(

@@ -57,6 +57,11 @@ def tipo_de_valor(valor: Any) -> str:
     return "objeto"
 
 
+def _minuscula_y_mayuscula(palabra: str, real: str) -> bool:
+    """«perro» y «Perro»: la palabra empieza en minúscula y el nombre real, en mayúscula."""
+    return palabra[:1].islower() and real[:1].isupper()
+
+
 class Simbolos:
     """Nombres conocidos: los del espacio de variables y los que se van creando.
 
@@ -143,22 +148,50 @@ class Simbolos:
         return frozenset(nombres)
 
     def buscar(self, palabra: str) -> Optional[Tuple[str, Optional[str]]]:
-        """``(nombre_real, tipo)`` de una palabra si es un nombre conocido."""
+        """``(nombre_real, tipo)`` de una palabra si es un nombre conocido.
+
+        Si un objeto y su clase se escriben igual salvo la mayúscula («perro»
+        y «Perro»), manda cómo se escribió: en minúscula, el objeto. Una
+        palabra en minúscula no es una clase que empieza por mayúscula
+        («muestra hola perro» no enseña la clase Perro).
+        """
         clave = normalizar(palabra)
         if clave in self._locales:
+            clase = self._clases.get(clave)
+            if clase is not None and clase == palabra and self._locales[clave][0] != palabra:
+                return clase, "clase"
             return self._locales[clave]
         real = self._indice_ns().get(clave)
         if real is not None:
+            real = self._mejor_del_ns(palabra, clave, real)
+            if isinstance(self.ns[real], type) and _minuscula_y_mayuscula(palabra, real):
+                return None
             return real, tipo_de_valor(self.ns[real])
-        if clave in self._clases:
+        if clave in self._clases and not _minuscula_y_mayuscula(palabra, self._clases[clave]):
             return self._clases[clave], "clase"
         return None
+
+    def _mejor_del_ns(self, palabra: str, clave: str, real: str) -> str:
+        """De los nombres del espacio que se escriben igual, el que encaja con ``palabra``."""
+        if real == palabra or isinstance(self.ns[real], type) != palabra[:1].islower():
+            return real
+        for otro in self.ns:
+            if otro != real and not otro.startswith("_") and normalizar(otro) == clave:
+                if otro == palabra or isinstance(self.ns[otro], type) != palabra[:1].islower():
+                    return otro
+        return real
 
     def buscar_clase(self, palabra: str) -> Optional[str]:
         clave = normalizar(palabra)
         if clave in self._clases:
             return self._clases[clave]
         real = self._indice_ns().get(clave)
+        if real is not None and not isinstance(self.ns[real], type):
+            # «perro» (un objeto) y «Perro» (su clase) se escriben casi igual.
+            real = next(
+                (o for o in self.ns if not o.startswith("_") and normalizar(o) == clave and isinstance(self.ns[o], type)),
+                None,
+            )
         if real is not None and isinstance(self.ns[real], type):
             return real
         encontrado = self._locales.get(clave)

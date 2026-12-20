@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from ...normalizar import normalizar
 from ..formas import RELLENO, definir_macros_py
-from ..lexico import nombre_python
+from ..lexico import PALABRA, nombre_python
 from ..nodos import Destino, Nodo, Resultado, literal
-from . import Entrada
+from . import COMPARACION, Entrada
 from . import macros  # noqa: F401  (define los sinónimos <mostrar>, <pedir>...)
 
 CATEGORIA = "Órdenes básicas"
@@ -23,7 +24,8 @@ definir_macros_py(
         "sentencias_al_reves": [
             "al reves", "del reves", "hacia atras", "en orden inverso", "en orden contrario", "desde el final",
             "empezando por el final", "del ultimo al primero", "de atras adelante", "de atras hacia delante",
-            "de atras hacia adelante", "de atras para adelante",
+            "de atras hacia adelante", "de atras para adelante", "empezando por el ultimo", "empezando por la ultima",
+            "de la ultima a la primera", "desde el ultimo", "desde la ultima",
         ],
         # «espera a que pulse Enter»
         "sentencias_pulsar": [
@@ -55,6 +57,42 @@ definir_macros_py(
             "a la vez", "juntos", "juntas", "en paralelo", "al mismo tiempo", "emparejados", "emparejadas",
             "por parejas", "de dos en dos a la vez",
         ],
+        # «hasta que x sea mayor que 10», «mientras los puntos sean menores que 5»
+        "sentencias_sea": ["es", "sea", "sean", "son", "esta", "estan", "este", "esten"],
+        "sentencias_mayor": [
+            "mayor", "mayores", "mas grande", "mas grandes", "superior", "superiores", "mas alto", "mas alta",
+            "mas altos", "mas altas",
+        ],
+        "sentencias_menor": [
+            "menor", "menores", "mas pequeño", "mas pequeña", "mas pequeños", "mas pequeñas", "inferior",
+            "inferiores", "mas bajo", "mas baja", "mas bajos", "mas bajas",
+        ],
+        "sentencias_distinto": ["distinto", "distinta", "distintos", "distintas", "diferente", "diferentes"],
+        "sentencias_superar": [
+            "supere", "superen", "sobrepase", "sobrepasen", "rebase", "rebasen", "supera", "superan",
+            "sobrepasa", "sobrepasan", "rebasa", "rebasan",
+        ],
+        "sentencias_llegar": ["llegue a", "lleguen a", "llega a", "llegan a", "alcance", "alcancen", "alcanza", "alcanzan"],
+        # «edad vale pide la edad»: pedir algo dentro de otra orden
+        "sentencias_pedir_valor": [
+            "pide", "pidele", "pregunta", "preguntale", "solicita", "pide al usuario", "pregunta al usuario",
+            "pidele al usuario",
+        ],
+        # Más maneras de salir del bucle o de pasar a la siguiente vuelta
+        "sentencias_romper": [
+            "deten el bucle", "detener el bucle", "interrumpe el bucle", "interrumpir el bucle", "acaba el bucle",
+            "sal de la repeticion", "sal del recorrido", "para de repetir", "deja de recorrer", "corta la repeticion",
+            "deja el bucle", "abandona el bucle",
+        ],
+        "sentencias_continuar": [
+            "salta a la siguiente vuelta", "salta al siguiente", "salta a la proxima", "salta al siguiente elemento",
+            "pasa al siguiente", "pasa a la proxima", "pasa al siguiente elemento", "pasa a la proxima vuelta",
+            "sigue con el siguiente", "sigue con la siguiente", "ve al siguiente", "ve a la siguiente",
+            "vete al siguiente", "vuelve al principio del bucle", "vuelve al inicio del bucle", "saltate este",
+            "saltate esta vuelta", "saltate este elemento", "salta este", "salta este elemento",
+        ],
+        # «mientras queden vidas», «hasta que no quede nada en lista»
+        "sentencias_quedar": ["queden", "quede", "haya", "siga habiendo", "sigan quedando", "siga quedando"],
     }
 )
 
@@ -73,15 +111,127 @@ _SEPARADORES_DICHOS = {
 _COLECCIONES = ("list", "tuple", "set", "range")
 
 
+#: Marca con cuántos datos recibe cada función que se crea («función sumar con a y b»).
+_MARCA_DATOS = "_sentencias_datos_de_"
+
+
+def _aridad(real: str, p: Any) -> Optional[Tuple[int, int]]:
+    """(mínimo, máximo) de datos que recibe una función (máximo -1: los que sean)."""
+    marca = p.sim.buscar(_MARCA_DATOS + real)
+    if marca is not None and isinstance(marca[1], str) and marca[1].startswith("datos:"):
+        _, minimo, maximo = marca[1].split(":")
+        return int(minimo), int(maximo)
+    objeto = p.sim.ns.get(real)
+    if not callable(objeto):
+        return None
+    try:
+        firma = inspect.signature(objeto)
+    except (TypeError, ValueError):
+        return None
+    minimo = maximo = 0
+    for parametro in firma.parameters.values():
+        if parametro.kind == parametro.VAR_POSITIONAL:
+            maximo = -1
+        elif parametro.kind in (parametro.POSITIONAL_ONLY, parametro.POSITIONAL_OR_KEYWORD):
+            if maximo != -1:
+                maximo += 1
+            if parametro.default is parametro.empty:
+                minimo += 1
+    return minimo, maximo
+
+
+def _cabe(n: int, aridad: Tuple[int, int]) -> bool:
+    return aridad[0] <= n and (aridad[1] == -1 or n <= aridad[1])
+
+
+def _llamada_entera(valores: Any, p: Any) -> Optional[Nodo]:
+    """«muestra sumar con 1, 2 y 3»: todos los valores son para la función, no tres cosas sueltas."""
+    inicio, fin = valores.inicio, valores.fin
+    if fin - inicio < 4 or p.t[inicio].tipo != PALABRA or p.t[inicio + 1].clave not in ("con", "de", "del"):
+        return None
+    encontrado = p.sim.buscar(p.t[inicio].original)
+    if encontrado is None or encontrado[1] != "func":
+        return None
+    entero = p.expresion_completa(inicio, fin)
+    if entero is None or entero.desconocidas or entero.dudoso:
+        return None
+    try:
+        cuerpo = ast.parse(entero.codigo, mode="eval").body
+    except SyntaxError:
+        return None
+    if not (isinstance(cuerpo, ast.Call) and isinstance(cuerpo.func, ast.Name) and cuerpo.func.id == encontrado[0]):
+        return None
+    aridad = _aridad(encontrado[0], p)
+    if aridad is not None:
+        # «muestra doble de 4 y 5» con «doble de x»: el 5 va aparte.
+        return entero if _cabe(len(cuerpo.args), aridad) else None
+    # Sin saber cuántos datos recibe: solo si lo demás son valores sueltos, no otras llamadas
+    # («muestra doble de 4 y doble de 5» son dos cosas).
+    if any(isinstance(x, ast.Call) for a in cuerpo.args[1:] for x in ast.walk(a)):
+        return None
+    return entero
+
+
+def _llamada_propia(nodo: Nodo, p: Any) -> bool:
+    """«saludar con Ana»: una llamada a una función creada por el usuario (Ana es un texto)."""
+    if nodo.dudoso:
+        return False
+    try:
+        cuerpo = ast.parse(nodo.codigo, mode="eval").body
+    except SyntaxError:
+        return False
+    if not (isinstance(cuerpo, ast.Call) and isinstance(cuerpo.func, ast.Name)):
+        return False
+    encontrado = p.sim.buscar(cuerpo.func.id)
+    return encontrado is not None and encontrado[1] == "func" and encontrado[0] == cuerpo.func.id
+
+
 def _argumentos_mostrar(v: Valores, p: Any) -> str:
     valores = v["valores"]
+    inicio, fin = valores.inicio, valores.fin
+    if len(valores) > 1:
+        entero = _llamada_entera(valores, p)
+        if entero is not None:
+            valores = [entero]
     if any(x.desconocidas or x.dudoso for x in valores):
-        valores = [p.plantilla(valores.inicio, valores.fin)]
+        if not (len(valores) == 1 and _llamada_propia(valores[0], p)):
+            valores = [p.plantilla(inicio, fin)]
     return ", ".join(x.codigo for x in valores)
 
 
 def _mostrar(v: Valores, p: Any) -> str:
     return "print(%s)" % _argumentos_mostrar(v, p)
+
+
+def _calcular(v: Valores, p: Any) -> Optional[str]:
+    """«cuánto es 7 por 6» → ``print(7 * 6)``; «qué es Ana» no es ninguna cuenta."""
+    x: Nodo = v["x"]
+    if x.desconocido or x.desconocidas:
+        return None
+    return "print(%s)" % x.codigo
+
+
+def _mostrar_variable(v: Valores, p: Any) -> Optional[str]:
+    """«muestra el valor de x», «muestra la variable x» → ``print(x)``."""
+    x: Nodo = v["x"]
+    if x.desconocido or not x.nombre_simple or x.codigo != x.nombre_simple:
+        return None
+    return "print(%s)" % x.codigo
+
+
+def _mostrar_veces(v: Valores, p: Any) -> Optional[Resultado]:
+    """«muestra hola 3 veces» → lo muestra tres veces (la variable «vuelta» cuenta)."""
+    n: Nodo = v["n"]
+    if n.desconocido or n.tipo in _NO_NUMEROS or (n.es_literal and p.entero(n) is None):
+        return None
+    # Si ya hay una «vuelta» (dentro de «repite 3 veces»), no se toca.
+    variable = "vuelta" if p.sim.buscar("vuelta") is None else "_"
+    orden = _mostrar(v, p)
+    return Resultado(
+        "for %s in range(1, %s):\n    %s" % (variable, p.desplazar(n, 1), orden),
+        define=[(variable, "int")] if variable != "_" else [],
+        asigna=[variable] if variable != "_" else [],
+    )
 
 
 def _mostrar_sin_salto(v: Valores, p: Any) -> str:
@@ -210,18 +360,42 @@ def _asignacion_multiple(destino: Destino, valor: Nodo) -> Optional[Resultado]:
     return Resultado(codigo, define=define, asigna=list(destino.nombres))
 
 
-def _asignar(v: Valores, p: Any) -> Resultado:
+#: «salta si n es par»: un «si» (o un «mientras»...) en medio no es parte del nombre de una variable.
+_NO_EN_NOMBRE = frozenset(["si", "mientras", "cuando", "hasta"])
+
+
+def _nombre_con_orden(destino: Destino) -> bool:
+    palabras = [normalizar(x) for x in re.split(r"[\s_]+", destino.texto or "") if x]
+    return bool(destino.nuevos) and len(palabras) > 1 and any(x in _NO_EN_NOMBRE for x in palabras[1:])
+
+
+def _asignar(v: Valores, p: Any) -> Optional[Resultado]:
     destino: Destino = v["destino"]
     valor: Nodo = v["valor"]
+    if _nombre_con_orden(destino):
+        return None
     multiple = _asignacion_multiple(destino, valor)
     if multiple is not None:
         return multiple
     return _resultado_asignacion(destino, "%s = %s" % (destino.codigo, valor.codigo), valor.tipo)
 
 
+#: Formas de «ser» y «estar» que no pueden ser el nombre de una variable nueva.
+_VERBOS_SER = {
+    "sea", "sean", "es", "son", "este", "esten", "esta", "estan", "estas", "estes", "sera", "seran", "fuera", "fueran",
+    "valga", "valgan", "eres", "soy", "somos", "estoy", "estamos",
+}
+
+
 def _asignar_es(v: Valores, p: Any) -> Optional[Resultado]:
     """«x es 5» guarda; pero «x es mayor que 5» o «x es par» es una pregunta."""
     valor: Nodo = v["valor"]
+    destino: Destino = v["destino"]
+    if destino.nuevos and normalizar(destino.texto or destino.codigo) in p.dic.claves_bloque:
+        return None  # «función es par de n...», «mientras es...»: no es guardar nada
+    partes = re.split(r"[\s_]+", normalizar(destino.texto or destino.codigo))
+    if destino.nuevos and (partes[0] == "no" or any(x in _VERBOS_SER for x in partes)):
+        return None  # «hasta que x | (no) sea igual a 10»: «sea» no es una variable nueva
     if valor.desconocidas:
         a, b = p.actual
         pregunta = p.expresion_completa(a, b, True)
@@ -333,6 +507,9 @@ def _mensaje_para(destino: Destino) -> str:
 
 def _mensaje(nodo: Nodo, p: Any) -> str:
     if nodo.es_literal and isinstance(nodo.valor, str):
+        pregunta = _texto_pregunta(p, nodo.inicio, nodo.fin) if nodo.fin > nodo.inicio else None
+        if pregunta is not None:
+            return repr(pregunta)  # «diciendo cómo te llamas» → «¿Cómo te llamas? »
         texto = nodo.valor
         if texto and not texto.endswith((" ", ":", "?", ">")):
             texto += ": "
@@ -349,15 +526,35 @@ def _borrar_variable(v: Valores, p: Any) -> Optional[Resultado]:
     return Resultado("del %s" % destino.codigo)
 
 
+#: Lo que se guarda al pedir con cada ayuda (para saber luego qué tipo de dato es).
+_TIPO_PEDIDO = {"pedir_numero": "float", "sentencias_pedir_entero": "int"}
+#: «pide un número entero»: estas palabras dicen cómo es el número, no cómo se llama.
+_COMO_ES_EL_NUMERO = {"entero", "decimal", "real", "cualquiera", "positivo", "natural"}
+
+
+#: Palabras que no forman parte del nombre del dato que se pide.
+_NO_EN_DATO_PEDIDO = {"diciendo", "preguntando", "mensaje", "pregunta", "escribe", "escriba", "pon", "muestra", "si"}
+
+
 def _pedir(funcion: str):
-    def codigo(v: Valores, p: Any) -> Resultado:
-        destino: Destino = v["destino"]
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        destino: Optional[Destino] = v.get("destino")
+        if destino is None:
+            # «pide un número entero»: se guarda en «numero».
+            codigo = "numero = _es.%s('Número: ')" % funcion
+            return Resultado(codigo, define=[("numero", _TIPO_PEDIDO.get(funcion))], asigna=["numero"])
+        palabras = normalizar(destino.texto or destino.codigo).replace("_", " ").split()
+        if destino.nuevos and (len(palabras) > 4 or any(x in _NO_EN_DATO_PEDIDO for x in palabras)):
+            return None  # «pide nombre diciendo escribe aquí»: eso no es el nombre del dato
+        como_es = normalizar(destino.texto or destino.codigo) in _COMO_ES_EL_NUMERO
+        if funcion != "pedir" and destino.nuevos and destino.simple and como_es:
+            return None  # «pide un número entero»: «entero» no es el nombre
         mensaje = v.get("mensaje")
         texto = _mensaje(mensaje, p) if mensaje is not None else _mensaje_para(destino)
         nombre_funcion = funcion
         if funcion == "pedir" and destino.simple and destino.codigo in ("numero", "numeros"):
             nombre_funcion = "pedir_numero"  # «pide un número»
-        tipo = "float" if nombre_funcion == "pedir_numero" else None
+        tipo = _TIPO_PEDIDO.get(nombre_funcion)
         return _resultado_asignacion(destino, "%s = _es.%s(%s)" % (destino.codigo, nombre_funcion, texto), tipo)
 
     return codigo
@@ -377,6 +574,100 @@ def _pedir_expresion(v: Valores, p: Any) -> Nodo:
     return p.nodo("_es.pedir(%s)" % texto, None, [mensaje] if mensaje is not None else [])
 
 
+def _pedir_dato(v: Valores, p: Any) -> Optional[Nodo]:
+    """«edad vale pide la edad» → ``_es.pedir('Edad: ')`` (la pregunta sale del nombre del dato)."""
+    dato: str = v["dato"]
+    if normalizar(dato) in _PALABRAS_PREGUNTA or normalizar(dato) == "si":
+        return None  # «pregunta cómo te llamas», «pregunta si...»: es una pregunta entera, no un dato
+    a, b = p.actual
+    palabras = [t.original for t in p.t[a:b] if t.tipo == PALABRA and t.clave not in RELLENO]
+    cuantas = dato.count("_") + 1
+    if len(palabras) <= cuantas:
+        return None
+    texto = " ".join(palabras[-cuantas:])
+    return p.nodo("_es.pedir(%r)" % (texto[:1].upper() + texto[1:] + ": "), None)
+
+
+def _pedir_numero_expresion(v: Valores, p: Any) -> Nodo:
+    """«n vale pide un número» → ``_es.pedir_numero('Número: ')``."""
+    return p.nodo("_es.pedir_numero('Número: ')", "float")
+
+
+#: Palabras con las que empieza una pregunta: «pregunta cómo te llamas».
+_PALABRAS_PREGUNTA = {
+    "como", "cual", "cuales", "que", "cuanto", "cuanta", "cuantos", "cuantas", "donde", "adonde", "quien",
+    "quienes", "cuando", "por",
+}
+
+
+#: Palabras que empiezan otra orden: una pregunta no llega hasta ellas.
+_EMPIEZAN_OTRA_ORDEN = {
+    "si", "sino", "mientras", "entonces", "luego", "muestra", "muestrame", "escribe", "di", "dime", "imprime",
+    "ensena", "pinta", "devuelve", "haz", "repite", "guarda", "guardalo", "guardala", "guardarlo", "guardando",
+}
+
+
+#: Palabras que comparan: en una condición, la pregunta acaba antes de ellas.
+_COMPARAN = {"es", "sea", "son", "sean", "vale", "valga", "igual", "mayor", "menor", "distinto", "distinta"}
+
+
+def _texto_pregunta(p: Any, inicio: int, fin: int) -> Optional[str]:
+    """«cómo te llamas» → ``'¿Cómo te llamas? '`` (None si no parece una pregunta)."""
+    texto = p.texto_original(inicio, fin).strip()
+    if any(normalizar(x) in _EMPIEZAN_OTRA_ORDEN for x in texto.split()[1:]):
+        return None  # «pregunta cómo estás y muestra...»: la pregunta acaba antes
+    if getattr(p, "condicion", False) and any(normalizar(x) in _COMPARAN for x in texto.split()[2:]):
+        return None  # «si pregunta cómo estás es bien»: lo de «es bien» ya no es la pregunta
+    if texto.startswith("¿"):
+        cuerpo = texto.lstrip("¿").rstrip("?").strip()
+    else:
+        palabras = texto.split()
+        if not palabras:
+            return None
+        primera = normalizar(palabras[0])
+        if primera == "si" and len(palabras) > 1:
+            # «pregunta si quieres seguir» → «¿Quieres seguir?»
+            palabras = palabras[1:]
+            texto = " ".join(palabras)
+            primera = ""
+        elif primera not in _PALABRAS_PREGUNTA:
+            return None
+        if primera == "por":
+            if len(palabras) < 2 or palabras[1].lower() != "qué":
+                return None
+        elif primera == "que" and palabras[0].lower() != "qué":
+            return None  # «pide que escriba...» no es una pregunta
+        cuerpo = texto.rstrip("?").strip()
+    if len(cuerpo.split()) < 2 or re.search(r"\blo guardas\b", normalizar(cuerpo)):
+        # «pregunta cómo» sola no es una pregunta; «...y lo guardas en nombre» es otra orden.
+        return None
+    return "¿%s%s? " % (cuerpo[:1].upper(), cuerpo[1:])
+
+
+def _preguntar_expresion(v: Valores, p: Any) -> Optional[Nodo]:
+    """«nombre vale pregunta cómo te llamas» → ``_es.pedir('¿Cómo te llamas? ')``."""
+    mensaje: Nodo = v["regla_pregunta"]
+    pregunta = _texto_pregunta(p, mensaje.inicio, mensaje.fin)
+    if pregunta is None:
+        return None
+    return p.nodo("_es.pedir(%r)" % pregunta, None)
+
+
+def _preguntar(v: Valores, p: Any) -> Optional[Resultado]:
+    """«pregunta cómo te llamas» → ``respuesta = _es.pedir('¿Cómo te llamas? ')``."""
+    mensaje: Nodo = v["mensaje"]
+    pregunta = _texto_pregunta(p, mensaje.inicio, mensaje.fin)
+    if pregunta is None:
+        return None
+    nombre = p.sim.nombre_nuevo("respuesta")
+    return Resultado("%s = _es.pedir(%r)" % (nombre, pregunta), define=[(nombre, None)], asigna=[nombre])
+
+
+def _pedir_entero_expresion(v: Valores, p: Any) -> Nodo:
+    """«n vale pide un número entero» → ``_es.sentencias_pedir_entero('Número: ')``."""
+    return p.nodo("_es.sentencias_pedir_entero('Número: ')", "int")
+
+
 # ---------------------------------------------------------------------------
 # Bucles
 # ---------------------------------------------------------------------------
@@ -389,6 +680,8 @@ _POSICIONES_SU = {
     "indice": "indice", "indices": "indice", "puesto": "puesto", "puestos": "puesto", "lugar": "lugar",
     "lugares": "lugar", "orden": "orden",
 }
+#: «para cada número y fruta en frutas»: cuentan si la otra variable es un elemento de la lista.
+_CONTADORES = frozenset(["numero", "num", "orden", "i", "n", "contador", "vuelta"])
 _CLAVES = frozenset(["clave", "claves", "llave", "llaves"])
 _VALORES = frozenset(["valor", "valores", "dato"])
 _NO_RECORRIBLES = ("int", "float", "bool", "none", "func", "clase", "modulo")
@@ -397,11 +690,24 @@ _NO_NUMEROS = ("str", "list", "dict", "bool", "none", "set", "tuple", "range", "
 _REVERSIBLES = ("list", "str", "tuple", "range", "dict")
 
 
+def _cuenta_posiciones(nodo: Nodo, nombres: List[str]) -> bool:
+    """¿La primera de dos variables cuenta las vueltas? («posición y fruta», «número y fruta en frutas»)."""
+    if len(nombres) != 2:
+        return False
+    if nombres[0] in _POSICIONES or nodo.tipo in ("str", "range"):
+        return True  # las letras de un texto o los números de un rango no se pueden repartir en dos
+    return (
+        nombres[0] in _CONTADORES
+        and bool(nodo.nombre_simple)
+        and normalizar(_singular(nodo.nombre_simple)) == nombres[1]
+    )
+
+
 def _iterable(nodo: Nodo, p: Any, variables: List[str]) -> str:
     if nodo.tipo == "int" or (p.entero(nodo) is not None):
         return "range(1, %s)" % p.desplazar(nodo, 1)
     nombres = [normalizar(n) for n in variables]
-    if len(variables) == 2 and nombres[0] in _POSICIONES:
+    if _cuenta_posiciones(nodo, nombres):
         return "enumerate(%s, 1)" % nodo.codigo
     if nodo.tipo == "dict" and len(variables) == 2:
         return "%s.items()" % p.envolver(nodo)
@@ -453,8 +759,16 @@ def _bucle_sobre(variables: List[str], iterable: Nodo, p: Any, al_reves: bool = 
     return _resultado_bucle(variables, codigo, tipos, bucle)
 
 
-def _para_cada(v: Valores, p: Any) -> Resultado:
-    return _bucle_sobre(v["var"], v["iterable"], p)
+#: Lo que va entre la variable y lo que se recorre: «para cada n en lista».
+_ANTES_DEL_RECORRIDO = frozenset(["en", "de", "del", "dentro", "in", "hay", "esta"])
+
+
+def _para_cada(v: Valores, p: Any) -> Optional[Resultado]:
+    iterable: Nodo = v["iterable"]
+    inicio = iterable.inicio
+    if iterable.desconocido and inicio and p.t[inicio - 1].clave not in _ANTES_DEL_RECORRIDO:
+        return None  # «para cada n lista...»: sin «en», unas palabras sueltas no se recorren
+    return _bucle_sobre(v["var"], iterable, p)
 
 
 def _para_cada_al_reves(v: Valores, p: Any) -> Optional[Resultado]:
@@ -539,6 +853,16 @@ def _para_cada_en_varias(v: Valores, p: Any) -> Optional[Resultado]:
     return _resultado_bucle(variables, codigo, [_tipo_elemento(x, p) for x in iterables])
 
 
+def _para_cada_emparejado(v: Valores, p: Any) -> Optional[Resultado]:
+    """«para cada fruta en frutas y precio en numeros» → ``zip(frutas, numeros)``."""
+    variables = [v["var"], v["var2"]]
+    iterables = [v["it"], v["it2"]]
+    if variables[0] == variables[1] or any(x.desconocido or x.tipo in _NO_RECORRIBLES for x in iterables):
+        return None
+    codigo = "zip(%s)" % ", ".join(x.codigo for x in iterables)
+    return _resultado_bucle(variables, codigo, [_tipo_elemento(x, p) for x in iterables])
+
+
 def _recorrer_a_la_vez(v: Valores, p: Any) -> Optional[Resultado]:
     """«recorre frutas y numeros a la vez» → ``for fruta, numero in zip(frutas, numeros)``."""
     iterables = list(v["its"])
@@ -605,6 +929,8 @@ def _contar(atras: bool):
 def _para_desde_hasta(v: Valores, p: Any) -> Optional[Resultado]:
     """«para i desde 1 hasta 10 con paso 2» (como en el pseudocódigo de clase)."""
     variable: str = v["var"]
+    if "p2" in v and v["p2"].codigo != v["p"].codigo:
+        return None  # «de 10 en 10»: los dos números son el mismo salto
     rango = _rango(v["a"], v["b"], v.get("p"), p)
     if rango is None:
         return None
@@ -628,6 +954,33 @@ def _mientras_tenga(v: Valores, p: Any) -> Optional[str]:
     if x.desconocido or x.es_literal or x.tipo in _NO_RECORRIBLES:
         return None
     return "while %s:" % x.codigo
+
+
+def _mientras_queden(v: Valores, p: Any) -> Optional[str]:
+    """«mientras queden vidas» → ``while vidas > 0:``; con una lista, ``while lista:``."""
+    x: Nodo = v["x"]
+    if x.desconocido or x.es_literal:
+        return None
+    if x.tipo in ("int", "float"):
+        return "while %s > 0:" % p.envolver(x)
+    return _mientras_tenga(v, p)
+
+
+def _comparacion(operador: str) -> Callable[[Valores, Any], Nodo]:
+    """«hasta que x sea mayor que 10» → ``x > 10``."""
+
+    def codigo(v: Valores, p: Any) -> Nodo:
+        return p.comparar(v["a"], operador, v["b"])
+
+    return codigo
+
+
+def _esta_si_o_no(v: Valores, p: Any) -> Optional[Nodo]:
+    """«si está terminado», «mientras no esté listo»: una variable que vale verdadero o falso."""
+    x: Nodo = v["x"]
+    if x.tipo != "bool" or not x.nombre_simple or x.codigo != x.nombre_simple:
+        return None
+    return p.nodo(x.codigo, "bool", [x])
 
 
 # ---------------------------------------------------------------------------
@@ -668,8 +1021,29 @@ def _sigue_otro_parametro(params: List[Any], p: Any) -> bool:
     return claves[:1] in (["y"], ["e"], [","]) and len(claves) > 2 and _empieza_valor_por_defecto(claves[2:])
 
 
+#: Tras «función f con x que...», estas palabras siguen hablando de los datos
+#: («que por defecto es Ana», «que es un número»), no de lo que hace la función.
+_NO_EMPIEZA_CUERPO = {"por", "es", "son", "sea", "sean", "vale", "valen", "valga", "valgan", "tiene", "tienen"}
+
+
+def _cuerpo_tras_que(p: Any) -> bool:
+    """«función saludar que muestra hola»: tras el «que» tiene que empezar una orden."""
+    _, fin = p.actual
+    if fin >= len(p.t):
+        return False
+    clave = p.t[fin].clave
+    if clave in _NO_EMPIEZA_CUERPO:
+        return False
+    return clave in p.dic.claves_sentencia or clave in p.dic.claves_bloque
+
+
 def _funcion(v: Valores, p: Any) -> Optional[Resultado]:
     nombre: str = v["nombre"]
+    if nombre in RELLENO or nombre == "que":
+        return None  # «define una función...», «función que...»: eso no es el nombre
+    a, b = p.actual
+    if b > a and p.t[b - 1].clave == "que" and not _cuerpo_tras_que(p):
+        return None
     params = list(v.get("params") or [])
     if _sigue_otro_parametro(params, p):
         return None
@@ -682,12 +1056,32 @@ def _funcion(v: Valores, p: Any) -> Optional[Resultado]:
         # «con varios números» solo recoge todos los que lleguen si va al final.
         parametros = [(x.codigo, x.nombre, x.defecto.tipo if x.defecto is not None else None, False) for x in params]
     lista = [x[0] for x in parametros]
+    minimo = sum(1 for x in params if x.defecto is None) - (1 if estrellas == [len(parametros) - 1] else 0)
+    maximo = -1 if estrellas == [len(parametros) - 1] and estrellas else len(parametros)
     if p.en_clase:
         lista.insert(0, "self")
     return Resultado(
         "def %s(%s):" % (nombre, ", ".join(lista)),
-        define=[(nombre, "func")],
+        define=[(nombre, "func"), (_MARCA_DATOS + nombre, "datos:%d:%d" % (minimo, maximo))],
         define_dentro=[(x[1], x[2]) for x in parametros],
+        ambito="funcion",
+        nombre=nombre,
+    )
+
+
+def _funcion_varios(v: Valores, p: Any) -> Optional[Resultado]:
+    """«función sumar con cualquier cantidad de números» → ``def sumar(*numeros):``."""
+    nombre: str = v["nombre"]
+    varios: str = v["varios"]
+    if varios == nombre:
+        return None
+    lista = ["*" + varios]
+    if p.en_clase:
+        lista.insert(0, "self")
+    return Resultado(
+        "def %s(%s):" % (nombre, ", ".join(lista)),
+        define=[(nombre, "func"), (_MARCA_DATOS + nombre, "datos:0:-1")],
+        define_dentro=[(varios, "tuple")],
         ambito="funcion",
         nombre=nombre,
     )
@@ -718,6 +1112,16 @@ def _devolver_varios(v: Valores, p: Any) -> Optional[str]:
     if any(x.desconocido or x.dudoso or x.tipo == "bool" or x.comparacion for x in valores):
         return None
     return "return %s" % ", ".join(x.codigo for x in valores)
+
+
+def _devolver_uno_u_otro(v: Valores, p: Any) -> Optional[str]:
+    """«devuelve x si x mayor que 0 si no devuelve 0» → ``return x if x > 0 else 0``."""
+    a: Nodo = v["a"]
+    b: Nodo = v["b"]
+    condicion: Nodo = v["cond"]
+    if condicion.desconocido or condicion.dudoso:
+        return None
+    return "return %s if %s else %s" % (a.codigo, condicion.codigo, b.codigo)
 
 
 def _cuerpo_devolver(v: Valores, p: Any) -> str:
@@ -813,13 +1217,23 @@ def _el_error(v: Valores, p: Any) -> Optional[Nodo]:
     return p.nodo("_es.sentencias_error()", "str")
 
 
+#: «lanza un error», «lanza otro error»: un error nuevo, no el mismo otra vez.
+_ERROR_NUEVO = frozenset(["un", "una", "otro", "otra", "nuevo", "nueva"])
+
+
 def _relanzar(v: Valores, p: Any) -> Optional[str]:
     """«vuelve a lanzar el error» (dentro de un «si falla») → ``raise``."""
     if p.sim.buscar(_MARCA_ERROR) is None:
         return None
     a, b = p.actual
-    if any(t.clave in ("un", "una", "otro", "otra", "nuevo", "nueva") for t in p.t[a:b]):
-        return None  # «lanza un error» es un error nuevo
+    claves = [t.clave for t in p.t[a:b]]
+    for k, c in enumerate(claves):
+        if c in ("error", "fallo"):
+            break
+        siguiente = claves[k + 1] if k + 1 < len(claves) else ""
+        anterior = claves[k - 1] if k > 0 else ""
+        if c in _ERROR_NUEVO and not (c == "otra" and siguiente == "vez") and not (c == "nuevo" and anterior == "de"):
+            return None  # pero «lánzalo otra vez» o «de nuevo» sí es el mismo
     return "raise"
 
 
@@ -923,8 +1337,9 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "<mostrar> [una] linea (en blanco|vacia)",
             "<mostrar> [un] salto de linea",
-            "(salta|deja) [una] linea",
-            "linea en blanco",
+            "(salta|deja|saltar|dejar) [una] linea [(en blanco|vacia)]",
+            "(salta|saltar|cambia|cambiar) de linea",
+            "[una] linea (en blanco|vacia)",
             "<mostrar>",
         ],
         codigo="print()",
@@ -933,8 +1348,32 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[("deja una línea", "print()")],
     ),
     Entrada(
+        python="print(x) (el valor de x)",
+        formas=[
+            "<mostrar> (el valor de|lo que vale|lo que guarda|lo que tiene|el valor que tiene) [la variable] {x:expr}",
+            "<mostrar> la variable {x:expr}",
+        ],
+        codigo=_mostrar_variable,
+        clase="sentencia",
+        descripcion="Muestra lo que guarda una variable",
+        ejemplos=[("muestra el valor de x", "print(x)"), ("muestra la variable nombre", "print(nombre)")],
+    ),
+    Entrada(
+        python="for ...: print(x)",
+        formas=["<mostrar> {valores:lista} {n:expr} (veces|vez) [seguidas|seguidos|seguido]"],
+        codigo=_mostrar_veces,
+        clase="sentencia",
+        texto_en=("valores",),
+        descripcion="Muestra lo mismo varias veces, una debajo de otra",
+        ejemplos=[("muestra hola 3 veces", "for vuelta in range(1, 4):\n    print('hola')")],
+    ),
+    Entrada(
         python="print(x)",
-        formas=["<mostrar> {valores:lista}"],
+        formas=[
+            "<mostrar> {valores:lista}",
+            "<mostrar> (en|por) pantalla {valores:lista}",
+            "<mostrar> {valores:lista} (en|por) pantalla",
+        ],
         codigo=_mostrar,
         clase="sentencia",
         texto_en=("valores",),
@@ -956,7 +1395,7 @@ ENTRADAS: List[Entrada] = [
             "(cuanto es|cuanto son|cuanto vale|cuanto da|calcula|calcular|que es|que vale|dime cuanto es) {x:expr}",
             "(el resultado de|resultado de|haz la cuenta) {x:expr}",
         ],
-        codigo="print({x})",
+        codigo=_calcular,
         clase="sentencia",
         descripcion="Calcula algo y enseña el resultado",
         ejemplos=[("cuánto es 7 por 6", "print(7 * 6)"), ("calcula largo de lista", "print(len(lista))")],
@@ -985,12 +1424,12 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="x = valor",
-        formas=["{destino:destino} (es|son|es igual a|son iguales a) {valor:valor}"],
+        formas=["{destino:destino} (es|son|es igual a|son iguales a|igual a|iguales a) {valor:valor}"],
         codigo=_asignar_es,
         clase="sentencia",
         texto_en=("valor",),
         descripcion="Guarda un valor con «es» (si no es una pregunta como «x es mayor que 5»)",
-        ejemplos=[("ciudad es Madrid", "ciudad = 'Madrid'"), ("x es 7", "x = 7")],
+        ejemplos=[("ciudad es Madrid", "ciudad = 'Madrid'"), ("x es 7", "x = 7"), ("x igual a 5", "x = 5")],
     ),
     Entrada(
         python="x = valor",
@@ -1006,13 +1445,20 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "(pon|cambia|asigna|establece|fija|deja) {destino:destino} (a|como|=|con valor|con el valor) {valor:valor}",
             "asigna {valor:valor} a {destino:destino}",
-            "sea {destino:destino} [igual a|=] {valor:valor}",
+            "sea {destino:destino} (igual a|=) {valor:valor}",
+            "(inicializa|inicializar|inicia|iniciar|reinicia|reiniciar) {destino:destino} (a|en|con|=|con valor|con el valor|con un valor de) {valor:valor}",
+            "(haz que|hacer que) {destino:destino} (valga|pase a valer|tenga el valor) {valor:valor}",
         ],
         codigo=_asignar,
         clase="sentencia",
         texto_en=("valor",),
         descripcion="Cambia el valor de una variable",
-        ejemplos=[("pon x a 10", "x = 10"), ("asigna 3 a vidas", "vidas = 3"), ("sea z igual a 2", "z = 2")],
+        ejemplos=[
+            ("pon x a 10", "x = 10"),
+            ("asigna 3 a vidas", "vidas = 3"),
+            ("sea z igual a 2", "z = 2"),
+            ("inicializa contador a 0", "contador = 0"),
+        ],
     ),
     Entrada(
         python="x = valor",
@@ -1032,7 +1478,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="a, b = b, a",
-        formas=["(intercambia|intercambiar|cambia de sitio) {a:destino} (y|con|por) {b:destino}"],
+        formas=["(intercambia|intercambiar|cambia de sitio) {a:destino} (y|e|con|por) {b:destino}"],
         codigo=_intercambiar,
         clase="sentencia",
         descripcion="Intercambia los valores de dos variables",
@@ -1146,6 +1592,7 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "(aumenta|incrementa|sube|aumentar|incrementar|subir) {destino:destino} [en {valor:expr}]",
             "{destino:destino} ++",
+            "{destino:destino} mas mas",
         ],
         codigo=_aumentar("+=", "1"),
         clase="sentencia",
@@ -1157,6 +1604,7 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "(disminuye|decrementa|baja|reduce|disminuir|decrementar|bajar|reducir) {destino:destino} [en {valor:expr}]",
             "{destino:destino} --",
+            "{destino:destino} menos menos",
         ],
         codigo=_aumentar("-=", "1"),
         clase="sentencia",
@@ -1214,11 +1662,29 @@ ENTRADAS: List[Entrada] = [
             "<pedir> un numero [(y lo guardas|y guardalo|y guarda) en] {destino:destino}",
             "<pedir> {destino:destino} como numero",
             "<pedir> el numero {destino:destino}",
+            "<pedir> un numero (decimal|real|cualquiera|con decimales) [(y lo guardas|y guardalo|y guarda|y lo guarda|guardando) en] {destino:destino}",
+            "<pedir> un numero (decimal|real|cualquiera|con decimales)",
         ],
         codigo=_pedir("pedir_numero"),
         clase="sentencia",
         descripcion="Pide un número (vuelve a preguntar si no se escribe un número)",
-        ejemplos=[("pide un número n", "n = _es.pedir_numero('N: ')")],
+        ejemplos=[("pide un número n", "n = _es.pedir_numero('N: ')"), ("pide un número decimal", "numero = _es.pedir_numero('Número: ')")],
+    ),
+    Entrada(
+        python="x = int(input()) (número entero)",
+        formas=[
+            "<pedir> un numero entero [(y lo guardas|y guardalo|y guarda|y lo guarda|guardando) en] {destino:destino}",
+            "<pedir> {destino:destino} como numero entero",
+            "<pedir> el numero entero {destino:destino}",
+            "<pedir> un numero entero",
+        ],
+        codigo=_pedir("sentencias_pedir_entero"),
+        clase="sentencia",
+        descripcion="Pide un número sin decimales (vuelve a preguntar si se escribe otra cosa)",
+        ejemplos=[
+            ("pide un número entero n", "n = _es.sentencias_pedir_entero('N: ')"),
+            ("pide un número entero", "numero = _es.sentencias_pedir_entero('Número: ')"),
+        ],
     ),
     Entrada(
         python="x = input() (texto)",
@@ -1243,7 +1709,7 @@ ENTRADAS: List[Entrada] = [
         texto_en=("mensaje",),
         descripcion="Pide un dato con una pregunta",
         ejemplos=[
-            ("pide nombre diciendo cómo te llamas", "nombre = _es.pedir('cómo te llamas: ')"),
+            ("pide nombre diciendo cómo te llamas", "nombre = _es.pedir('¿Cómo te llamas? ')"),
         ],
     ),
     Entrada(
@@ -1264,6 +1730,43 @@ ENTRADAS: List[Entrada] = [
         texto_en=("mensaje",),
         descripcion="Lo que el usuario escriba (para guardarlo en una variable)",
         ejemplos=[("nombre vale lo que escriba el usuario", "nombre = _es.pedir('')")],
+    ),
+    Entrada(
+        python="_es.pedir_numero('Número: ')",
+        formas=["<sentencias_pedir_valor> un numero [decimal|real|cualquiera|con decimales]"],
+        codigo=_pedir_numero_expresion,
+        descripcion="Un número que escribe el usuario, dentro de otra orden (vuelve a preguntar si no es un número)",
+        ejemplos=[("n vale pide un número", "n = _es.pedir_numero('Número: ')")],
+    ),
+    Entrada(
+        python="int(input('Número: '))",
+        formas=["<sentencias_pedir_valor> un numero entero"],
+        codigo=_pedir_entero_expresion,
+        descripcion="Un número sin decimales que escribe el usuario, dentro de otra orden",
+        ejemplos=[("n vale pide un número entero", "n = _es.sentencias_pedir_entero('Número: ')")],
+    ),
+    Entrada(
+        python="input('Dato: ')",
+        formas=["<sentencias_pedir_valor> [su|tu|el|la|los|las] {dato:nombre}"],
+        codigo=_pedir_dato,
+        descripcion="Lo que escribe el usuario, dentro de otra orden: «edad vale pide la edad»",
+        ejemplos=[("edad vale pide la edad", "edad = _es.pedir('Edad: ')")],
+    ),
+    Entrada(
+        python="input('¿Pregunta? ')",
+        # «regla...»: el texto llega hasta donde haga falta (primero lo más largo).
+        formas=["<sentencias_pedir_valor> {regla_pregunta:texto}"],
+        codigo=_preguntar_expresion,
+        descripcion="Lo que contesta el usuario a una pregunta, dentro de otra orden",
+        ejemplos=[("nombre vale pregunta cómo te llamas", "nombre = _es.pedir('¿Cómo te llamas? ')")],
+    ),
+    Entrada(
+        python="respuesta = input('¿Pregunta? ')",
+        formas=["(pregunta|preguntale|pregunta al usuario|preguntale al usuario) {mensaje:texto}"],
+        codigo=_preguntar,
+        clase="sentencia",
+        descripcion="Hace una pregunta al usuario; lo que conteste se guarda en «respuesta»",
+        ejemplos=[("pregunta cómo te llamas", "respuesta = _es.pedir('¿Cómo te llamas? ')")],
     ),
     Entrada(
         python="input()",
@@ -1323,13 +1826,20 @@ ENTRADAS: List[Entrada] = [
         python="elif",
         formas=[
             "(o si|sino si|si no si|o bien si|y si|pero si|en cambio si|elif) {cond:cond}",
+            # «si no, si...», «de lo contrario, si...»: otra condición, no un «si» dentro del «si no».
+            "<sino> [,] si {cond:cond}",
         ],
         codigo="elif {cond}:",
         clase="continuacion",
         bloque="osi",
         continua=("si", "osi"),
         descripcion="Otra condición, si la anterior no se cumplió",
-        ejemplos=[],
+        ejemplos=[
+            (
+                "si x es 1 muestra poco si no, si x es 2 muestra justo si no muestra mucho",
+                "if x == 1:\n    print('poco')\nelif x == 2:\n    print('justo')\nelse:\n    print('mucho')",
+            ),
+        ],
     ),
     Entrada(
         python="else",
@@ -1341,7 +1851,149 @@ ENTRADAS: List[Entrada] = [
         descripcion="Lo que se hace si no se cumple la condición",
         ejemplos=[],
     ),
+    # --- Condiciones dichas con «sea», «llegue a», «supere»... -----------
+    Entrada(
+        python="> (con «sea»)",
+        formas=[
+            "{a} <sentencias_sea> <sentencias_mayor> (que|a) {b}",
+            "{a} <sentencias_sea> por encima (de|del) {b}",
+            "{a} <sentencias_superar> [a] {b}",
+            "{a} (pase de|pasen de) {b}",
+        ],
+        codigo=_comparacion(">"),
+        precedencia=COMPARACION,
+        tipo="bool",
+        contexto="condicion",
+        descripcion="En una condición: es mayor que otro valor («hasta que x sea mayor que 10», «si x supera 5»)",
+        ejemplos=[
+            ("repite hasta que x sea mayor que 10", "while not x > 10:\n    pass"),
+            ("mientras puntos estén por encima de 5", "while puntos > 5:\n    pass"),
+            ("si precio supera 100 muestra caro", "if precio > 100:\n    print('caro')"),
+        ],
+    ),
+    Entrada(
+        python="< (con «sea»)",
+        formas=[
+            "{a} <sentencias_sea> <sentencias_menor> (que|a) {b}",
+            "{a} <sentencias_sea> por debajo (de|del) {b}",
+            "{a} (baje de|bajen de|baja de|bajan de) {b}",
+            "{a} no (llegue a|lleguen a) {b}",
+        ],
+        codigo=_comparacion("<"),
+        precedencia=COMPARACION,
+        tipo="bool",
+        contexto="condicion",
+        descripcion="En una condición: es menor que otro valor («mientras x sea menor que 10»)",
+        ejemplos=[
+            ("mientras x sea menor que 10 suma 1 a x", "while x < 10:\n    x += 1"),
+            ("si nota está por debajo de 5 muestra suspenso", "if nota < 5:\n    print('suspenso')"),
+            ("repite hasta que vidas baje de 1", "while not vidas < 1:\n    pass"),
+        ],
+    ),
+    Entrada(
+        python=">= (con «sea»)",
+        formas=[
+            "{a} <sentencias_sea> <sentencias_mayor> o (igual|iguales) (que|a) {b}",
+            "{a} <sentencias_llegar> {b}",
+            "{a} no <sentencias_sea> <sentencias_menor> (que|a) {b}",
+            "{a} no <sentencias_sea> por debajo (de|del) {b}",
+        ],
+        codigo=_comparacion(">="),
+        precedencia=COMPARACION,
+        tipo="bool",
+        contexto="condicion",
+        descripcion="En una condición: llega a un valor o lo pasa («hasta que x llegue a 10»)",
+        ejemplos=[
+            ("repite hasta que x llegue a 10", "while not x >= 10:\n    pass"),
+            ("hasta que puntos sean mayores o iguales que 100", "while not puntos >= 100:\n    pass"),
+            ("hasta que contador alcance 5", "while not contador >= 5:\n    pass"),
+        ],
+    ),
+    Entrada(
+        python="<= (con «sea»)",
+        formas=[
+            "{a} <sentencias_sea> <sentencias_menor> o (igual|iguales) (que|a) {b}",
+            "{a} no <sentencias_superar> [a] {b}",
+            "{a} no (pase de|pasen de|pasa de|pasan de) {b}",
+            "{a} no <sentencias_sea> <sentencias_mayor> (que|a) {b}",
+            "{a} no <sentencias_sea> por encima (de|del) {b}",
+        ],
+        codigo=_comparacion("<="),
+        precedencia=COMPARACION,
+        tipo="bool",
+        contexto="condicion",
+        descripcion="En una condición: no pasa de un valor («mientras x no supere 10»)",
+        ejemplos=[
+            ("mientras x no supere 10 suma 1 a x", "while x <= 10:\n    x += 1"),
+            ("si edad no pasa de 12 muestra niño", "if edad <= 12:\n    print('niño')"),
+        ],
+    ),
+    Entrada(
+        python="x (con «está»)",
+        formas=["(esta|este|estan|esten) {x:expr}"],
+        codigo=_esta_si_o_no,
+        precedencia=COMPARACION,
+        tipo="bool",
+        contexto="condicion",
+        descripcion="En una condición, «está» delante de algo que vale verdadero o falso: «mientras no esté terminado»",
+        ejemplos=[("mientras no esté terminado muestra hola", "while not terminado:\n    print('hola')")],
+    ),
+    Entrada(
+        python="== (con «sea igual»)",
+        formas=[
+            "{a} <sentencias_sea> (igual|iguales) (a|que) {b}",
+            "{a} (coincida|coincidan) con {b}",
+            "{a} y {b} <sentencias_sea> (iguales|identicos|identicas|lo mismo)",
+            "{a} y {b} (coinciden|coincidan)",
+        ],
+        codigo=_comparacion("=="),
+        precedencia=COMPARACION,
+        tipo="bool",
+        contexto="condicion",
+        descripcion="En una condición: es igual a otro valor («hasta que x sea igual a 10»)",
+        ejemplos=[
+            ("repite hasta que x sea igual a 10", "while not x == 10:\n    pass"),
+            ("si a y b son iguales muestra iguales", "if a == b:\n    print('iguales')"),
+        ],
+    ),
+    Entrada(
+        python="!= (con «sea distinto»)",
+        formas=[
+            "{a} <sentencias_sea> <sentencias_distinto> (de|a|que) {b}",
+            "{a} no <sentencias_sea> (igual|iguales) (a|que) {b}",
+            "{a} no (coincida|coincidan) con {b}",
+            "{a} y {b} <sentencias_sea> <sentencias_distinto>",
+            "{a} y {b} no <sentencias_sea> (iguales|identicos|identicas|lo mismo)",
+            "{a} y {b} no (coinciden|coincidan)",
+        ],
+        codigo=_comparacion("!="),
+        precedencia=COMPARACION,
+        tipo="bool",
+        contexto="condicion",
+        descripcion="En una condición: es distinto de otro valor («mientras respuesta sea distinta de fin»)",
+        ejemplos=[
+            ("mientras respuesta sea distinta de fin", "while respuesta != 'fin':\n    pass"),
+            ("si x es distinto de 10 muestra x", "if x != 10:\n    print(x)"),
+            ("si a y b son diferentes muestra distintos", "if a != b:\n    print('distintos')"),
+        ],
+    ),
     # --- Repetir ---------------------------------------------------------
+    Entrada(
+        python="while x > 0 (con «queden»)",
+        formas=[
+            "mientras <sentencias_quedar> {x:expr}",
+            "[repite|repetir|haz|hazlo|sigue] hasta que no <sentencias_quedar> {x:expr}",
+        ],
+        codigo=_mientras_queden,
+        clase="bloque",
+        bloque="mientras",
+        descripcion="Repite mientras quede algo: vidas, intentos o cosas en una lista",
+        ejemplos=[
+            ("mientras queden vidas", "while vidas > 0:\n    pass"),
+            ("repite hasta que no queden vidas", "while vidas > 0:\n    pass"),
+            ("mientras queden frutas quita la última de frutas", "while frutas:\n    frutas.pop()"),
+        ],
+    ),
     Entrada(
         python="while x:",
         formas=[
@@ -1349,7 +2001,7 @@ ENTRADAS: List[Entrada] = [
             "mientras {x:expr} (tenga|tengan) <sentencias_elementos>",
             "mientras {x:expr} no (este|esten|sea|sean|quede|se quede) <sentencias_vacio>",
             "mientras {x:expr} no se (vacie|acabe|termine|agote)",
-            "mientras (queden|haya|siga habiendo) {x:expr}",
+            "[repite|repetir|haz|hazlo|sigue] hasta que no <sentencias_quedar> (nada|<sentencias_elementos>) en {x:expr}",
             "[repite|repetir|haz|hazlo|sigue] hasta que {x:expr} (este|esten|quede|se quede|sea|sean) <sentencias_vacio>",
             "[repite|repetir|haz|hazlo|sigue] hasta que se (vacie|acabe|agote|termine) {x:expr}",
             "[repite|repetir|haz|sigue] hasta vaciar {x:expr}",
@@ -1382,8 +2034,8 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="while True",
         formas=[
-            "(repite|repetir|haz) (siempre|para siempre|sin parar|sin fin|todo el rato|indefinidamente)",
-            "(siempre|para siempre|bucle infinito|todo el rato)",
+            "(repite|repetir|haz) (siempre|para siempre|sin parar|sin fin|todo el rato|indefinidamente|eternamente|en bucle|sin descanso|una y otra vez)",
+            "(siempre|para siempre|bucle infinito|todo el rato|en bucle|un bucle infinito|en un bucle infinito|bucle sin fin|una y otra vez)",
         ],
         codigo="while True:",
         clase="bloque",
@@ -1438,6 +2090,8 @@ ENTRADAS: List[Entrada] = [
             "<sentencias_contar> (de|desde) {a:expr} (a|hasta) {b:expr} de {p:expr} en {p2:expr} [(con|usando|contando con) {var:nombres}]",
             "<sentencias_contar> (de|desde) {a:expr} (a|hasta) {b:expr} (con paso|saltando de|en pasos de|con saltos de) {p:expr} [(con|usando|contando con) {var:nombres}]",
             "<sentencias_contar> hasta {b:expr} [(con|usando|contando con) {var:nombres}]",
+            "(repite|repetir) (de|desde) {a:expr} (a|hasta) {b:expr} [(con|usando|contando con) {var:nombres}]",
+            "(repite|repetir) (de|desde) {a:expr} (a|hasta) {b:expr} de {p:expr} en {p2:expr} [(con|usando|contando con) {var:nombres}]",
         ],
         codigo=_contar(False),
         clase="bloque",
@@ -1452,7 +2106,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="for x, y in zip(a, b)",
         formas=[
-            "(para|por) cada {var:nombres} (en|de|dentro de) {its:lista} [<sentencias_a_la_vez>]",
+            "(para|por) cada {var:nombres} (en|de|dentro de) {its:lista} [[,] <sentencias_a_la_vez>]",
         ],
         codigo=_para_cada_en_varias,
         clase="bloque",
@@ -1465,18 +2119,37 @@ ENTRADAS: List[Entrada] = [
         ],
     ),
     Entrada(
+        python="for x, y in zip(a, b)",
+        formas=[
+            "(para|por) cada {var:nombre} (en|de|dentro de) {it:expr} [,] (y|con) [cada|su|sus] {var2:nombre} (en|de|dentro de) {it2:expr} [[,] <sentencias_a_la_vez>]",
+        ],
+        codigo=_para_cada_emparejado,
+        clase="bloque",
+        bloque="para",
+        descripcion="Recorre dos listas a la vez, diciendo cada variable con su lista",
+        ejemplos=[
+            ("para cada fruta en frutas y precio en numeros", "for fruta, precio in zip(frutas, numeros):\n    pass"),
+            ("para cada fruta de frutas y cada precio de numeros", "for fruta, precio in zip(frutas, numeros):\n    pass"),
+        ],
+    ),
+    Entrada(
         python="for i, x in enumerate(lista, 1)",
         formas=[
-            "(para|por) cada {var:nombre} (en|de|dentro de) {iterable:expr} (con|y) (su|sus) {pos:nombre}",
+            "(para|por) cada {var:nombre} (en|de|dentro de) {iterable:expr} [,] (con|y) (su|sus) {pos:nombre}",
+            "(para|por) cada {var:nombre} (y|con) (su|sus) {pos:nombre} (en|de|dentro de) {iterable:expr}",
+            "(para|por) cada {var:nombre} (en|de|dentro de) {iterable:expr} (numerando|numerandolos|numerandolas|numerados|numeradas|numerado|numerada|con numeros)",
         ],
         codigo=_para_cada_numerado,
         clase="bloque",
         bloque="para",
         descripcion="Recorre una lista sabiendo en qué posición va cada elemento (la primera es la 1)",
-        nota="También: «para cada posición y fruta en frutas».",
+        nota="También: «para cada posición y fruta en frutas» o «para cada número y fruta en frutas».",
         ejemplos=[
             ("para cada fruta de frutas con su número", "for numero, fruta in enumerate(frutas, 1):\n    pass"),
             ("para cada posición y fruta en frutas", "for posicion, fruta in enumerate(frutas, 1):\n    pass"),
+            ("para cada fruta y su posición en frutas", "for posicion, fruta in enumerate(frutas, 1):\n    pass"),
+            ("para cada número y fruta en frutas", "for numero, fruta in enumerate(frutas, 1):\n    pass"),
+            ("para cada palabra en palabras numerándolas", "for numero, palabra in enumerate(palabras, 1):\n    pass"),
         ],
     ),
     Entrada(
@@ -1495,6 +2168,8 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "(para|por) [cada] {var:nombre} (desde|=|<-|igual a|valiendo|empezando en) {a:expr} (hasta|a) {b:expr} [(con paso|de paso|saltando de|con saltos de|en pasos de) {p:expr}]",
             "(para|por) [cada] {var:nombre} (de|desde) {a:expr} (hasta|a) {b:expr} (con paso|de paso|saltando de|con saltos de|en pasos de) {p:expr}",
+            "(para|por) [cada] {var:nombre} entre {a:expr} y {b:expr} [(con paso|de paso|saltando de|con saltos de|en pasos de) {p:expr}]",
+            "(para|por) [cada] {var:nombre} (de|desde|entre) {a:expr} (hasta|a|y) {b:expr} de {p:expr} en {p2:expr}",
         ],
         codigo=_para_desde_hasta,
         clase="bloque",
@@ -1503,6 +2178,7 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[
             ("para i desde 1 hasta 10", "for i in range(1, 11):\n    pass"),
             ("para i = 0 hasta 10 con paso 5", "for i in range(0, 11, 5):\n    pass"),
+            ("para i entre 1 y 5 muestra i", "for i in range(1, 6):\n    print(i)"),
         ],
     ),
     Entrada(
@@ -1563,6 +2239,7 @@ ENTRADAS: List[Entrada] = [
         python="for x in lista",
         formas=[
             "(recorre|recorrer|repasa|revisa) {iterable:expr} [(con|usando|llamando a cada uno|llamando a cada elemento) {var:nombres}]",
+            "(itera|iterar|ve recorriendo|ir recorriendo) (sobre|por|en) {iterable:expr} [(con|usando|llamando a cada uno|llamando a cada elemento) {var:nombres}]",
         ],
         codigo=_recorrer,
         clase="bloque",
@@ -1591,7 +2268,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="if ...: break",
-        formas=["<romper> si {cond:cond}"],
+        formas=["<romper> si {cond:cond}", "<sentencias_romper> si {cond:cond}"],
         codigo=_si_detras(_cuerpo_romper),
         clase="sentencia",
         descripcion="Sale del bucle si se cumple una condición",
@@ -1599,7 +2276,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="if ...: continue",
-        formas=["<continuar> si {cond:cond}"],
+        formas=["<continuar> si {cond:cond}", "<sentencias_continuar> si {cond:cond}"],
         codigo=_si_detras(_cuerpo_continuar),
         clase="sentencia",
         descripcion="Pasa a la siguiente vuelta si se cumple una condición",
@@ -1607,7 +2284,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="break",
-        formas=["<romper>"],
+        formas=["<romper>", "<sentencias_romper>"],
         codigo="break",
         clase="sentencia",
         descripcion="Sale del bucle",
@@ -1615,7 +2292,7 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="continue",
-        formas=["<continuar>"],
+        formas=["<continuar>", "<sentencias_continuar>"],
         codigo="continue",
         clase="sentencia",
         descripcion="Pasa a la siguiente vuelta del bucle",
@@ -1633,7 +2310,12 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="def",
         formas=[
-            "<funcion> {nombre:nombre} [(con|que recibe|recibe|de|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} (sin parametros|sin datos|sin argumentos|sin nada|que no recibe nada|que no recibe datos|sin recibir nada)",
+            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
+            # «función saludar que muestra hola»: lo que va tras «que» es lo que hace.
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
+            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
         ],
         codigo=_funcion,
         clase="bloque",
@@ -1647,8 +2329,23 @@ ENTRADAS: List[Entrada] = [
             ("función saludar", "def saludar():\n    pass"),
             ("función sumar con a y b", "def sumar(a, b):\n    pass"),
             ("función doble de x devuelve x por 2", "def doble(x):\n    return x * 2"),
+            ("función saludar que muestra hola", "def saludar():\n    print('hola')"),
             ("función saludar con nombre que por defecto es Ana", "def saludar(nombre='Ana'):\n    pass"),
             ("función sumar con varios números", "def sumar(*numeros):\n    pass"),
+        ],
+    ),
+    Entrada(
+        python="def f(*datos)",
+        formas=[
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} (con|que recibe|recibe|usando|de|a|para) (cualquier cantidad de|cualquier numero de|una cantidad cualquiera de|un numero cualquiera de|tantos|tantas) {varios:nombre} [como (quieras|quiera|haga falta|hagan falta|sea|sean|se quiera)]",
+        ],
+        codigo=_funcion_varios,
+        clase="bloque",
+        bloque="funcion",
+        descripcion="Crea una función que recibe todos los datos que le den (los guarda juntos con ese nombre)",
+        ejemplos=[
+            ("función sumar con cualquier cantidad de números", "def sumar(*numeros):\n    pass"),
+            ("función saludar a tantas personas como quieras", "def saludar(*personas):\n    pass"),
         ],
     ),
     Entrada(
@@ -1659,6 +2356,16 @@ ENTRADAS: List[Entrada] = [
         texto_en=("valor",),
         descripcion="Devuelve un resultado (y sale de la función) si se cumple una condición",
         ejemplos=[("función signo de n: devuelve 1 si n mayor que 0", "def signo(n):\n    if n > 0:\n        return 1")],
+    ),
+    Entrada(
+        python="return a if c else b",
+        formas=[
+            "<devolver> {a:expr} si {cond:cond} [,] (si no|sino|y si no|o si no|en otro caso|de lo contrario|en caso contrario) [,] [<devolver>] {b:expr}",
+        ],
+        codigo=_devolver_uno_u_otro,
+        clase="sentencia",
+        descripcion="Devuelve una cosa u otra según una condición",
+        ejemplos=[("devuelve x si x mayor que 0 si no devuelve 0", "return x if x > 0 else 0")],
     ),
     Entrada(
         python="return a, b",
@@ -1769,6 +2476,9 @@ ENTRADAS: List[Entrada] = [
             "si hay [un|una|algun|alguna] {error:error} [(como|guardando en|llamado) {nombre:nombre}]",
             "(en caso de|excepto si hay|excepto|except|si ocurre) [un|una] {error:error} [(como|guardando en|llamado) {nombre:nombre}]",
             "(en caso de error|si no funciona|si no sale|si no se puede|si no ha funcionado|excepto|except)",
+            "si (falla|fallo|da error|sale mal) (por otra cosa|por otro motivo|por cualquier otra cosa|por cualquier otro motivo|por otro error|por cualquier otro error) [(como|guardando en|llamado) {nombre:nombre}]",
+            "si (hay|ocurre|sale|da) (otro error|cualquier otro error|otro fallo|otro problema) [(como|guardando en|llamado) {nombre:nombre}]",
+            "(con|ante|para) cualquier otro (error|fallo|problema) [(como|guardando en|llamado) {nombre:nombre}]",
         ],
         codigo=_si_falla,
         clase="continuacion",
@@ -1842,7 +2552,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="if ...: raise",
         formas=[
-            "<lanzar> [un|una] {error:error} [(con el mensaje|diciendo|que diga|con|que ponga|:) {mensaje:valor}] si {cond:cond}",
+            "<lanzar> [un|una|otro|otra] [nuevo|nueva] {error:error} [(con el mensaje|diciendo|que diga|con|que ponga|:) {mensaje:valor}] si {cond:cond}",
         ],
         codigo=_si_detras(_lanzar),
         clase="sentencia",
@@ -1858,7 +2568,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="raise",
         formas=[
-            "<lanzar> [un|una] {error:error} [(con el mensaje|diciendo|que diga|con|que ponga|:) {mensaje:valor}]",
+            "<lanzar> [un|una|otro|otra] [nuevo|nueva] {error:error} [(con el mensaje|diciendo|que diga|con|que ponga|:) {mensaje:valor}]",
             "(da|da un|da una|muestra un) error [(diciendo|que diga|con el mensaje|:)] {mensaje:valor}",
         ],
         codigo=_lanzar,
