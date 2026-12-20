@@ -17,6 +17,9 @@ _MENSAJES = [
     (re.compile(r"ambiguous option: (\S+) could match (.*)"), "{0} puede ser varias opciones: {1}"),
 ]
 
+#: Así acaba el nombre de un programa escrito en español.
+EXTENSION = ".es"
+
 
 class _Formato(argparse.RawDescriptionHelpFormatter):
     """La ayuda en español: «uso:» en vez de «usage:»."""
@@ -41,23 +44,24 @@ class _Parser(argparse.ArgumentParser):
 def crear_parser() -> argparse.ArgumentParser:
     parser = _Parser(
         prog="transpilador",
-        description="Habla con tu terminal en español. Sin argumentos abre la consola interactiva.",
+        description="Programa en español. Sin argumentos abre la consola interactiva.",
         epilog=(
             "Ejemplos:\n"
             "  transpilador                         abre la consola\n"
-            "  transpilador ver archivos            hace lo que dice la frase y termina\n"
             "  transpilador juego.es                ejecuta un programa escrito en español\n"
-            "  transpilador -f pasos.txt            hace las frases de un archivo, una por línea"
+            "  transpilador juego.es Ana 7          lo mismo, pasándole datos al programa\n"
+            "  transpilador muestra 2 más 2         hace lo que dice la frase y termina\n"
+            "  transpilador -f programa.txt         ejecuta un programa aunque no acabe en .es"
         ),
         formatter_class=_Formato,
         add_help=False,
     )
     frase = parser.add_argument_group("frase")
-    frase.add_argument("frase", nargs=argparse.REMAINDER, help="frase que hacer directamente (opcional)")
+    frase.add_argument("frase", nargs=argparse.REMAINDER, help="programa .es, o frase que hacer directamente (opcional)")
     opciones = parser.add_argument_group("opciones")
     opciones.add_argument("-h", "--ayuda", "--help", action="help", help="muestra esta ayuda y termina")
     opciones.add_argument("-c", "--comando", metavar="FRASE", help="hace una sola frase y termina")
-    opciones.add_argument("-f", "--archivo", metavar="ARCHIVO", help="hace las frases de un archivo (o un programa .es)")
+    opciones.add_argument("-f", "--archivo", metavar="ARCHIVO", help="ejecuta el programa de un archivo")
     opciones.add_argument("--sin-color", action="store_true", help="no usar colores")
     opciones.add_argument("--sin-banner", action="store_true", help="no mostrar el cartel de bienvenida")
     opciones.add_argument(
@@ -67,18 +71,35 @@ def crear_parser() -> argparse.ArgumentParser:
 
 
 def _es_programa(argumentos: List[str]) -> bool:
-    """``transpilador juego.es``: un solo argumento que es un programa en español."""
-    return len(argumentos) == 1 and argumentos[0].lower().endswith(".es") and os.path.isfile(argumentos[0])
+    """``transpilador juego.es``: lo primero es un programa en español."""
+    return bool(argumentos) and argumentos[0].lower().endswith(EXTENSION) and " " not in argumentos[0].strip()
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    """Hace lo que se pide en la línea de comandos y devuelve el código de salida."""
+    try:
+        return _principal(argv)
+    except BrokenPipeError:
+        # «transpilador ayuda | head»: quien leía ha cerrado; no es un error nuestro.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError, AttributeError):
+            pass
+        return 0
+
+
+def _principal(argv: Optional[List[str]] = None) -> int:
     args = crear_parser().parse_args(argv)
 
-    if _es_programa(args.frase):
+    if args.comando is None and not args.archivo and _es_programa(args.frase):
         from .python_es import ejecutar_archivo
 
         try:
-            return ejecutar_archivo(args.frase[0], escribir=lambda texto: print(texto, file=sys.stderr))
+            return ejecutar_archivo(
+                args.frase[0],
+                escribir=lambda texto: print(texto, file=sys.stderr),
+                argumentos=args.frase[1:],
+            )
         except KeyboardInterrupt:
             print()
             return 130
@@ -90,7 +111,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.comando is not None:
             return consola.ejecutar_una(args.comando)
         if args.archivo:
-            return consola.ejecutar_archivo(args.archivo)
+            return consola.ejecutar_archivo(args.archivo, args.frase)
         if args.frase:
             return consola.ejecutar_una(" ".join(args.frase))
         return consola.bucle(banner=not args.sin_banner)

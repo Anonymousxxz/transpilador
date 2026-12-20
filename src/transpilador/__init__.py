@@ -1,10 +1,11 @@
-"""Transpilador: habla con tu terminal en español.
+"""Transpilador: programa en español.
 
-Traduce frases normales ("ver archivos", "entrar en fotos") a comandos reales
-de bash (``ls``, ``cd fotos``) y de Python, los ejecuta y te enseña el comando
-para que aprendas mientras trabajas.
+Escribes en español, con frases cortas («muestra hola», «edad vale 20», «para
+cada n de 1 a 5 muestra n»), y el transpilador lo convierte por dentro en
+Python —el único lenguaje al que traduce— y lo ejecuta. Nunca enseña el
+código: solo hace lo que has pedido.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = ["__version__"]

@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import ast
 import builtins
+import contextlib
 import re
+import warnings
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 from ..normalizar import normalizar
 from .diccionario import Diccionario, cargar
@@ -26,7 +28,7 @@ from .lexico import PALABRA, ErrorLexico, tokenizar
 from .parser import Analisis, Parser, Sentencia
 from .simbolos import Simbolos
 
-__all__ = ["Traduccion", "Traductor", "es_comentario"]
+__all__ = ["Traduccion", "Traductor", "es_comentario", "sin_avisos"]
 
 #: Sangría de cada nivel en el código Python que sale.
 SANGRIA = "    "
@@ -123,6 +125,15 @@ class _Bloque:
         self.bucle = ""
 
 
+@contextlib.contextmanager
+def sin_avisos() -> Iterator[None]:
+    """Calla los avisos que da Python al leer código (salen en inglés y con código)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        warnings.simplefilter("ignore", DeprecationWarning)
+        yield
+
+
 class Traductor:
     """Traduce programas en español telegráfico a Python.
 
@@ -138,12 +149,14 @@ class Traductor:
     def traducir(self, texto: str) -> Traduccion:
         """Traduce ``texto`` (una o varias líneas). Lanza :class:`ErrorEspanol`."""
         estado = _Estado(self, texto)
-        return estado.traducir()
+        with sin_avisos():
+            return estado.traducir()
 
     def traducir_linea(self, linea: str, sim: Optional[Simbolos] = None) -> Analisis:
         """Las órdenes de una sola línea (sin bloques de varias líneas)."""
         estado = _Estado(self, linea)
-        return estado.analizar(linea, 1, sim or Simbolos(self.ns), frozenset())
+        with sin_avisos():
+            return estado.analizar(linea, 1, sim or Simbolos(self.ns), frozenset())
 
 
 class _Estado:

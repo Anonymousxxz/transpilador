@@ -106,6 +106,7 @@ AREAS = (
     "colecciones",
     "archivos",
     "sistema",
+    "ordenador",
     "modulos",
     "clases",
     "tortuga",

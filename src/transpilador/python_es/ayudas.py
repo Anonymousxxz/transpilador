@@ -57,6 +57,23 @@ def _tiene_decimales(valores: Iterable[Any]) -> bool:
     return False
 
 
+class _Pantalla:
+    """Hace de salida estándar para un programa de Python: escribe por donde la sesión."""
+
+    def __init__(self, ayudas: "Ayudas") -> None:
+        self._ayudas = ayudas
+
+    def write(self, texto: str) -> int:
+        self._ayudas.escribir(texto)
+        return len(texto)
+
+    def flush(self) -> None:
+        pass
+
+    def isatty(self) -> bool:
+        return False
+
+
 class Ayudas:
     """El objeto ``_es`` que ve el código traducido.
 
@@ -639,6 +656,45 @@ class Ayudas:
                 return tuple(round(max(0.0, min(1.0, c / 255)), 4) for c in valor)
             return tuple(valor)
         return valor
+
+    # ------------------------------------------------------------------
+    # Programas
+    # ------------------------------------------------------------------
+    def ejecutar_programa(self, ruta: Any, *argumentos: Any) -> None:
+        """«ejecuta juego.es»: pone en marcha otro programa y vuelve cuando acaba.
+
+        Los programas ``.es`` están escritos en español; los ``.py``, en Python.
+        Cada uno empieza con sus propias variables.
+        """
+        import os
+
+        ruta = os.fspath(ruta)
+        if not os.path.isfile(ruta):
+            raise ErrorEs("No encuentro el programa «%s»." % ruta)
+        anteriores = sys.argv
+        sys.argv = [ruta] + [str(a) for a in argumentos]
+        try:
+            if ruta.lower().endswith(".py"):
+                import contextlib
+                import runpy
+
+                with contextlib.redirect_stdout(_Pantalla(self)):  # type: ignore[type-var]
+                    try:
+                        runpy.run_path(ruta, run_name="__main__")
+                    except SystemExit:
+                        pass
+                return
+            from .sesion import SesionPython
+
+            with open(ruta, encoding="utf-8-sig") as archivo:
+                texto = archivo.read()
+            errores: List[str] = []
+            sesion = SesionPython(escribir=errores.append, leer=self._leer, salida=self.escribir)
+            if not sesion.ejecutar(texto):
+                detalle = " ".join(linea.strip() for linea in errores if linea.strip())
+                raise ErrorEs("El programa «%s» se ha parado. %s" % (ruta, detalle))
+        finally:
+            sys.argv = anteriores
 
     def tortuga_relleno(self, tortuga: Any, color: Any = None) -> Any:
         """Para ``with``: lo que se dibuja dentro sale relleno (del color que se diga)."""

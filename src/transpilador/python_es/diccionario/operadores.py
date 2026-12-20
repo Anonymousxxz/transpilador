@@ -103,6 +103,19 @@ def _dividir_entre(divisor: int):
     return codigo
 
 
+def _salvo_la_suya(palabra: str, codigo):
+    """Deja paso a la función de la persona: si ha creado una que se llama «doble»,
+    «el doble de 21» la usa en vez de multiplicar por 2."""
+
+    def envuelto(v: Valores, p: Any) -> Optional[Nodo]:
+        encontrado = p.sim.buscar(palabra)
+        if encontrado is not None and encontrado[1] == "func":
+            return None
+        return codigo(v, p)
+
+    return envuelto
+
+
 def _por_ciento(v: Valores, p: Any) -> Nodo:
     x: Nodo = v["x"]
     y: Nodo = v["y"]
@@ -554,35 +567,35 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x ** 2",
         formas=["(cuadrado|el cuadrado) de {a}"],
-        codigo=_potencia_fija(2),
+        codigo=_salvo_la_suya("cuadrado", _potencia_fija(2)),
         descripcion="El cuadrado de un número",
         ejemplos=[("muestra el cuadrado de 4", "print(4 ** 2)")],
     ),
     Entrada(
         python="x ** 3",
         formas=["(cubo|el cubo) de {a}"],
-        codigo=_potencia_fija(3),
+        codigo=_salvo_la_suya("cubo", _potencia_fija(3)),
         descripcion="El cubo de un número",
         ejemplos=[("muestra el cubo de 3", "print(3 ** 3)")],
     ),
     Entrada(
         python="x * 2",
         formas=["(doble|el doble) de {x}"],
-        codigo=_multiplicar_por(2),
+        codigo=_salvo_la_suya("doble", _multiplicar_por(2)),
         descripcion="El doble",
         ejemplos=[("muestra el doble de 21", "print(21 * 2)")],
     ),
     Entrada(
         python="x * 3",
         formas=["(triple|el triple) de {x}"],
-        codigo=_multiplicar_por(3),
+        codigo=_salvo_la_suya("triple", _multiplicar_por(3)),
         descripcion="El triple",
         ejemplos=[("muestra el triple de 5", "print(5 * 3)")],
     ),
     Entrada(
         python="x / 2",
         formas=["(mitad|la mitad) de {x}"],
-        codigo=_dividir_entre(2),
+        codigo=_salvo_la_suya("mitad", _dividir_entre(2)),
         descripcion="La mitad",
         ejemplos=[("muestra la mitad de 9", "print(9 / 2)")],
     ),

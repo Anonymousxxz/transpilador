@@ -817,6 +817,12 @@ def _mostrar_tortuga(v: Valores, p: Any) -> Optional[str]:
     return "turtle.showturtle()"
 
 
+def _borrar_dibujo(v: Valores, p: Any) -> Optional[str]:
+    if "pantalla" in _claves_orden(p) and not _tortuga_en_uso(p):
+        return None  # sin dibujo, «limpia la pantalla» es la de la terminal
+    return "turtle.clear()"
+
+
 _FORMAS = {
     "tortuga": "turtle", "flecha": "arrow", "circulo": "circle", "redonda": "circle", "redondo": "circle",
     "bola": "circle", "pelota": "circle", "cuadrado": "square", "cuadrada": "square", "triangulo": "triangle",
@@ -1580,7 +1586,11 @@ ENTRADAS: List[Entrada] = [
         clase="sentencia",
         importa=TORTUGA,
         descripcion="Vuelve a enseñar la tortuga si estaba escondida",
-        ejemplos=[("muestra la tortuga", "turtle.showturtle()"), ("aparece", "turtle.showturtle()")],
+        nota="«muestra la tortuga» la enseña cuando ya se está dibujando; si no, enseña ese texto.",
+        ejemplos=[
+            ("aparece", "turtle.showturtle()"),
+            ("esconde la tortuga\nmuestra la tortuga", "turtle.hideturtle()\nturtle.showturtle()"),
+        ],
     ),
     Entrada(
         python="turtle.shape('turtle')",
@@ -1594,7 +1604,7 @@ ENTRADAS: List[Entrada] = [
         clase="sentencia",
         importa=TORTUGA,
         descripcion="Cambia el dibujo de la tortuga: tortuga, flecha, círculo, cuadrado, triángulo o clásica",
-        ejemplos=[("forma de tortuga", "turtle.shape('turtle')"), ("cambia la forma a flecha", "turtle.shape('arrow')")],
+        ejemplos=[("forma de tortuga", "turtle.shape('turtle')"), ("pon la forma de flecha", "turtle.shape('arrow')")],
     ),
     Entrada(
         python="turtle.shapesize(veces)",
@@ -1653,11 +1663,15 @@ ENTRADAS: List[Entrada] = [
             "(borra|borrar|limpia|limpiar) [todo] [el|la] (dibujo|pantalla|lienzo|ventana|tablero)",
             "borrapantalla",
         ],
-        codigo="turtle.clear()",
+        codigo=_borrar_dibujo,
         clase="sentencia",
         importa=TORTUGA,
         descripcion="Borra lo dibujado (la tortuga se queda donde está)",
-        ejemplos=[("borra el dibujo", "turtle.clear()"), ("limpia la pantalla", "turtle.clear()")],
+        nota="«limpia la pantalla» borra el dibujo si se está dibujando; si no, deja la terminal en blanco.",
+        ejemplos=[
+            ("borra el dibujo", "turtle.clear()"),
+            ("avanza 100\nlimpia la pantalla", "turtle.forward(100)\nturtle.clear()"),
+        ],
     ),
     Entrada(
         python="turtle.reset()",

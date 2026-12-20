@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .ayudas import crear_espacio
 from .errores import ErrorEspanol, explicar_excepcion
-from .programa import Traduccion, Traductor
+from .programa import Traduccion, Traductor, sin_avisos
 
 __all__ = ["SesionPython", "NOMBRE_ARCHIVO"]
 
@@ -88,7 +88,8 @@ class SesionPython:
     def correr(self, traduccion: Traduccion) -> bool:
         """Ejecuta una traducción ya hecha."""
         try:
-            compilado = compile(traduccion.codigo, NOMBRE_ARCHIVO, "exec")
+            with sin_avisos():
+                compilado = compile(traduccion.codigo, NOMBRE_ARCHIVO, "exec")
         except SyntaxError as error:
             self._explicar(error, traduccion, error.lineno or 0)
             return False
@@ -140,18 +141,37 @@ def _linea_del_error(error: BaseException) -> int:
     return linea
 
 
-def ejecutar_archivo(ruta: str, escribir: Callable[[str], None] = print) -> int:
-    """Ejecuta un programa en español (``.es``). Devuelve el código de salida."""
+def _a_la_pantalla(trozo: str) -> None:
+    sys.stdout.write(trozo)
+    sys.stdout.flush()
+
+
+def ejecutar_archivo(
+    ruta: str,
+    escribir: Callable[[str], None] = print,
+    argumentos: Optional[List[str]] = None,
+    salida: Optional[Callable[[str], Any]] = None,
+    leer: Optional[Callable[[str], str]] = None,
+) -> int:
+    """Ejecuta un programa en español (``.es``). Devuelve el código de salida.
+
+    :param escribir: función que enseña los errores (una línea cada vez).
+    :param argumentos: lo que se escribió detrás del nombre del programa
+        (el programa lo ve con «los argumentos del programa»).
+    :param salida: función que escribe lo que muestra el programa (por
+        defecto, la pantalla).
+    :param leer: función para pedir datos (por defecto, el teclado).
+    """
     try:
-        with open(ruta, encoding="utf-8") as archivo:
+        with open(ruta, encoding="utf-8-sig") as archivo:
             texto = archivo.read()
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
         escribir("No puedo abrir «%s»: %s" % (ruta, explicar_excepcion(error)))
         return 2
-
-    def salida(trozo: str) -> None:
-        sys.stdout.write(trozo)
-        sys.stdout.flush()
-
-    sesion = SesionPython(escribir=escribir, salida=salida)
-    return 0 if sesion.ejecutar(texto) else 1
+    sesion = SesionPython(escribir=escribir, salida=salida or _a_la_pantalla, leer=leer)
+    anteriores = sys.argv
+    sys.argv = [ruta] + list(argumentos or [])
+    try:
+        return 0 if sesion.ejecutar(texto) else 1
+    finally:
+        sys.argv = anteriores

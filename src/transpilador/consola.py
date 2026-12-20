@@ -1,79 +1,120 @@
-"""La consola interactiva: lee lo que escribes en español y lo hace.
+"""La consola interactiva: escribes en español y se ejecuta como un programa.
 
-Orden en el que se interpreta cada línea:
+Todo lo que se escribe es programar en español (por dentro se convierte a
+Python, el único lenguaje al que se traduce). Orden en el que se mira cada línea:
 
-1. ``python_...``: Python en español telegráfico (``python_muestra hola``).
-   ``python_`` a secas entra en el modo Python.
-2. Órdenes del propio transpilador: ``ayuda``, ``tutorial``, ``historial``,
-   ``salir``.
-3. Preguntas «cómo ...»: se contesta con la frase en español que lo hace.
-4. Frases en español (las reglas de :mod:`transpilador.reglas`).
-5. Comandos de bash de toda la vida (``ls -la``, ``nano notas.txt``...).
-6. Si nada encaja: «no te he entendido», con frases parecidas.
+1. Órdenes de la propia consola: ``ayuda``, ``tutorial``, ``historial``,
+   ``variables``, ``salir``.
+2. Preguntas «cómo ...»: se contesta con las frases en español que lo hacen,
+   sin hacer nada.
+3. Todo lo demás es una orden del programa: se traduce y se ejecuta. Las
+   variables, funciones y clases se recuerdan de una línea a otra.
 
-Nunca se enseña el comando ni el código en que se convierte una frase:
-la consola solo lo hace.
+Nunca se enseña el código en que se convierte una frase: la consola solo lo
+hace. Antes de borrar algo, pregunta.
 """
 
 from __future__ import annotations
 
-import difflib
 import os
 import re
-import shlex
 import shutil
 import sys
-from typing import Callable, Iterable, List, Optional, TextIO, Tuple
+import types
+from typing import Any, Callable, Dict, Iterable, List, Optional, TextIO
 
-from . import __version__, motor
+from . import __version__
+from .buscador import Buscador, temas
 from .colores import Colores, soporta_color
-from .contexto import Contexto
-from .ejecutor import Ejecutor, riesgo_catastrofico
-from .historia import Paso, partir
-from .motor import Coincidencia, ErrorTraduccion, Regla
-from .normalizar import normalizar, preparar
-from .python_es import SesionPython, ejecutar_archivo as ejecutar_programa_es
-from .python_es.diccionario import cargar as cargar_diccionario_python
-from .reglas import categorias, todas_las_reglas
+from .normalizar import normalizar
+from .python_es import ErrorEspanol, SesionPython, Traduccion
+from .python_es.diccionario import cargar as cargar_diccionario
+from .python_es.peligros import peligros
+from .python_es.sesion import ejecutar_archivo as ejecutar_programa
 
-__all__ = ["Consola", "SalirConsola", "parece_bash"]
+__all__ = ["Consola", "SalirConsola", "quitar_parentesis"]
 
 
 class SalirConsola(Exception):
     """Se lanza para cerrar la consola."""
 
 
-PREFIJOS_PYTHON = ("python_", "py_")
-#: Bash sin traducir (por si una frase en español tapa un comando de verdad).
-PREFIJOS_BASH = ("bash_",)
+#: Antes había que escribir «python_» delante para programar. Ya no hace
+#: falta (todo es programar), pero se sigue aceptando.
+PREFIJOS_ANTIGUOS = ("python_", "py_")
 
 PALABRAS_SALIR = {
-    "salir", "exit", "quit", "logout", "adios", "chao", "chau", "hasta luego",
-    "terminar", "cerrar transpilador", "salir del transpilador",
+    "salir", "sal", "exit", "exit()", "quit", "quit()", "logout", "adios", "chao", "chau", "hasta luego",
+    "cerrar", "terminar", "cerrar transpilador", "cerrar el transpilador", "salir del transpilador",
 }
-PALABRAS_TUTORIAL = {"tutorial", "empezar tutorial", "iniciar tutorial", "aprender", "curso", "lecciones"}
+PALABRAS_TUTORIAL = {
+    "tutorial", "empezar tutorial", "iniciar tutorial", "empezar el tutorial", "aprender", "curso", "lecciones",
+    "quiero aprender", "ensename", "ensename a programar",
+}
 PALABRAS_HISTORIAL = {"historial", "history", "ver historial", "ver el historial", "muestra el historial"}
+PALABRAS_VARIABLES = {
+    "variables", "mis variables", "ver variables", "ver las variables", "muestra las variables",
+    "que variables hay", "que variables tengo", "que hay guardado", "que he guardado", "que tengo guardado",
+    "memoria",
+}
+SALUDOS = {
+    "hola", "buenas", "buenos dias", "buenas tardes", "buenas noches", "hey", "oye", "que tal",
+    "gracias", "muchas gracias", "vale", "ok", "okay", "de acuerdo", "genial", "perfecto",
+}
 
 _RE_AYUDA = re.compile(
-    r"(?:ayuda|help|ayudame|\?|que puedo (?:hacer|decir|escribir)|que sabes hacer|comandos)(?:\s+(?P<tema>.+))?"
+    r"(?:ayuda|help|ayudame|socorro|que puedo (?:hacer|decir|escribir|pedir)|que sabes hacer|que entiendes)"
+    r"(?:\s+(?:con|sobre|de|del|para))?(?:\s+(?P<tema>.+))?"
 )
 _RE_COMO = re.compile(
-    r"(?:como (?:se hace para|hago para|puedo|podria|se puede|se|hago|haria)|como)\s+(?P<frase>.+)"
+    r"como(?:\s+(?:se hace para|hago para|hacer para|puedo|podria|se puede|se|hago|haria|hacer))?\s+(?P<frase>.+)"
 )
 
-#: En las preguntas se habla de cosas en general («cómo me muevo a otra
-#: carpeta»); para encontrar la regla se cambian por nombres de ejemplo.
-_GENERICOS = [
-    (re.compile(r"\b(?:un|el|mi) (?:zip|comprimido|archivo comprimido)\b", re.I), "fotos.zip"),
-    (re.compile(r"\b(?:un|el|mi) script\b", re.I), "script.sh"),
-    (re.compile(r"\b(?:un|una|el|la|mi|algun|alguna|algún|otro|otra|cualquier) (?:archivo|fichero|documento)\b", re.I), "notas.txt"),
-    (re.compile(r"\b(?:una|la|mi|alguna|otra|cualquier) carpeta\b", re.I), "la carpeta fotos"),
-    (re.compile(r"\b(?:un|el|algun|algún|otro|cualquier) (?:programa|paquete)\b", re.I), "el programa git"),
-]
+#: «ayuda vale 5»: con una de estas detrás, la primera palabra es un nombre que se guarda.
+_ASIGNAN = {"vale", "valen", "es", "son", "sera", "=", "guarda", "contiene", "tiene"}
+
+#: Órdenes de la terminal que alguien puede escribir por costumbre → la frase
+#: en español que hace eso mismo (o nada si no hay una frase directa).
+ORDENES_TERMINAL: Dict[str, str] = {
+    "ls": "lista los archivos",
+    "dir": "lista los archivos",
+    "ll": "lista los archivos",
+    "pwd": "muestra la carpeta actual",
+    "cd": "entra en la carpeta fotos",
+    "mkdir": "crea la carpeta fotos",
+    "rmdir": "borra la carpeta fotos",
+    "rm": "borra el archivo notas.txt",
+    "cp": "copia notas.txt a copia.txt",
+    "mv": "mueve notas.txt a la carpeta fotos",
+    "cat": "muestra el contenido de notas.txt",
+    "less": "muestra el contenido de notas.txt",
+    "more": "muestra el contenido de notas.txt",
+    "touch": "crea el archivo notas.txt",
+    "echo": "muestra hola",
+    "clear": "limpia la pantalla",
+    "cls": "limpia la pantalla",
+    "python": "ejecuta programa.es",
+    "python3": "ejecuta programa.es",
+    "bash": "",
+    "sh": "",
+    "sudo": "",
+    "apt": "",
+    "git": "",
+    "nano": "",
+    "vim": "",
+    "vi": "",
+    "grep": "",
+    "chmod": "",
+    "man": "",
+    "ssh": "",
+    "curl": "",
+    "wget": "",
+    "bash_": "",
+}
 
 
 def quitar_parentesis(texto: str) -> str:
-    """«python_(muestra hola)»: quita los paréntesis que rodean toda la orden.
+    """«(muestra hola)»: quita los paréntesis que rodean toda la orden.
 
     Solo si el primero se cierra con el último: «(1 más 2) por (3 más 1)»
     se queda como está.
@@ -99,78 +140,43 @@ def quitar_parentesis(texto: str) -> str:
     return texto[1:-1].strip() if nivel == 0 else texto
 
 
-def _con_ejemplos(frase: str) -> str:
-    """«me muevo a otra carpeta» → «me muevo a la carpeta fotos»."""
-    for patron, ejemplo in _GENERICOS:
-        frase = patron.sub(ejemplo, frase)
-    return frase
-
-BUILTINS_BASH = frozenset(
-    """alias bg bind break builtin caller cd command compgen complete continue declare
-    dirs disown echo enable eval exec exit export false fc fg getopts hash help history
-    jobs kill let local logout mapfile popd printf pushd pwd read readarray readonly
-    return set shift shopt source suspend test times trap true type typeset ulimit
-    umask unalias unset wait . [ [[ if for while until case function select time { ( !""".split()
-)
-
-# Comandos frecuentes, para sugerir cuando hay una errata ("lss" → "ls").
-COMANDOS_COMUNES = """ls cd pwd mkdir rmdir rm cp mv touch cat less more head tail nano vim vi
-grep find echo printf chmod chown sudo apt pip pip3 python python3 git ssh scp curl wget ping
-tar zip unzip ps top htop kill pkill df du free uname whoami date clear history man which
-diff sort uniq wc sed awk ln file stat tree node npm bash sh exit""".split()
-
-
-def parece_bash(texto: str) -> bool:
-    """True si ``texto`` parece un comando de bash (y no una frase en español)."""
-    texto = texto.strip()
-    if not texto:
-        return False
-    if texto[0] in "({[!$`.~/\"'":
-        return True
-    try:
-        partes = shlex.split(texto)
-    except ValueError:
-        partes = texto.split()
-    if not partes:
-        return False
-    primero = partes[0]
-    if primero in BUILTINS_BASH:
-        return True
-    if "/" in primero:
-        return True
-    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", primero):
-        return True
-    return shutil.which(primero) is not None
+def _enumerar(cosas: List[str]) -> str:
+    """«a», «a y b», «a, b y c»."""
+    if len(cosas) <= 1:
+        return "".join(cosas)
+    return ", ".join(cosas[:-1]) + " y " + cosas[-1]
 
 
 class Consola:
     """El bucle interactivo del transpilador.
 
     Todo es inyectable para poder probarlo: ``entrada`` (función como
-    ``input``), ``salida`` (archivo de texto) y ``ejecutor``.
+    ``input``) y ``salida`` (archivo de texto).
     """
 
     def __init__(
         self,
-        ctx: Optional[Contexto] = None,
         entrada: Optional[Callable[[str], str]] = None,
         salida: Optional[TextIO] = None,
         color: Optional[bool] = None,
-        ejecutor: Optional[Ejecutor] = None,
     ) -> None:
-        self.ctx = ctx or Contexto.detectar()
         self._entrada = entrada or input
         self._salida = salida or sys.stdout
         self.c = Colores(soporta_color(self._salida) if color is None else color)
-        self.ejecutor = ejecutor or Ejecutor(self.ctx, escribir=self.escribir)
-        self.python = SesionPython(self.ctx, escribir=self.error, leer=self.leer, salida=self._escribir_crudo)
-        self.reglas: List[Regla] = todas_las_reglas()
-        self.modo = "bash"
+        self.diccionario = cargar_diccionario()
+        self.python = self.nueva_sesion()
         self.interactivo = False
         self.ultimo_codigo = 0
-        self._readline = None
+        #: Letras que han escrito los programas (para saber si han mostrado algo).
+        self.escrito = 0
+        self._buscador: Optional[Buscador] = None
+        self._readline: Any = None
         self._opciones: List[str] = []
         self._palabras_inicio: Optional[List[str]] = None
+
+    def nueva_sesion(self) -> SesionPython:
+        """Una sesión vacía (sin variables) que escribe y pregunta por esta consola."""
+        return SesionPython(escribir=self.error, leer=self.leer, salida=self._escribir_crudo)
 
     # ------------------------------------------------------------------
     # Entrada y salida
@@ -179,7 +185,8 @@ class Consola:
         print(texto, file=self._salida, flush=True)
 
     def _escribir_crudo(self, texto: str) -> None:
-        """Lo que enseña un programa de Python (ya trae sus saltos de línea)."""
+        """Lo que enseña un programa (ya trae sus saltos de línea)."""
+        self.escrito += len(texto)
         self._salida.write(texto)
         self._salida.flush()
 
@@ -193,21 +200,21 @@ class Consola:
     def nota(self, texto: str) -> None:
         self.escribir(self.c.gris(texto))
 
-    def confirmar(self, aviso: str, orden: str, fuerte: bool = False) -> bool:
-        """Pregunta antes de hacer algo peligroso. Por defecto, NO.
+    def confirmar(self, cosas: List[str], orden: str) -> bool:
+        """Pregunta antes de hacer algo que no se puede deshacer. Por defecto, NO.
 
-        ``orden`` es lo que escribió la persona (nunca el comando traducido).
+        ``cosas`` dice en español lo que se va a hacer y ``orden`` es lo que
+        escribió la persona (nunca el código).
         """
-        color = "rojo" if fuerte else "amarillo"
-        self.escribir(self.c.pintar("⚠  %s" % aviso, color, "negrita"))
-        self.escribir("   Has pedido: %s" % self.c.pintar(orden, "cian"))
-        pregunta = "   Escribe 'si' para continuar: " if fuerte else "   ¿Continuar? [s/N] "
+        self.escribir(self.c.pintar("⚠  Vas a %s." % _enumerar(cosas), "amarillo", "negrita"))
+        self.escribir("   No va a la papelera: no se puede deshacer.")
+        self.escribir("   Has pedido: %s" % self.c.cian(orden.strip().splitlines()[0] if orden.strip() else ""))
         try:
-            respuesta = normalizar(self.leer(pregunta).strip())
+            respuesta = normalizar(self.leer("   ¿Continuar? [s/N] ").strip())
         except (EOFError, KeyboardInterrupt):
             self.escribir("")
             respuesta = ""
-        aceptado = respuesta == "si" if fuerte else respuesta in ("s", "si", "y", "yes")
+        aceptado = respuesta in ("s", "si", "y", "yes", "vale", "ok", "claro")
         if not aceptado:
             self.nota("   Cancelado. No se ha hecho nada.")
         return aceptado
@@ -216,30 +223,20 @@ class Consola:
     # Prompt
     # ------------------------------------------------------------------
     def _ruta_corta(self) -> str:
-        cwd, home = self.ctx.cwd, self.ctx.home
-        if home and home != "/" and (cwd == home or cwd.startswith(home.rstrip("/") + "/")):
-            return "~" + cwd[len(home.rstrip("/")):]
+        try:
+            cwd = os.getcwd()
+        except OSError:
+            return "?"
+        home = os.path.expanduser("~").rstrip(os.sep)
+        if home and (cwd == home or cwd.startswith(home + os.sep)):
+            return "~" + cwd[len(home):]
         return cwd
 
     def prompt(self) -> str:
-        c = self.c
-        if self.modo == "python":
-            return c.prompt("(python) ", "amarillo") + ">>> "
-        simbolo = "#" if self.ctx.es_root else "$"
-        entorno_virtual = os.environ.get("VIRTUAL_ENV")
-        venv = "(%s) " % os.path.basename(entorno_virtual) if entorno_virtual else ""
-        return (
-            venv
-            + c.prompt("(es) ", "magenta")
-            + c.prompt("%s@%s" % (self.ctx.usuario, self.ctx.equipo), "negrita", "verde")
-            + ":"
-            + c.prompt(self._ruta_corta(), "negrita", "azul")
-            + simbolo
-            + " "
-        )
+        return self.c.prompt("(es) ", "magenta") + self.c.prompt(self._ruta_corta(), "negrita", "azul") + "> "
 
     def prompt_continuacion(self) -> str:
-        return self.c.prompt("(python) ", "amarillo") + "... "
+        return self.c.prompt("...  ", "amarillo")
 
     # ------------------------------------------------------------------
     # Procesar una línea
@@ -249,47 +246,49 @@ class Consola:
         texto = linea.strip()
         if not texto:
             return 0
-        if self.modo == "python":
-            codigo = self._procesar_modo_python(texto)
-        else:
-            codigo = self._procesar_modo_bash(texto)
+        codigo = self._procesar(texto)
         self.ultimo_codigo = codigo
         return codigo
 
-    def _procesar_modo_bash(self, texto: str) -> int:
+    def _procesar(self, texto: str) -> int:
         minus = texto.lower()
-        for prefijo in PREFIJOS_PYTHON:
+        for prefijo in PREFIJOS_ANTIGUOS:
             if minus.startswith(prefijo):
-                resto = quitar_parentesis(texto[len(prefijo):])
-                if not resto:
-                    return self.entrar_modo_python()
-                return self.python_linea(resto)
-        for prefijo in PREFIJOS_BASH:
-            if minus.startswith(prefijo):
-                resto = texto[len(prefijo):].strip()
-                if not resto:
-                    self.nota("Ya estás en la terminal normal.")
+                texto = quitar_parentesis(texto[len(prefijo):])
+                if not texto:
+                    self.nota("Ya no hace falta escribir «%s»: aquí todo es programar en español." % prefijo)
                     return 0
-                return self.bash_crudo(resto)
-        interno = self._comando_interno(texto)
+                break
+        interno = self._orden_de_consola(texto)
         if interno is not None:
             return interno
-        return self._espanol_o_bash(texto)
+        return self.hacer(texto)
 
-    def _comando_interno(self, texto: str) -> Optional[int]:
-        """Comandos propios del transpilador. None si no es ninguno."""
-        preparado = preparar(texto)
-        n = " ".join(preparado.normalizado.split())
-        original = preparado.original
-        if not preparado and texto.strip():
-            # Solo cortesía: "hola", "gracias"...
-            self.escribir("¡Hola! Dime qué quieres hacer, o escribe 'ayuda' para ver ejemplos.")
-            return 0
+    def _es_nombre_propio(self, palabra: str) -> bool:
+        """True si la persona ha llamado así a una variable, función o clase."""
+        return any(normalizar(nombre) == palabra for nombre in self.python.variables())
+
+    def _orden_de_consola(self, texto: str) -> Optional[int]:
+        """Órdenes de la propia consola. None si no es ninguna."""
+        n = " ".join(normalizar(texto).split()).strip(" ¿?¡!.,")
+        if not n:
+            return None
+        palabras = n.split()
+        primera = palabras[0]
+        if self._es_nombre_propio(primera) or (len(palabras) > 1 and palabras[1] in _ASIGNAN):
+            return None  # «ayuda vale 5» y luego «ayuda»: es su variable
         if n in PALABRAS_SALIR:
             raise SalirConsola()
+        if n in SALUDOS:
+            self.escribir("¡Hola! Dime qué quieres que haga, por ejemplo: " + self.c.cian("muestra hola"))
+            self.nota("Escribe «ayuda» para ver más ejemplos o «tutorial» para aprender paso a paso.")
+            return 0
+        if n == "?":
+            self.ayuda(None)
+            return 0
         m = _RE_AYUDA.fullmatch(n)
         if m:
-            self.ayuda(original[m.start("tema"):] if m.group("tema") else None)
+            self.ayuda(m.group("tema"))
             return 0
         if n in PALABRAS_TUTORIAL:
             from .tutorial import ejecutar_tutorial
@@ -297,124 +296,49 @@ class Consola:
             return ejecutar_tutorial(self)
         if n in PALABRAS_HISTORIAL:
             return self.historial()
+        if n in PALABRAS_VARIABLES:
+            return self.variables()
+        m = _RE_COMO.fullmatch(n)
+        if m:
+            return self.como_se_dice(m.group("frase"))
+        orden = texto.split()[0].lower()
+        if orden in ORDENES_TERMINAL and orden not in self.diccionario.palabras:
+            return self._orden_de_terminal(orden)
         return None
 
-    def traducir(self, texto: str) -> Optional[Coincidencia]:
-        """Traduce una frase con las reglas de bash (puede lanzar ErrorTraduccion)."""
-        return motor.traducir(texto, self.reglas, self.ctx)
+    def _orden_de_terminal(self, orden: str) -> int:
+        """Alguien ha escrito una orden de la terminal: se le dice cómo es en español."""
+        frase = ORDENES_TERMINAL.get(orden, "")
+        self.error("«%s» es una orden de la terminal, y aquí se habla en español." % orden)
+        if frase:
+            self.escribir("Dilo así: " + self.c.cian(frase))
+        else:
+            self.nota("Escribe «ayuda» para ver lo que puedes decir.")
+        return 1
 
-    def _espanol_o_bash(self, texto: str) -> int:
-        # «crea la carpeta web, entra en ella y crea index.html»: varios pasos.
-        pasos = partir(texto, self.reglas)
-        if pasos is not None:
-            return self.contar_historia(pasos)
+    # ------------------------------------------------------------------
+    # Traducir y ejecutar
+    # ------------------------------------------------------------------
+    def traducir(self, texto: str) -> Traduccion:
+        """Traduce sin ejecutar (lanza :class:`ErrorEspanol` si no se entiende)."""
+        return self.python.traducir(texto)
+
+    def hacer(self, texto: str) -> int:
+        """Entiende y ejecuta una orden en español (o un bloque de varias líneas)."""
         try:
-            coincidencia = self.traducir(texto)
-        except ErrorTraduccion as error:
-            self.error(str(error))
+            traduccion = self.traducir(texto)
+            if traduccion.pendiente:
+                texto = self._leer_bloque(texto)
+                traduccion = self.traducir(texto)
+        except ErrorEspanol as error:
+            self.no_entendido(error)
             return 1
-        if coincidencia is not None:
-            return self.ejecutar_traduccion(coincidencia, texto)
-
-        # «cómo borro una carpeta» → la frase en español que lo hace
-        preparado = preparar(texto)
-        m = _RE_COMO.fullmatch(" ".join(preparado.normalizado.split()))
-        if m and not parece_bash(texto):
-            return self.como_se_dice(preparado.original[m.start("frase"):])
-
-        if parece_bash(texto):
-            return self.bash_crudo(texto)
-        self.no_entendido(texto)
-        return 127
-
-    def contar_historia(self, pasos: List[Paso]) -> int:
-        """Hace los pasos de una historia, uno detrás de otro.
-
-        Cada paso se traduce justo antes de hacerlo (el anterior puede haber
-        cambiado de carpeta). Si uno falla, o la persona dice que no a una
-        pregunta, se para ahí y dice qué se ha quedado sin hacer.
-        """
-        for numero, paso in enumerate(pasos, 1):
-            try:
-                coincidencia = self.traducir(paso.frase)
-            except ErrorTraduccion as error:
-                self.error(str(error))
-                self._parada(pasos, numero)
-                return 1
-            if coincidencia is None:
-                self.no_entendido(paso.original)
-                self._parada(pasos, numero)
-                return 127
-            codigo = self.ejecutar_traduccion(coincidencia, paso.frase)
-            if codigo != 0:
-                self._parada(pasos, numero)
-                return codigo
-        return 0
-
-    def _parada(self, pasos: List[Paso], numero: int) -> None:
-        aviso = "Me he parado en el paso %d de %d («%s»)." % (numero, len(pasos), pasos[numero - 1].original)
-        pendientes = pasos[numero:]
-        if pendientes:
-            aviso += " No he hecho: %s." % ", ".join("«%s»" % p.original for p in pendientes)
-        self.nota(aviso)
-
-    def ejecutar_traduccion(self, coincidencia: Coincidencia, texto: str = "") -> int:
-        """Hace lo que dice la frase (preguntando antes si es peligroso)."""
-        orden = texto.strip() or coincidencia.texto
-        catastrofe = riesgo_catastrofico(coincidencia.comando)
-        if catastrofe:
-            if not self.confirmar("¡CUIDADO! Esto puede %s." % catastrofe, orden, fuerte=True):
-                return 1
-        elif coincidencia.peligroso:
-            aviso = coincidencia.aviso or "Esto puede borrar o sobrescribir cosas."
-            if not self.confirmar(aviso, orden):
-                return 1
-        return self.ejecutor.ejecutar(coincidencia.comando, desde_espanol=True)
-
-    def bash_crudo(self, comando: str) -> int:
-        """Ejecuta bash tal cual (con la red de seguridad para lo catastrófico)."""
-        primero = comando.split()[0] if comando.split() else ""
-        if primero == "history":
-            return self.historial()
-        if primero in ("exit", "logout") and len(comando.split()) <= 2:
-            raise SalirConsola()
-        catastrofe = riesgo_catastrofico(comando)
-        if catastrofe and not self.confirmar("¡CUIDADO! Esto puede %s." % catastrofe, comando, fuerte=True):
+        if not traduccion.codigo.strip():
+            return 0
+        cosas = peligros(traduccion.codigo)
+        if cosas and not self.confirmar(cosas, texto):
             return 1
-        return self.ejecutor.ejecutar(comando, desde_espanol=False)
-
-    # ------------------------------------------------------------------
-    # Python
-    # ------------------------------------------------------------------
-    def entrar_modo_python(self) -> int:
-        self.modo = "python"
-        self.escribir(self.c.amarillo("Modo Python. Escribe en español: muestra hola · x vale 5 · repite 3 veces"))
-        self.nota("Los bloques (si, repite, función...) acaban con una línea vacía o con «fin». 'salir' para volver.")
-        return 0
-
-    def _procesar_modo_python(self, texto: str) -> int:
-        n = " ".join(normalizar(texto).split())
-        if n in ("salir", "exit", "exit()", "quit", "quit()", "bash_", "bash", "volver", "salir de python"):
-            self.modo = "bash"
-            self.nota("Has vuelto a la terminal normal.")
-            return 0
-        if n in ("ayuda", "help", "ayuda python"):
-            self.ayuda("python")
-            return 0
-        if texto.lower().startswith(PREFIJOS_BASH):
-            resto = texto[len("bash_"):].strip()
-            return self.bash_crudo(resto) if resto else 0
-        if texto.lower().startswith(PREFIJOS_PYTHON):
-            texto = quitar_parentesis(texto.split("_", 1)[1])
-            if not texto:
-                return 0
-        return self.python_linea(texto)
-
-    def python_linea(self, texto: str) -> int:
-        """Entiende y ejecuta una línea de Python en español (o un bloque)."""
-        if self.python.necesita_mas(texto):
-            texto = self._leer_bloque(texto)
-        return 0 if self.python.ejecutar(texto) else 1
+        return 0 if self.python.correr(traduccion) else 1
 
     def _leer_bloque(self, primera: str) -> str:
         """Lee lo de dentro de un bloque (si, repite, función...) hasta una línea vacía o «fin»."""
@@ -431,45 +355,33 @@ class Consola:
                 break  # se ha cerrado con «fin»
         return "\n".join(lineas)
 
+    def no_entendido(self, error: ErrorEspanol) -> None:
+        for linea in error.lineas():
+            self.error(linea)
+        self.nota("Escribe «ayuda» para ver lo que sé hacer, o pregúntame: cómo ordeno una lista")
+
+    def ejecutar_programa(self, texto: str) -> int:
+        """Ejecuta un programa entero (varias líneas) en la sesión de la consola."""
+        return 0 if self.python.ejecutar(texto) else 1
+
     # ------------------------------------------------------------------
-    # Comandos del transpilador
+    # Órdenes de la consola
     # ------------------------------------------------------------------
+    @property
+    def buscador(self) -> Buscador:
+        if self._buscador is None:
+            self._buscador = Buscador(self.diccionario.entradas)
+        return self._buscador
+
     def como_se_dice(self, frase: str) -> int:
-        """«cómo borro una carpeta»: contesta con frases en español (no ejecuta nada)."""
-        frase = frase.strip()
-        regla: Optional[Regla] = None
-        try:
-            coincidencia = self.traducir(frase)
-        except ErrorTraduccion:
-            coincidencia = None
-        if coincidencia is not None and coincidencia.regla.en_ayuda:
-            regla = coincidencia.regla
-        else:
-            coincidencia = None
-            # «cómo crear una carpeta»: la regla encaja aunque falte el nombre
-            # (por eso no se puede hacer); se contesta con sus frases igual.
-            for intento in dict.fromkeys([_con_ejemplos(frase), frase]):
-                encontrado = motor.buscar(intento, self.reglas)
-                if encontrado is not None and encontrado[0].en_ayuda:
-                    regla = encontrado[0]
-                    break
-        if regla is None:
-            # «cómo ls»: la frase en español que hace lo mismo que ese comando.
-            palabras = frase.lower().split()
-            if palabras and palabras[0] in COMANDOS_COMUNES:
-                encontrado_comando = self._ejemplo_para_comando(palabras[0])
-                regla = encontrado_comando[0] if encontrado_comando else None
-                coincidencia = None
-        if regla is None:
-            # Nada encaja: mejor proponer frases parecidas («¿Quisiste decir...?»)
-            # que contestar con seguridad algo que no tiene que ver.
-            self.no_entendido(frase)
-            return 127
-        self.escribir(regla.descripcion + ". Dilo así:")
-        for ejemplo, _ in regla.ejemplos[:3]:
-            self.escribir("   " + self.c.cian(ejemplo))
-        if coincidencia is not None:
-            self.nota("(No he hecho nada. Escríbelo sin «cómo» para hacerlo.)")
+        """«cómo ordeno una lista»: contesta con frases en español (no ejecuta nada)."""
+        entradas = self.buscador.buscar(frase, cuantas=5)
+        if not entradas:
+            self.escribir("No sé cómo se dice eso. Prueba con otras palabras, o escribe «ayuda» para ver los temas.")
+            return 1
+        self.escribir(self.c.negrita("Se puede decir así:"))
+        self._listar(entradas)
+        self.nota("(No he hecho nada: son ejemplos. Cambia los nombres por los tuyos.)")
         return 0
 
     def historial(self) -> int:
@@ -484,145 +396,104 @@ class Consola:
                 self.escribir("%5d  %s" % (i, linea))
         return 0
 
-    def no_entendido(self, texto: str) -> None:
-        self.error("No te he entendido: «%s»" % texto.strip())
-        sugerencias = motor.sugerir(texto, self.reglas)
-        primero = texto.split()[0] if texto.split() else ""
-        errata = difflib.get_close_matches(primero, COMANDOS_COMUNES, n=3, cutoff=0.75) if primero else []
-        errata.sort(key=COMANDOS_COMUNES.index)  # entre los parecidos, el más usado («lss» → ls)
-        if errata and errata[0] != primero:
-            # «lss» → la frase en español que hace lo mismo («ver archivos»), nunca el comando
-            frase = self._frase_para_comando(errata[0])
-            if frase:
-                sugerencias = [frase] + [s for s in sugerencias if s != frase]
-        if sugerencias:
-            self.escribir("¿Quisiste decir...?")
-            for s in sugerencias[:4]:
-                self.escribir("   " + self.c.cian(s))
-        self.nota("Escribe «ayuda» para ver lo que sé hacer, o «ayuda» y una palabra para buscar (por ejemplo: ayuda borrar).")
+    def variables(self) -> int:
+        """Lo que hay guardado: cada nombre con lo que vale."""
+        datos = {
+            nombre: valor
+            for nombre, valor in self.python.variables().items()
+            if not isinstance(valor, types.ModuleType)
+        }
+        if not datos:
+            self.escribir("Todavía no has guardado nada. Prueba: " + self.c.cian("edad vale 20"))
+            return 0
+        ayudas = self.python.ns.get("_es")
+        ancho = min(max(len(nombre) for nombre in datos), 24)
+        for nombre, valor in datos.items():
+            if isinstance(valor, type):
+                texto = "(una clase)"
+            elif callable(valor):
+                texto = "(una función)"
+            else:
+                try:
+                    texto = ayudas.texto(valor) if ayudas is not None else str(valor)
+                except Exception:  # noqa: BLE001 - un objeto raro no debe romper la lista
+                    texto = "(un objeto)"
+                texto = " ".join(texto.split())
+                if len(texto) > 70:
+                    texto = texto[:67] + "..."
+            self.escribir("  %s  %s" % (self.c.cian(nombre.ljust(ancho)), texto))
+        return 0
 
     # ------------------------------------------------------------------
     # Ayuda
     # ------------------------------------------------------------------
-    @property
-    def reglas_ayuda(self) -> List[Regla]:
-        """Las reglas que salen en la ayuda (todas menos las de bash tal cual)."""
-        return [r for r in self.reglas if r.en_ayuda]
-
-    def _frase_para_comando(self, comando: str) -> Optional[str]:
-        """La primera frase de ejemplo cuyo comando empieza por ``comando``."""
-        encontrado = self._ejemplo_para_comando(comando)
-        return encontrado[1] if encontrado else None
-
-    def _ejemplo_para_comando(self, comando: str) -> Optional[Tuple[Regla, str]]:
-        """La regla (y su frase de ejemplo) que hace lo mismo que ``comando``."""
-        for regla in self.reglas_ayuda:
-            for frase, esperado in regla.ejemplos:
-                if esperado and (esperado == comando or esperado.startswith(comando + " ")):
-                    return regla, frase
-        return None
+    def temas(self) -> Dict[str, List]:
+        return temas(self.diccionario.entradas)
 
     def ayuda(self, tema: Optional[str] = None) -> None:
-        if not tema:
+        if not tema or not tema.strip():
             self._ayuda_general()
             return
-        clave = normalizar(tema.strip())
-        palabras = clave.split()
-        if palabras and palabras[0] in ("python", "python_", "py"):
-            self._ayuda_python(" ".join(palabras[1:]))
+        clave = " ".join(normalizar(tema).split()).strip(" ¿?¡!.,")
+        if clave in ("python", "programar", "programacion", "temas", "todo"):
+            self._ayuda_general()
             return
-        for categoria, titulo, descripcion in categorias():
-            if clave in (categoria, normalizar(titulo)) or clave in normalizar(titulo).split():
-                reglas = [r for r in self.reglas_ayuda if r.categoria == categoria]
-                self._listar_reglas("%s — %s" % (titulo, descripcion), reglas)
-                return
-        # Buscar la palabra en descripciones y ejemplos
-        encontradas = [
-            r
-            for r in self.reglas_ayuda
-            if clave in normalizar(r.descripcion) or any(clave in normalizar(f) for f, _ in r.ejemplos)
-        ]
+        por_tema = self.temas()
+        elegidos = [t for t in por_tema if clave == normalizar(t)]
+        if not elegidos:
+            elegidos = [t for t in por_tema if clave in normalizar(t).replace(",", " ").split()]
+        if elegidos:
+            for titulo in elegidos:
+                self.escribir(self.c.negrita(titulo))
+                self._listar(por_tema[titulo])
+            return
+        encontradas = self.buscador.por_palabra(clave) or self.buscador.buscar(clave, cuantas=12)
         if encontradas:
-            self._listar_reglas("Frases relacionadas con «%s»" % tema.strip(), encontradas)
+            self.escribir(self.c.negrita("Frases relacionadas con «%s»" % tema.strip()))
+            self._listar(encontradas[:40])
+            if len(encontradas) > 40:
+                self.nota("  (y %d más: busca con otra palabra para afinar)" % (len(encontradas) - 40))
         else:
-            self.escribir("No encuentro nada sobre «%s». Escribe 'ayuda' para ver los temas." % tema.strip())
+            self.escribir("No encuentro nada sobre «%s». Escribe «ayuda» para ver los temas." % tema.strip())
 
     def _ayuda_general(self) -> None:
         c = self.c
         e = self.escribir
         e(c.negrita("¿Cómo funciona?"))
-        e("  · Escribe en español lo que quieres hacer:   " + c.cian("ver archivos"))
-        e("  · Cuenta varias cosas seguidas, como una historia:")
-        e("      " + c.cian("crea la carpeta web, entra en ella y crea index.html"))
-        e("    (si un nombre parece una orden, ponlo entre comillas: " + c.cian("crea la carpeta 'busca'") + ")")
-        e("  · Para programar, empieza la línea con python_:  " + c.cian("python_muestra hola"))
-        e("  · python_ a secas entra en el modo Python ('salir' para volver)")
+        e("  · Escribe en español lo que quieres que haga el ordenador:  " + c.cian("muestra hola"))
+        e("  · Frases cortas, como en un telegrama. Varias seguidas, separadas por comas:")
+        e("      " + c.cian("a vale 2, b vale 3, muestra a por b"))
+        e("  · Lo que guardas se recuerda:  " + c.cian("edad vale 20") + "  y luego  " + c.cian("muestra edad más 1"))
+        e("  · Los bloques (si, repite, para cada, función...) pueden ir en una línea:")
+        e("      " + c.cian("para cada n de 1 a 5 muestra n al cuadrado"))
+        e("    o en varias: escribe lo de dentro y acaba con una línea vacía o con «fin».")
+        e("  · Los programas largos se guardan en un archivo .es:  " + c.cian("ejecuta juego.es"))
         e("")
-        e(c.negrita("Órdenes del transpilador:"))
+        e(c.negrita("Órdenes de la consola:"))
         filas = [
-            ("ayuda borrar", "busca frases con una palabra (o un tema: ayuda archivos)"),
-            ("ayuda python", "cómo se programa en español"),
-            ("cómo borro una carpeta", "te digo cómo se dice, sin hacerlo"),
-            ("tutorial", "aprende lo básico paso a paso"),
+            ("ayuda listas", "las frases de un tema, o las que tienen una palabra (ayuda ordenar)"),
+            ("cómo ordeno una lista", "te digo cómo se dice, sin hacerlo"),
+            ("variables", "lo que tienes guardado"),
+            ("tutorial", "aprende a programar paso a paso"),
             ("historial", "lo que has escrito antes"),
             ("salir", "cerrar el transpilador"),
         ]
         for orden, texto in filas:
             e("  %s %s" % (c.cian(orden.ljust(24)), texto))
         e("")
-        e(c.negrita("Temas (escribe «ayuda» y el tema, por ejemplo: ayuda archivos):"))
-        for categoria, titulo, _ in categorias():
-            n = sum(1 for r in self.reglas_ayuda if r.categoria == categoria)
-            e("  %s %s (%d)" % (c.cian(categoria.ljust(12)), titulo, n))
-        e("  %s %s (%d)" % (c.cian("python".ljust(12)), "Programar en español", len(cargar_diccionario_python().entradas)))
+        e(c.negrita("Temas (escribe «ayuda» y una palabra del tema, por ejemplo: ayuda texto):"))
+        for titulo, entradas in self.temas().items():
+            e("  %s (%d)" % (c.cian(titulo), len(entradas)))
 
-    def _listar_reglas(self, titulo: str, reglas: Iterable[Regla]) -> None:
-        """Las frases de ejemplo de cada regla, con lo que hacen (nunca el comando)."""
-        self.escribir(self.c.negrita(titulo))
-        for regla in reglas:
-            frases = [f for f, _ in regla.ejemplos[:2]] or [regla.patrones[0]]
-            self.escribir("  " + "  ·  ".join(self.c.cian(f) for f in frases))
-            self.nota("      " + regla.descripcion)
-
-    def _ayuda_python(self, tema: str = "") -> None:
-        """Las frases para programar en español, por temas (sin código de Python)."""
-        diccionario = cargar_diccionario_python()
-        temas: List[str] = []
-        for entrada in diccionario.entradas:
-            if entrada.categoria not in temas:
-                temas.append(entrada.categoria)
-        elegidos = [t for t in temas if tema and (tema in normalizar(t) or normalizar(t).startswith(tema))]
-        entradas = [e for e in diccionario.entradas if e.ejemplos and e.descripcion]
-        if tema and not elegidos:
-            entradas = [
-                e for e in entradas
-                if tema in normalizar(e.descripcion) or any(tema in normalizar(f) for f, _ in e.ejemplos)
-            ]
-            if not entradas:
-                self.escribir("No encuentro nada sobre «%s». Escribe 'ayuda python' para ver los temas." % tema)
-                return
-            self._listar_python("Programar: frases con «%s»" % tema, entradas)
-            return
-        if not tema:
-            c = self.c
-            self.escribir(c.negrita("Programar en español"))
-            self.escribir("  Empieza la línea con python_, o escribe python_ para entrar en el modo Python.")
-            self.escribir("  Ejemplos:  " + c.cian("python_muestra hola") + "  ·  " + c.cian("python_x vale 5"))
-            self.escribir("  Programas en un archivo .es:  " + c.cian("ejecuta juego.es"))
-            self.escribir("")
-            self.escribir(c.negrita("Temas (escribe «ayuda python» y el tema):"))
-            for t in temas:
-                n = sum(1 for e in entradas if e.categoria == t)
-                self.escribir("  %s (%d)" % (c.cian(t), n))
-            return
-        for t in elegidos:
-            self._listar_python(t, [e for e in entradas if e.categoria == t])
-
-    def _listar_python(self, titulo: str, entradas: Iterable) -> None:
-        self.escribir(self.c.negrita(titulo))
+    def _listar(self, entradas: Iterable) -> None:
+        """Las frases de ejemplo de cada entrada, con lo que hacen (nunca el código)."""
         for entrada in entradas:
-            frases = [f for f, _ in entrada.ejemplos[:2]]
-            self.escribir("  " + "  ·  ".join(self.c.cian(f) for f in frases))
+            frases = [f for f, _ in entrada.ejemplos if "\n" not in f][:2]
+            if frases:
+                self.escribir("  " + "  ·  ".join(self.c.cian(f) for f in frases))
+            else:  # un ejemplo de varias líneas: cada una en la suya
+                for linea in entrada.ejemplos[0][0].splitlines():
+                    self.escribir("  " + self.c.cian(linea))
             self.nota("      " + entrada.descripcion)
 
     # ------------------------------------------------------------------
@@ -630,20 +501,16 @@ class Consola:
     # ------------------------------------------------------------------
     def _palabras_para_completar(self) -> List[str]:
         if self._palabras_inicio is None:
-            palabras = set(PALABRAS_SALIR) | {"ayuda", "tutorial", "historial", "python_", "cómo"}
-            for frase in motor.frases_ejemplo(self.reglas):
-                partes = frase.split()
-                if partes:
-                    palabras.add(partes[0].lower())
-            self._palabras_inicio = sorted(p for p in palabras if " " not in p)
+            palabras = {"ayuda", "tutorial", "historial", "variables", "salir", "cómo"}
+            palabras.update(p for p in self.diccionario.claves_sentencia if p.isalpha() and len(p) > 1)
+            self._palabras_inicio = sorted(palabras)
         return self._palabras_inicio
 
     def _completar_rutas(self, texto: str) -> List[str]:
         expandido = os.path.expanduser(texto)
         carpeta, inicio = os.path.split(expandido)
-        base = carpeta if os.path.isabs(carpeta) else os.path.join(self.ctx.cwd, carpeta)
         try:
-            nombres = sorted(os.listdir(base or "."))
+            nombres = sorted(os.listdir(carpeta or "."))
         except OSError:
             return []
         resultado = []
@@ -652,7 +519,7 @@ class Consola:
             if not nombre.startswith(inicio) or (nombre.startswith(".") and not inicio.startswith(".")):
                 continue
             completo = prefijo_visible + nombre
-            if os.path.isdir(os.path.join(base, nombre)):
+            if os.path.isdir(os.path.join(carpeta or ".", nombre)):
                 completo += "/"
             resultado.append(completo)
         return resultado
@@ -662,16 +529,18 @@ class Consola:
             rl = self._readline
             linea = rl.get_line_buffer() if rl else ""
             inicio = rl.get_begidx() if rl else 0
+            propias = sorted(n for n in self.python.variables() if n.startswith(texto))
             if linea[:inicio].strip() == "":
                 opciones = [p for p in self._palabras_para_completar() if p.startswith(texto.lower())]
+                opciones += [n for n in propias if n not in opciones]
                 opciones += self._completar_rutas(texto) if texto.startswith((".", "/", "~")) else []
             else:
-                opciones = self._completar_rutas(texto)
+                opciones = (propias if texto else []) + self._completar_rutas(texto)
             self._opciones = opciones
         return self._opciones[estado] if estado < len(self._opciones) else None
 
     def _archivo_historial(self) -> str:
-        return os.path.join(self.ctx.home, ".transpilador_historial")
+        return os.path.join(os.path.expanduser("~"), ".transpilador_historial")
 
     def configurar_readline(self) -> None:
         try:
@@ -708,27 +577,29 @@ class Consola:
         if ancho >= 48:
             self.escribir(c.pintar("╔══════════════════════════════════════════╗", "verde"))
             self.escribir(c.pintar("║  T R A N S P I L A D O R   v%-12s ║" % __version__, "verde", "negrita"))
-            self.escribir(c.pintar("║  Habla con tu terminal en español        ║", "verde"))
+            self.escribir(c.pintar("║  Programa en español                     ║", "verde"))
             self.escribir(c.pintar("╚══════════════════════════════════════════╝", "verde"))
         else:
             self.escribir(c.pintar("TRANSPILADOR v%s" % __version__, "verde", "negrita"))
-        self.escribir("Escribe lo que quieres hacer, por ejemplo: " + c.cian("ver archivos"))
+        self.escribir("Escribe lo que quieres que haga, por ejemplo: " + c.cian("muestra hola"))
         self.nota("'ayuda' para ver ejemplos · 'tutorial' para aprender · 'salir' para terminar")
 
     def bucle(self, banner: bool = True) -> int:
         """Lee y ejecuta líneas hasta 'salir' o Ctrl+D."""
-        self.interactivo = sys.stdin.isatty() if self._entrada is input else True
-        if self.interactivo:
+        inyectada = self._entrada is not input
+        self.interactivo = inyectada or sys.stdin.isatty()
+        if not self.interactivo:
+            return self._programa_por_la_entrada()
+        if not inyectada:
             self.configurar_readline()
-            if banner:
-                self.bienvenida()
+        if banner:
+            self.bienvenida()
         try:
             while True:
                 try:
-                    linea = self.leer(self.prompt() if self.interactivo else "")
+                    linea = self.leer(self.prompt())
                 except EOFError:
-                    if self.interactivo:
-                        self.escribir("")
+                    self.escribir("")
                     break
                 except KeyboardInterrupt:
                     self.escribir("")
@@ -741,9 +612,16 @@ class Consola:
                     self.escribir("")
         finally:
             self.guardar_historial()
-            self.ejecutor.cerrar()
-        if self.interactivo:
-            self.escribir(self.c.verde("¡Hasta luego!"))
+        self.escribir(self.c.verde("¡Hasta luego!"))
+        return self.ultimo_codigo
+
+    def _programa_por_la_entrada(self) -> int:
+        """``transpilador < programa.es``: lo que llega por la entrada es un programa."""
+        texto = sys.stdin.read()
+        lineas = [linea for linea in texto.splitlines() if linea.strip()]
+        if len(lineas) == 1:
+            return self.ejecutar_una(lineas[0])
+        self.ultimo_codigo = self.ejecutar_programa(texto)
         return self.ultimo_codigo
 
     def ejecutar_una(self, linea: str) -> int:
@@ -752,33 +630,10 @@ class Consola:
             return self.procesar(linea)
         except SalirConsola:
             return self.ultimo_codigo
-        finally:
-            self.ejecutor.cerrar()
 
-    def ejecutar_archivo(self, ruta: str) -> int:
-        """Ejecuta un archivo con una frase (o comando) por línea. # para comentarios.
-
-        Un archivo ``.es`` es un programa en español (Python telegráfico).
-        """
-        if ruta.lower().endswith(".es"):
-            try:
-                return ejecutar_programa_es(ruta, escribir=self.error)
-            finally:
-                self.ejecutor.cerrar()
-        try:
-            with open(ruta, encoding="utf-8") as archivo:
-                lineas = archivo.read().splitlines()
-        except OSError as error:
-            self.error("No puedo leer '%s': %s" % (ruta, error.strerror or error))
-            return 1
-        try:
-            for linea in lineas:
-                if not linea.strip() or linea.lstrip().startswith("#"):
-                    continue
-                try:
-                    self.procesar(linea)
-                except SalirConsola:
-                    break
-        finally:
-            self.ejecutor.cerrar()
+    def ejecutar_archivo(self, ruta: str, argumentos: Optional[List[str]] = None) -> int:
+        """Ejecuta un programa escrito en español que está en un archivo."""
+        self.ultimo_codigo = ejecutar_programa(
+            ruta, escribir=self.error, argumentos=argumentos, salida=self._escribir_crudo, leer=self.leer
+        )
         return self.ultimo_codigo

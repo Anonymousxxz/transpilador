@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""Genera los diccionarios del transpilador en docs/.
+"""Genera el diccionario del transpilador en docs/.
 
-    python3 scripts/generar_diccionarios.py              los regenera
-    python3 scripts/generar_diccionarios.py --comprobar  falla si están desactualizados
+    python3 scripts/generar_diccionarios.py              lo regenera
+    python3 scripts/generar_diccionarios.py --comprobar  falla si está desactualizado
 
-- docs/DICCIONARIO_PYTHON.md: cada palabra de Python y cómo se dice en
-  español telegráfico (con todos sus sinónimos).
-- docs/DICCIONARIO_TERMINAL.md: cada orden de la terminal y la frase en
-  español que la sustituye.
+docs/DICCIONARIO_PYTHON.md: cada palabra de Python y cómo se dice en español
+telegráfico (con todos sus sinónimos).
 
 Todo sale del propio programa (las formas y los ejemplos de cada entrada),
 así que siempre coincide con lo que de verdad entiende; las pruebas
 comprueban esos ejemplos. El transpilador nunca enseña el código mientras
-se usa: estos diccionarios son solo una referencia para quien tenga
-curiosidad por saber qué hay por dentro.
+se usa: este diccionario es solo una referencia para quien tenga curiosidad
+por saber qué hay por dentro.
 """
 
 from __future__ import annotations
@@ -27,11 +25,9 @@ from typing import Callable, Dict, List
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(RAIZ, "src"))
 
-from transpilador import motor  # noqa: E402
-from transpilador.contexto import Contexto  # noqa: E402
+from transpilador.normalizar import normalizar  # noqa: E402
 from transpilador.python_es.diccionario import cargar  # noqa: E402
 from transpilador.python_es.formas import MACROS_PY  # noqa: E402
-from transpilador.reglas import categorias, todas_las_reglas  # noqa: E402
 
 DOCS = os.path.join(RAIZ, "docs")
 AVISO = "<!-- Archivo generado por scripts/generar_diccionarios.py: no lo edites a mano. -->"
@@ -156,8 +152,8 @@ def diccionario_python() -> str:
         "- **palabra…** admite todos los sinónimos de la [tabla de sinónimos](#sinonimos).",
         "- Da igual escribir con tildes o sin ellas, en mayúsculas o en minúsculas.",
         "",
-        "En la terminal se escribe con `python_` delante (`python_muestra hola`), o"
-        " dentro de un programa `.es` que se ejecuta con «ejecuta programa.es».",
+        "Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro"
+        " de un programa `.es` que se ejecuta con «ejecuta programa.es».",
         "",
         "## Índice",
         "",
@@ -198,60 +194,12 @@ def diccionario_python() -> str:
     return "\n".join(partes) + "\n"
 
 
-def diccionario_terminal() -> str:
-    reglas = [r for r in todas_las_reglas() if r.en_ayuda and r.ejemplos]
-    ctx = Contexto.para_pruebas()
-    todas = todas_las_reglas()
-
-    def comando_de(frase: str) -> str:
-        coincidencia = motor.traducir(frase, todas, ctx)
-        return coincidencia.comando if coincidencia else "?"
-
-    partes = [
-        "# Diccionario de la terminal en español",
-        "",
-        AVISO,
-        "",
-        "Cada orden de la terminal tiene su frase en español. Basta con escribir"
-        " la frase: el transpilador la entiende y la hace, sin enseñar la orden.",
-        "Esta tabla es solo para curiosos: dice qué orden hay detrás de cada frase.",
-        "",
-        "Hay %d tipos de frase. Cada una se puede decir de muchas formas: da igual"
-        " usar mayúsculas o tildes, poner artículos (el, la, los...) o añadir «por favor»."
-        % len(reglas),
-        "Las órdenes son las de Linux con `apt`; en macOS, Termux y otros sistemas"
-        " algunas cambian solas.",
-        "",
-        "## Índice",
-        "",
-    ]
-    for categoria, titulo, _ in categorias():
-        partes.append("- [%s](#%s)" % (titulo, categoria))
-    for categoria, titulo, descripcion in categorias():
-        de_aqui = [r for r in reglas if r.categoria == categoria]
-        if not de_aqui:
-            continue
-        partes += ["", '<a id="%s"></a>' % categoria, "", "## %s" % titulo, "", descripcion, ""]
-        partes += ["| En español | Otras formas de decirlo | Qué hace | Orden de la terminal |", "|---|---|---|---|"]
-        for regla in de_aqui:
-            frase, esperado = regla.ejemplos[0]
-            comando = esperado if esperado is not None else comando_de(frase)
-            otras = "<br>".join("«%s»" % _celda(f) for f, _ in regla.ejemplos[1:3])
-            partes.append(
-                "| «%s» | %s | %s | %s |" % (_celda(frase), otras, _celda(regla.descripcion), _codigo(comando))
-            )
-    return "\n".join(partes) + "\n"
-
-
 def _ancla(texto: str) -> str:
-    from transpilador.normalizar import normalizar
-
     return re.sub(r"[^a-z0-9]+", "-", normalizar(texto)).strip("-")
 
 
 ARCHIVOS: Dict[str, Callable[[], str]] = {
     "DICCIONARIO_PYTHON.md": diccionario_python,
-    "DICCIONARIO_TERMINAL.md": diccionario_terminal,
 }
 
 
@@ -282,7 +230,7 @@ def main(argv=None) -> int:
                 % ", ".join("docs/" + n for n in desactualizados)
             )
             return 1
-        print("Los diccionarios de docs/ están al día.")
+        print("El diccionario de docs/ está al día.")
     return 0
 
 

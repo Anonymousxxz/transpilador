@@ -29,4 +29,6 @@ jobs:
       - name: La lista de frases está al día
         run: python scripts/generar_diccionarios.py --comprobar
       - name: El lanzador funciona sin instalar
-        run: ./transpilador -c "dónde estoy"
+        run: |
+          test "$(./transpilador -c 'muestra 2 más 3 por 4')" = "14"
+          echo 7 | ./transpilador ejemplos/tabla.es | grep -q "7 x 10 = 70"
