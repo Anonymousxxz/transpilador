@@ -22,6 +22,36 @@ _RE_ENTERO = re.compile(r"^[-+]?\d+$")
 _RE_DECIMAL = re.compile(r"^[-+]?(?:\d+[.,]\d*|[.,]\d+)$")
 
 
+def _es_clave(valor: Any) -> bool:
+    """Un texto o un número (o varios juntos): sirve de clave, no tiene datos dentro."""
+    return valor is None or isinstance(valor, (str, int, float, complex, bytes, tuple, frozenset))
+
+
+class _Datos:
+    """Los datos de una ficha o de un objeto: ``_es.datos(persona)['edad'] = 30``."""
+
+    __slots__ = ("_ayudas", "_objeto", "_mapa")
+
+    def __init__(self, ayudas: Any, objeto: Any, mapa: Any = None) -> None:
+        self._ayudas = ayudas
+        self._objeto = objeto
+        self._mapa = mapa
+
+    def __getitem__(self, clave: Any) -> Any:
+        return self._ayudas.dato(self._objeto, clave, self._mapa)
+
+    def __setitem__(self, clave: Any, valor: Any) -> None:
+        self._ayudas.poner_dato(self._objeto, clave, valor, self._mapa)
+
+    def __delitem__(self, clave: Any) -> None:
+        if self._mapa is not None and _es_clave(self._objeto):
+            del self._mapa[self._objeto]
+        elif isinstance(self._objeto, dict):
+            del self._objeto[clave]
+        else:
+            delattr(self._objeto, clave)
+
+
 class ErrorEs(Exception):
     """Un error con el mensaje ya en español."""
 
@@ -274,8 +304,15 @@ class Ayudas:
     # ------------------------------------------------------------------
     # Datos de diccionarios y objetos
     # ------------------------------------------------------------------
-    def dato(self, objeto: Any, clave: Any) -> Any:
-        """«nombre de persona»: ``persona['nombre']`` o ``persona.nombre``."""
+    def dato(self, objeto: Any, clave: Any, mapa: Any = None) -> Any:
+        """«nombre de persona»: ``persona['nombre']`` o ``persona.nombre``.
+
+        Con ``mapa`` («el precio de fruta», habiendo un diccionario «precios»):
+        si «fruta» es un texto o un número, es la clave con la que se busca
+        en el diccionario; si es una ficha o un objeto, se le pide su dato.
+        """
+        if mapa is not None and _es_clave(objeto):
+            return mapa[objeto]
         if isinstance(objeto, dict):
             if clave in objeto:
                 return objeto[clave]
@@ -288,11 +325,26 @@ class Ayudas:
             return getattr(objeto, clave)
         raise ErrorEs("%s no tiene ningún dato «%s»." % (self.texto(objeto, True), clave))
 
-    def poner_dato(self, objeto: Any, clave: Any, valor: Any) -> None:
-        if isinstance(objeto, dict):
+    def poner_dato(self, objeto: Any, clave: Any, valor: Any, mapa: Any = None) -> None:
+        if mapa is not None and _es_clave(objeto):
+            mapa[objeto] = valor
+        elif isinstance(objeto, dict):
             objeto[clave] = valor
         else:
             setattr(objeto, clave, valor)
+
+    def clave(self, diccionario: Any, palabra: Any, valor: Any) -> Any:
+        """«quita nombre de agenda»: la clave «nombre» si la hay; si no, lo que guarda «nombre»."""
+        try:
+            if palabra not in diccionario and valor in diccionario:
+                return valor
+        except TypeError:
+            pass
+        return palabra
+
+    def datos(self, objeto: Any, mapa: Any = None) -> "_Datos":
+        """Para guardar en «la edad de persona» sin saber si es una ficha o un objeto."""
+        return _Datos(self, objeto, mapa)
 
     # ------------------------------------------------------------------
     # Otros

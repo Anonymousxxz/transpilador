@@ -157,6 +157,27 @@ def _clave_dicha(k: Nodo, p: Any) -> Optional[str]:
     return k.codigo
 
 
+def _clave_que_haya(k: Nodo, donde: str, p: Any) -> Optional[str]:
+    """La clave que se busca o se quita en el diccionario ``donde`` (no la que se crea).
+
+    Si la palabra es también una variable («quita nombre de agenda», con
+    «nombre» guardando «Ana»), se decide al ejecutarlo: la palabra misma si
+    el diccionario tiene esa clave («el nombre de persona») y, si no, lo que
+    guarda la variable (la entrada de Ana en la agenda).
+    """
+    clave = _clave_dicha(k, p)
+    if clave is None:
+        return None
+    if k.nombre_simple and k.codigo == k.nombre_simple and not k.es_literal and not k.desconocido:
+        if k.nombre_simple not in p.sim.bucles and k.tipo in (None,) + _SIRVE_DE_CLAVE:
+            palabra = _palabra(k, p)
+            vivo = p.sim.ns.get(donde) if donde.isidentifier() else None
+            if isinstance(vivo, dict) and palabra in vivo:
+                return repr(palabra)  # ya se ve que el diccionario tiene esa clave
+            return "_es.clave(%s, %r, %s)" % (donde, palabra, k.codigo)
+    return clave
+
+
 def _objetivo(x: Union[Destino, Nodo], p: Any) -> Tuple[str, Optional[str], Tuple[str, ...], bool]:
     """(código, tipo, nombres simples, ¿no sirve?) de lo que se va a cambiar."""
     if isinstance(x, Destino):
@@ -400,7 +421,7 @@ def _quitar(v: Valores, p: Any) -> Optional[Resultado]:
     if destino.tipo in ("int", "float"):
         return Resultado("%s -= %s" % (destino.codigo, x.codigo), asigna=list(destino.nombres))
     if destino.tipo == "dict":
-        clave = _clave_dicha(x, p)
+        clave = _clave_que_haya(x, destino.codigo, p)
         if clave is None:
             return None
         return Resultado("%s.pop(%s, None)" % (destino.codigo, clave))
@@ -436,7 +457,7 @@ def _quitar_varios(v: Valores, p: Any) -> Optional[Resultado]:
         return None
     v["xs"] = elementos = [e.con(desconocidas=()) if e.desconocido else e for e in elementos]
     if destino.tipo == "dict":
-        claves = [_clave_dicha(e, p) for e in elementos]
+        claves = [_clave_que_haya(e, destino.codigo, p) for e in elementos]
         if any(c is None for c in claves):
             return None
         return Resultado("for _k in [%s]: %s.pop(_k, None)" % (", ".join(claves), destino.codigo))  # type: ignore[arg-type]
@@ -494,7 +515,7 @@ def _quitar_clave(v: Valores, p: Any) -> Optional[Resultado]:
     destino: Destino = v["d"]
     if destino.nuevos or destino.tipo not in (None, "dict"):
         return None
-    clave = _clave_dicha(v["k"], p)
+    clave = _clave_que_haya(v["k"], destino.codigo, p)
     if clave is None:
         return None
     return Resultado("%s.pop(%s, None)" % (destino.codigo, clave))
@@ -1061,6 +1082,104 @@ def _es_diccionario(d: Nodo) -> bool:
     return _limpio(d) and not d.es_literal and d.tipo in (None, "dict")
 
 
+def _plurales(palabra: str) -> List[str]:
+    """Cómo se dice en plural: «precio» → precios, «edad» → edades, «vez» → veces."""
+    clave = normalizar(palabra)
+    if len(clave) < 2 or not clave.isalpha():
+        return []
+    plurales = [clave + "s", clave + "es"]
+    if clave.endswith("z"):
+        plurales.append(clave[:-1] + "ces")
+    return plurales
+
+
+def _mapa_de(clave: Nodo, p: Any) -> Optional[Tuple[str, str]]:
+    """El diccionario del que habla «... de algo» y la palabra con la que se dijo.
+
+    - «precios de fruta», «agenda de nombre»: el propio diccionario.
+    - «el precio de fruta»: el diccionario «precios», dicho en singular.
+    """
+    if clave.desconocido:
+        if len(clave.desconocidas) != 1 or not isinstance(clave.valor, str):
+            return None
+        palabra = _sin_articulos(clave.valor)
+    elif clave.nombre_simple and clave.codigo == clave.nombre_simple and not clave.es_literal:
+        palabra = _palabra(clave, p)
+        if clave.tipo == "dict":
+            return clave.codigo, palabra
+    else:
+        return None
+    for plural in _plurales(palabra):
+        encontrado = p.sim.buscar(plural)
+        if encontrado is not None and encontrado[1] == "dict":
+            return encontrado[0], palabra
+    return None
+
+
+#: Lo que sirve de clave tal cual (un texto, un número...): no tiene datos dentro.
+_SIRVE_DE_CLAVE = ("str", "int", "float", "bool", "tuple")
+
+
+def _como_mapa(clave: Nodo, d: Nodo, p: Any) -> Optional[Nodo]:
+    """«el precio de fruta» → ``precios[fruta]``: un diccionario que hace de agenda o de lista de precios.
+
+    Si «fruta» es una ficha o un objeto, no: entonces es su dato («el precio
+    de producto»). Si no se sabe qué es, se decide al ejecutarlo.
+    """
+    if d.comparacion or d.dudoso or d.tipo not in (None,) + _SIRVE_DE_CLAVE:
+        return None
+    mapa = _mapa_de(clave, p)
+    if mapa is None:
+        return None
+    codigo, palabra = mapa
+    if d.desconocido:
+        if not isinstance(d.valor, str):
+            return None
+        return p.nodo("%s[%r]" % (codigo, _sin_articulos(d.valor)), None, [])
+    if d.es_literal or d.tipo in _SIRVE_DE_CLAVE:
+        return p.nodo("%s[%s]" % (codigo, d.codigo), None, [d])
+    if d.nombre_simple and d.codigo == d.nombre_simple and d.nombre_simple in p.sim.bucles:
+        return p.nodo("%s[%s]" % (codigo, d.codigo), None, [d])
+    return p.nodo("_es.dato(%s, %r, %s)" % (d.codigo, palabra, codigo), None, [d])
+
+
+def _dato_de_mapa(v: Valores, p: Any) -> Optional[Nodo]:
+    """«el precio de fruta», «agenda de nombre»: lo que un diccionario guarda para una clave."""
+    return _como_mapa(v["k"], v["d"], p)
+
+
+def _clave_valor(k: Nodo, p: Any) -> Optional[str]:
+    """Una clave dicha como un valor: una variable vale lo que guarda; una palabra suelta, ella misma."""
+    if k.comparacion or k.dudoso:
+        return None
+    if k.desconocido:
+        return repr(_sin_articulos(k.valor)) if isinstance(k.valor, str) else None
+    return k.codigo
+
+
+def _en_la_clave(v: Valores, p: Any) -> Optional[Nodo]:
+    """«lo que hay en agenda para nombre» → ``agenda[nombre]``."""
+    d: Nodo = v["d"]
+    if not _es_diccionario(d):
+        return None
+    clave = _clave_valor(v["k"], p)
+    if clave is None:
+        return None
+    return p.nodo("%s[%s]" % (p.envolver(d), clave), None, [d])
+
+
+def _guardar_en_la_clave(v: Valores, p: Any) -> Optional[Resultado]:
+    """«guarda teléfono en agenda para nombre» → ``agenda[nombre] = telefono``."""
+    codigo, tipo, _, no_sirve = _objetivo(v["d"], p)
+    x: Nodo = v["x"]
+    if no_sirve or tipo not in (None, "dict") or x.comparacion:
+        return None
+    clave = _clave_valor(v["k"], p)
+    if clave is None:
+        return None
+    return Resultado("%s[%s] = %s" % (codigo, clave, x.codigo))
+
+
 def _dato(v: Valores, p: Any) -> Optional[Nodo]:
     """«nombre de persona» → ``persona['nombre']`` (o ``persona.nombre`` en un objeto)."""
     clave: Nodo = v["k"]
@@ -1123,7 +1242,7 @@ def _dato_o(v: Valores, p: Any) -> Optional[Nodo]:
     x: Nodo = v["x"]
     if not _es_diccionario(d) or x.comparacion:
         return None
-    clave = _clave_dicha(v["k"], p)
+    clave = _clave_que_haya(v["k"], p.envolver(d), p)
     if clave is None:
         return None
     return p.nodo("%s.get(%s, %s)" % (p.envolver(d), clave, x.codigo), None, [d, x], desconocidas=_raras([d], [x]))
@@ -1160,7 +1279,7 @@ def _tiene_clave(negado: bool):
         d: Nodo = v["d"]
         if not _es_diccionario(d):
             return None
-        clave = _clave_dicha(v["k"], p)
+        clave = _clave_que_haya(v["k"], p.envolver(d), p)
         if clave is None:
             return None
         operador = "not in" if negado else "in"
@@ -2378,6 +2497,62 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[("reparte numeros en a, b y c", "a, b, c = numeros")],
     ),
     # --- Diccionarios -------------------------------------------------------------
+    Entrada(
+        python="d[clave]",
+        formas=["{k} (de|del) {d}"],
+        codigo=_dato_de_mapa,
+        precedencia=POSTFIJO,
+        categoria=DICCIONARIOS,
+        descripcion="Lo que un diccionario guarda para una clave (una agenda, una lista de precios): "
+        "«el precio de fruta», con un diccionario «precios»",
+        nota="El diccionario se dice en singular («el precio de pera», si se llama «precios») o tal cual "
+        "(«agenda de nombre»). Lo que va detrás de «de» es la clave: una variable vale lo que guarda.",
+        ejemplos=[
+            (
+                "precios vale diccionario con manzana 2 y pera 3\nfruta vale pera\nmuestra el precio de fruta",
+                "precios = {'manzana': 2, 'pera': 3}\nfruta = 'pera'\nprint(precios[fruta])",
+            ),
+            (
+                "precios vale diccionario con manzana 2 y pera 3\nel precio de kiwi vale 4",
+                "precios = {'manzana': 2, 'pera': 3}\nprecios['kiwi'] = 4",
+            ),
+            ("datos de frase vale 5", "datos[frase] = 5"),
+        ],
+    ),
+    Entrada(
+        python="d[clave] (diciendo la clave)",
+        formas=[
+            "(lo que hay|lo que esta|lo guardado|lo apuntado|lo anotado) en {d} (para|con la clave|en la clave|bajo la clave) {k:valor}",
+            "(lo que guarda|lo que tiene|lo que dice|lo que pone) {d} (para|con la clave|en la clave|bajo la clave) {k:valor}",
+            "{d} (con la clave|en la clave|bajo la clave) {k:valor}",
+        ],
+        codigo=_en_la_clave,
+        precedencia=POSTFIJO,
+        categoria=DICCIONARIOS,
+        texto_en=("k",),
+        descripcion="Lo que un diccionario guarda para una clave, diciéndolo todo",
+        ejemplos=[
+            ("muestra lo que hay en datos para frase", "print(datos[frase])"),
+            ("muestra lo que guarda datos para frase", "print(datos[frase])"),
+            ("muestra datos con la clave frase", "print(datos[frase])"),
+        ],
+    ),
+    Entrada(
+        python="d[clave] = valor",
+        formas=[
+            "(guarda|guardar|pon|poner|apunta|apuntar|anota|anotar|mete|meter) {x:valor} en {d:destino} (para|con la clave|en la clave|bajo la clave|con clave) {k:valor}",
+            "(guarda|guardar|pon|poner|apunta|apuntar|anota|anotar|mete|meter) en {d} {x:valor} (para|con la clave|en la clave|bajo la clave|con clave) {k:valor}",
+        ],
+        codigo=_guardar_en_la_clave,
+        clase="sentencia",
+        categoria=DICCIONARIOS,
+        texto_en=("x", "k"),
+        descripcion="Guarda algo en un diccionario para una clave (una variable vale lo que guarda)",
+        ejemplos=[
+            ("guarda 5 en datos para frase", "datos[frase] = 5"),
+            ("apunta 600 en datos con la clave Ana", "datos['Ana'] = 600"),
+        ],
+    ),
     Entrada(
         python="d['clave']",
         formas=["{k} (de|del) {d}", "(valor de|lo que vale) {k} (en|dentro de) {d}"],

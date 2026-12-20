@@ -723,6 +723,17 @@ class _Python:
             return True
         if self.arbol is None:
             return False
+        cuerpo = getattr(self.arbol, "body", [])
+        if len(cuerpo) == 1 and isinstance(cuerpo[0], ast.Expr):
+            # Palabras sueltas que aún no existen: quizá verbos suyos («saluda», «saluda, despídete»).
+            valor = cuerpo[0].value
+            sueltas = valor.elts if isinstance(valor, ast.Tuple) else [valor]
+            if all(isinstance(x, ast.Name) for x in sueltas) and any(
+                not hasattr(builtins, x.id) and self.sim.buscar(x.id) is None for x in sueltas
+            ):
+                return False
+        if self._punto_y_seguido():
+            return False
         asignados: Set[str] = set()
         for nodo in ast.walk(self.arbol):
             if isinstance(nodo, ast.Name) and isinstance(nodo.ctx, (ast.Store, ast.Del)):
@@ -737,6 +748,21 @@ class _Python:
                 if normalizar(nombre) in palabras_es:
                     return False
         return True
+
+    def _punto_y_seguido(self) -> bool:
+        """«saluda. despídete»: un punto con un espacio detrás separa dos frases; no es el punto de Python."""
+        lineas = self.contenido.split("\n")
+        for nodo in ast.walk(self.arbol) if self.arbol is not None else ():
+            if not isinstance(nodo, ast.Attribute):
+                continue
+            fila = getattr(nodo.value, "end_lineno", None)
+            columna = getattr(nodo.value, "end_col_offset", None)
+            if fila is None or columna is None or not 1 <= fila <= len(lineas):
+                continue
+            resto = lineas[fila - 1].encode("utf-8")[columna:].decode("utf-8", "ignore")
+            if re.match(r"\s*\.\s", resto):
+                return True
+        return False
 
     def analisis(self) -> Analisis:
         texto = self.contenido

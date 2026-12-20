@@ -226,6 +226,39 @@ Enseña «Rex juega con Luna», «Luna saluda a Ana» y un 6. Dentro de la clase
 «nombre» y «energía» son los de cada mascota; fuera, «rex come» le pide a Rex
 que coma.
 
+### Tus funciones son órdenes nuevas
+
+A una función se le pone el nombre que le pondrías tú («mostrar la agenda»,
+«apuntar contacto») y desde ese momento es una orden más: se dice con su
+verbo, como las de siempre. Y un diccionario sirve de agenda: guarda una cosa
+de cada quien.
+
+<!-- agenda: este programa se comprueba en tests/test_readme.py -->
+```text
+teléfonos es un diccionario vacío
+
+función apuntar contacto con nombre y número:
+    el teléfono de nombre vale número
+
+función mostrar la agenda:
+    para cada nombre y número de teléfonos:
+        muestra "{nombre}: {número}"
+
+función despedirse:
+    muestra "Hasta luego"
+
+apunta contacto con "Ana" y "600 11 22 33"
+apunta contacto con "Luis" y "600 44 55 66"
+muestra la agenda
+muestra el teléfono de Luis
+despídete 2 veces
+```
+<!-- /agenda -->
+
+Enseña los dos contactos, el teléfono de Luis y se despide dos veces:
+cualquier orden se repite diciendo cuántas veces («suma 1 a contador 5
+veces»). Varias órdenes caben en una frase: «muestra la agenda y despídete».
+
 ### Programas grandes: varios archivos
 
 Cuando un programa crece, se reparte en varios archivos: lo que hay en uno

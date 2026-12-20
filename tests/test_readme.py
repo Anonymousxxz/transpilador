@@ -55,6 +55,23 @@ def test_la_historia_da_lo_que_dice():
     assert ejecutar(programa) == "Rex juega con Luna\nLuna saluda a Ana\n6\n"
 
 
+def test_la_agenda_da_lo_que_dice():
+    bloque = _readme().split("<!-- agenda")[1].split("<!-- /agenda -->")[0]
+    programa = bloque.split("```text\n")[1].split("```")[0]
+    assert ejecutar(programa).splitlines() == [
+        "Ana: 600 11 22 33",
+        "Luis: 600 44 55 66",
+        "600 44 55 66",
+        "Hasta luego",
+        "Hasta luego",
+    ]
+    assert ejecutar(programa + "muestra la agenda y despídete\n").splitlines()[-3:] == [
+        "Ana: 600 11 22 33",
+        "Luis: 600 44 55 66",
+        "Hasta luego",
+    ]
+
+
 def test_el_programa_en_varios_archivos_da_lo_que_dice(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     bloque = _readme().split("<!-- varios")[1].split("<!-- /varios -->")[0]

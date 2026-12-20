@@ -981,8 +981,18 @@ def _para_desde_hasta(v: Valores, p: Any) -> Optional[Resultado]:
     return _resultado_bucle([variable], rango, ["int"], variable)
 
 
-def _repetir(v: Valores, p: Any) -> Resultado:
+def _orden_a_un_objeto(n: Nodo, p: Any) -> bool:
+    """True si ``n`` es pedirle algo, con datos, a un objeto de la persona («rex ladra 2»)."""
+    from .clases import metodos_propios
+
+    pedido = re.match(r"([^\W\d]\w*)\.([^\W\d]\w*)\(.+\)$", n.codigo)
+    return bool(pedido) and n.tipo not in ("int", "float") and pedido.group(2) in metodos_propios(p, pedido.group(1))
+
+
+def _repetir(v: Valores, p: Any) -> Optional[Resultado]:
     n: Nodo = v["n"]
+    if p._clave(p.actual[0]) not in ("repite", "repetir", "haz", "hazlo") and _orden_a_un_objeto(n, p):
+        return None  # «rex ladra 2 veces»: es rex quien ladra dos veces, no una cuenta
     variable = (v.get("var") or ["vuelta"])[0]
     return Resultado(
         "for %s in range(1, %s):" % (variable, p.desplazar(n, 1)),
@@ -2255,10 +2265,15 @@ ENTRADAS: List[Entrada] = [
         codigo=_repetir,
         clase="bloque",
         bloque="para",
-        descripcion="Repite algo un número de veces (la variable «vuelta» cuenta: 1, 2, 3...)",
+        descripcion=(
+            "Repite algo un número de veces (la variable «vuelta» cuenta: 1, 2, 3...). "
+            "También detrás de una orden: «suma 1 a contador 5 veces», «saluda 3 veces»"
+        ),
         ejemplos=[
             ("repite 3 veces", "for vuelta in range(1, 4):\n    pass"),
             ("repite 3 veces muestra hola", "for vuelta in range(1, 4):\n    print('hola')"),
+            ("suma 1 a contador 5 veces", "for vuelta in range(1, 6):\n    contador += 1"),
+            ("añade 0 a lista 3 veces", "for vuelta in range(1, 4):\n    lista.append(0)"),
         ],
     ),
     Entrada(
@@ -2504,17 +2519,20 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="def",
         formas=[
-            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
-            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} (sin parametros|sin datos|sin argumentos|sin nada|que no recibe nada|que no recibe datos|sin recibir nada)",
-            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:funcion} [(con|que recibe|recibe|de|a|al|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:funcion} (sin parametros|sin datos|sin argumentos|sin nada|que no recibe nada|que no recibe datos|sin recibir nada)",
+            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:funcion} [(con|que recibe|recibe|de|a|al|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
             # «función saludar que muestra hola»: lo que va tras «que» es lo que hace.
-            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
-            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:funcion} [(con|que recibe|recibe|de|a|al|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
+            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:funcion} [(con|que recibe|recibe|de|a|al|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
         ],
         codigo=_funcion,
         clase="bloque",
         bloque="funcion",
-        descripcion="Crea una función (una receta con nombre que se puede usar luego)",
+        descripcion=(
+            "Crea una función (una receta con nombre que se puede usar luego). "
+            "El nombre puede tener varias palabras: «función mostrar el menú», «función saludar a alguien»"
+        ),
         nota=(
             "Un dato con valor por defecto: «con nombre que por defecto es Ana». "
             "Cualquier cantidad de datos: «con varios números»."
@@ -2526,6 +2544,9 @@ ENTRADAS: List[Entrada] = [
             ("función saludar que muestra hola", "def saludar():\n    print('hola')"),
             ("función saludar con nombre que por defecto es Ana", "def saludar(nombre='Ana'):\n    pass"),
             ("función sumar con varios números", "def sumar(*numeros):\n    pass"),
+            ("función mostrar el menú", "def mostrar_menu():\n    pass"),
+            ("función calcular media con notas", "def calcular_media(notas):\n    pass"),
+            ("función saludar a alguien", "def saludar(alguien):\n    pass"),
         ],
     ),
     Entrada(
@@ -2615,8 +2636,26 @@ ENTRADAS: List[Entrada] = [
             "(llama a|llama|ejecuta|usa la funcion|llamar a|invoca a|invoca) {f:expr} [(con|pasandole|pasando|usando) {args:lista}]",
         ],
         codigo=_llamar,
-        descripcion="Usa una función",
-        ejemplos=[("llama a saludar", "saludar()"), ("llama a saludar con Ana", "saludar('Ana')")],
+        descripcion=(
+            "Usa una función. Las tuyas también son órdenes, con su nombre o con su verbo: "
+            "«mostrar el menú», «muestra el menú», «saluda a Ana», «saluda a Ana y a Luis», «despídete»"
+        ),
+        ejemplos=[
+            ("llama a saludar", "saludar()"),
+            ("llama a saludar con Ana", "saludar('Ana')"),
+            (
+                "función saludar a alguien: muestra alguien\nsaluda a Ana",
+                "def saludar(alguien):\n    print(alguien)\n_es.ver(saludar('Ana'))",
+            ),
+            (
+                "función mostrar el menú: muestra hola\nmuestra el menú",
+                "def mostrar_menu():\n    print('hola')\n_es.ver(mostrar_menu())",
+            ),
+            (
+                "función despedirse: muestra adiós\ndespídete",
+                "def despedirse():\n    print('adiós')\n_es.ver(despedirse())",
+            ),
+        ],
     ),
     # --- Módulos ---------------------------------------------------------
     Entrada(
