@@ -115,6 +115,11 @@ def parejas(tokens: Sequence[Token]) -> Dict[int, int]:
     return resultado
 
 
+#: Lo que puede ir entre el verbo de un método y lo que se le da:
+#: «rex saluda a Ana», «rex corre hacia casa», «rex cuenta hasta 3».
+_A_QUIEN = ("con", "de", "a", "al", "hasta", "hacia", "sobre", "contra")
+
+
 def _verbos_mostrar() -> FrozenSet[str]:
     from .diccionario.macros import MACROS
 
@@ -514,6 +519,8 @@ class Parser:
         return self._fstring(piezas, desconocidas, i, j)
 
     def _fstring(self, piezas: List[Tuple[bool, Any]], desconocidas: Sequence[str], inicio: int, fin: int) -> Nodo:
+        # «muestra te ha salido tirada»: de una función que no pide datos, lo que devuelve.
+        piezas = [(es, self.valor_de(p) if es else p) for es, p in piezas]
         expresiones = [p for es, p in piezas if es]
         if not expresiones:
             texto = "".join(p for _, p in piezas)
@@ -907,6 +914,11 @@ class Parser:
             if any(p.tipo != PALABRA for p in piezas):
                 continue
             escrito = "_".join(p.original for p in piezas)
+            campo = self.sim.campo(escrito)
+            if campo is not None and not (pos + k < limite and self._clave(pos + k) in ("de", "del")):
+                # En un método, «nombre» a secas es el nombre del objeto («mi nombre»);
+                # «el nombre de otro» sigue siendo el de otro.
+                return Nodo("self." + campo, inicio=pos, fin=pos + k), pos + k
             encontrado = self.sim.buscar(escrito)
             if encontrado is None:
                 continue
@@ -941,15 +953,17 @@ class Parser:
             return False
         return True
 
-    def _llamada_telegrafica(self, funcion: Nodo, fin: int, limite: int) -> Optional[Tuple[Nodo, int]]:
-        """«saludar Ana», «doble de 5», «Perro con Rex»."""
+    def _llamada_telegrafica(
+        self, funcion: Nodo, fin: int, limite: int, tras: Tuple[str, ...] = ("con", "de")
+    ) -> Optional[Tuple[Nodo, int]]:
+        """«saludar Ana», «doble de 5», «Perro con Rex» (y «rex saluda a Ana», con ``tras``)."""
         if fin >= limite:
             return None
         t = self.t[fin]
         if t.tipo == SIMBOLO and t.clave == "(" and t.pegado:
             return None
         inicio = fin
-        if self._clave(fin) in ("con", "de") and fin + 1 < limite:
+        if self._clave(fin) in tras and fin + 1 < limite:
             inicio = fin + 1
         elif not self._puede_empezar_argumento(fin):
             return None
@@ -1109,6 +1123,12 @@ class Parser:
         if not self._es_palabra(pos):
             return None
         palabra = self.t[pos].original
+        if normalizar(palabra) == "se" and pos + 1 < limite and self._es_palabra(pos + 1):
+            # «rex se sienta», «rex se acerca al parque»: el método es «sentarse», «acercarse».
+            reflexivo = self._metodo(izq, pos + 1, limite)
+            if reflexivo is not None and re.search(r"\.[^\W\d]\w*se\(", reflexivo[0].codigo[len(izq.codigo):]):
+                return reflexivo
+            return None
         metodo = self.sim.metodos.get(normalizar(palabra))
         if metodo is None:
             objeto = self.sim.ns.get(izq.nombre_simple, None)
@@ -1120,9 +1140,18 @@ class Parser:
                 from .diccionario.clases import metodo_del_verbo
 
                 metodo = metodo_del_verbo(objeto, palabra, self.dic)
+        if metodo is None and izq.tipo == "objeto":
+            # «rex juega con luna»: «juega» es también otra orden, pero aquí
+            # va detrás de un objeto que sabe jugar.
+            from .diccionario.clases import metodo_que_sabe
+
+            metodo = metodo_que_sabe(self, izq.nombre_simple, palabra)
         if metodo is None:
             return None
-        llamada = self._llamada_telegrafica(Nodo("%s.%s" % (izq.codigo, metodo), inicio=izq.inicio), pos + 1, limite)
+        # «rex saluda a Ana», «el gato persigue al ratón»: a quién se lo hace.
+        llamada = self._llamada_telegrafica(
+            Nodo("%s.%s" % (izq.codigo, metodo), inicio=izq.inicio), pos + 1, limite, _A_QUIEN
+        )
         if llamada is not None:
             return llamada
         return self.nodo("%s.%s()" % (izq.codigo, metodo), None, [izq], inicio=izq.inicio, fin=pos + 1), pos + 1
@@ -1172,9 +1201,20 @@ class Parser:
                 self._sujetos.pop()
         return None
 
+    def valor_de(self, n: Nodo) -> Nodo:
+        """«muestra tirada», «tirada más 1»: de una función que no pide datos, lo que devuelve."""
+        if n.tipo != "func" or not n.nombre_simple or n.codigo != n.nombre_simple:
+            return n
+        if not self.sim.sin_datos(n.nombre_simple):
+            return n
+        return self.nodo("%s()" % n.codigo, None, [n], inicio=n.inicio, fin=n.fin)
+
     def _construir_expr(self, entrada: Entrada, forma: Forma, vals: Dict[str, Any], inicio: int, fin: int) -> Optional[Nodo]:
         codigo = entrada.codigo
         self.actual = (inicio, fin)
+        if forma.empieza_por_hueco and entrada.precedencia < UNARIO:
+            # En una cuenta o una comparación lo que cuenta es lo que devuelve la función.
+            vals = {k: self.valor_de(x) if isinstance(x, Nodo) else x for k, x in vals.items()}
         r = codigo(vals, self) if callable(codigo) else self.rellenar(codigo, vals)
         if r is None:
             return None

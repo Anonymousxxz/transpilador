@@ -8,14 +8,17 @@ sin distinguir mayúsculas ni tildes, así «Edad», «edad» y «édad» son lo
 from __future__ import annotations
 
 import builtins
+import functools
+import json
 import keyword
+import re
 import types
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from ..normalizar import normalizar
 from .lexico import nombre_python
 
-__all__ = ["Simbolos", "tipo_de_valor"]
+__all__ = ["CLAVE_CAMPOS", "CLAVE_CLASE", "CLAVE_SIN_DATOS", "Simbolos", "campos_en", "tipo_de_valor"]
 
 # Nombres de Python que no se pueden usar como variables sin estropear las
 # traducciones (las plantillas los usan). Si alguien los usa, se les añade "_".
@@ -57,6 +60,47 @@ def tipo_de_valor(valor: Any) -> str:
     return "objeto"
 
 
+#: Dónde se guarda, en la tabla de métodos, lo que se sabe de cada clase
+#: (las claves llevan un espacio: nunca chocan con el nombre de un método).
+CLAVE_CLASE = " clase:"
+CLAVE_CAMPOS = " campos:"
+#: Funciones que no piden ningún dato: «muestra tirada» las llama.
+CLAVE_SIN_DATOS = " sin datos:"
+
+#: ``def tirada():`` — la cabecera de una función que no pide datos.
+_RE_SIN_DATOS = re.compile(r"^(?:async\s+)?def\s+([^\W\d]\w*)\(\s*\)\s*(?:->[^:]+)?:")
+_RE_CON_DATOS = re.compile(r"^(?:async\s+)?def\s+([^\W\d]\w*)\(")
+
+#: ``self.nombre = ...`` (o ``+=``, ``-=``...): un dato que se le guarda al objeto.
+_RE_GUARDA_CAMPO = re.compile(r"(?<![\w.])self\.([^\W\d]\w*)\s*(?:=(?!=)|[-+*/%@&|^]=|//=|\*\*=|>>=|<<=)")
+
+
+def campos_en(codigo: str) -> List[str]:
+    """Los datos del objeto a los que se les guarda algo en ese código."""
+    return _RE_GUARDA_CAMPO.findall(codigo)
+
+
+@functools.lru_cache(maxsize=256)
+def _campos_apuntados(de_la_clase: Optional[str], apuntados: Optional[str]) -> Tuple[Tuple[str, ...], str]:
+    """(datos, clase de la que hereda) a partir de lo guardado en la tabla de métodos."""
+    campos: List[str] = []
+    padre = ""
+    try:
+        datos = json.loads(de_la_clase) if de_la_clase else None
+    except ValueError:
+        datos = None
+    if isinstance(datos, dict):
+        campos.extend(nombre for nombre in datos.get("nombres") or [] if isinstance(nombre, str))
+        for linea in datos.get("init") or []:
+            campos.extend(campos_en(linea))
+        padre = datos.get("padre") or ""
+    try:
+        campos.extend(json.loads(apuntados) if apuntados else [])
+    except ValueError:
+        pass
+    return tuple(dict.fromkeys(c for c in campos if isinstance(c, str))), padre
+
+
 def _es_constante(palabra: str) -> bool:
     """«IVA», «PI», «ANCHO_MAXIMO»: escrito todo en mayúsculas (y con dos letras por lo menos)."""
     return palabra.isupper() and sum(1 for letra in palabra if letra.isalpha()) >= 2
@@ -90,10 +134,13 @@ class Simbolos:
         self.del_modulo: Dict[str, str] = {}
         #: Variables de los bucles en los que estamos (la última, la de dentro).
         self.bucles: List[str] = []
+        #: Nombres que ya existían al entrar en la función en la que estamos.
+        self._de_fuera: Set[str] = set()
 
     def copia(self) -> "Simbolos":
         nueva = Simbolos(self.ns)
         nueva._locales = dict(self._locales)
+        nueva._de_fuera = set(self._de_fuera)
         nueva._clases = dict(self._clases)
         nueva._indice = self._indice
         nueva.ambito = self.ambito
@@ -111,7 +158,83 @@ class Simbolos:
         nueva.ambito = ambito
         if clase is not None:
             nueva.clase = clase
+        nueva._de_fuera = set(nueva._locales)
         return nueva
+
+    def es_de_dentro(self, palabra: str) -> bool:
+        """True si ese nombre se ha creado en la función en la que estamos (un parámetro, una variable suya)."""
+        clave = normalizar(palabra)
+        return clave in self._locales and clave not in self._de_fuera
+
+    # ------------------------------------------------------------------
+    # Los datos de los objetos de una clase («nombre», «edad»...)
+    # ------------------------------------------------------------------
+    def campos_de(self, clase: Optional[str]) -> Dict[str, str]:
+        """Los datos que se sabe que tienen los objetos de una clase: clave → nombre real.
+
+        Son los que pide al crearlos, los que se guardan en sus métodos y
+        los de las clases de las que hereda.
+        """
+        campos: Dict[str, str] = {}
+        vistas: Set[str] = set()
+        while clase and clase not in vistas:
+            vistas.add(clase)
+            propios, padre = _campos_apuntados(
+                self.metodos.get(CLAVE_CLASE + clase), self.metodos.get(CLAVE_CAMPOS + clase)
+            )
+            for campo in propios:
+                campos.setdefault(normalizar(campo), campo)
+            clase = padre
+        return campos
+
+    def apuntar_campos(self, nombres: List[str]) -> None:
+        """Dentro de un método: a esos datos del objeto se les ha guardado algo."""
+        if self.ambito != "metodo" or not self.clase or not nombres:
+            return
+        clave = CLAVE_CAMPOS + self.clase
+        try:
+            apuntados = json.loads(self.metodos.get(clave) or "[]")
+        except ValueError:
+            apuntados = []
+        nuevos = [n for n in nombres if n not in apuntados]
+        if nuevos:
+            self.metodos[clave] = json.dumps(apuntados + nuevos)
+
+    # ------------------------------------------------------------------
+    # Funciones que no piden datos
+    # ------------------------------------------------------------------
+    def apuntar_funcion(self, cabecera: str) -> None:
+        """Se acaba de definir una función: se apunta si se la puede llamar sin darle nada."""
+        if self.ambito in ("clase", "metodo"):
+            return
+        sin_datos = _RE_SIN_DATOS.match(cabecera)
+        if sin_datos:
+            self.metodos[CLAVE_SIN_DATOS + sin_datos.group(1)] = "1"
+            return
+        con_datos = _RE_CON_DATOS.match(cabecera)
+        if con_datos:
+            self.metodos.pop(CLAVE_SIN_DATOS + con_datos.group(1), None)
+
+    def sin_datos(self, real: str) -> bool:
+        """True si ``real`` es una función que se puede llamar sin darle nada."""
+        clave = normalizar(real)
+        if clave in self._locales:
+            return self._locales[clave][1] == "func" and CLAVE_SIN_DATOS + real in self.metodos
+        valor = self.ns.get(real)
+        if not isinstance(valor, types.FunctionType):
+            return False
+        codigo = valor.__code__
+        return codigo.co_argcount == 0 and codigo.co_kwonlyargcount == 0 and not codigo.co_flags & 0x0C
+
+    def campo(self, palabra: str) -> Optional[str]:
+        """El dato del objeto que se llama así, si estamos en un método de su clase.
+
+        «nombre» dentro de un método de una clase con nombre es «mi nombre»,
+        salvo que el método tenga un parámetro o una variable que se llame igual.
+        """
+        if self.ambito != "metodo" or not self.clase or self.es_de_dentro(palabra):
+            return None
+        return self.campos_de(self.clase).get(normalizar(palabra))
 
     def olvidar_indice(self) -> None:
         """Hay que llamarlo si cambian las variables de ``ns``."""
@@ -134,6 +257,7 @@ class Simbolos:
         if real.endswith("_") and (keyword.iskeyword(real[:-1]) or hasattr(builtins, real[:-1])):
             base = real[:-1]
         clave = normalizar(base)
+        self._de_fuera.discard(clave)
         if tipo == "clase":
             self._clases[clave] = real
             return

@@ -289,6 +289,10 @@ def _con_separadores(x: Nodo, p: Any) -> bool:
     """¿Lleva «y» o comas dentro? («pera y uva», «a y b»: son dos cosas, no una)."""
     if x.es_literal and not x.desconocido or not (0 <= x.inicio < x.fin <= p.n):
         return False
+    from .clases import un_solo_objeto  # aquí, para no importarse en círculo
+
+    if un_solo_objeto(x, p):
+        return False  # «un Producto con nombre pan y precio 2» es una sola cosa
     return any(p.t[k].tipo != TEXTO and p.t[k].clave in (",", "y", "e") for k in range(x.inicio + 1, x.fin - 1))
 
 
@@ -1697,7 +1701,7 @@ ENTRADAS: List[Entrada] = [
         python="lista.append(x)",
         formas=[
             "<anadir> {x:valor} (a|en|al final de|dentro de) {l:destino}",
-            "<anadir> a {l} {x:valor}",
+            "<anadir> (a|en) {l} {x:valor}",
             "(inserta|insertar) {x:valor} (en|al final de) {l:destino}",
         ],
         codigo=_anadir,

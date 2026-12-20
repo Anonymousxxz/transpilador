@@ -28,7 +28,7 @@ from .diccionario import Diccionario, cargar
 from .errores import ErrorEspanol, sugerir
 from .lexico import PALABRA, ErrorLexico, tokenizar
 from .parser import CONECTORES, SEPARADORES_SUAVES, Analisis, Parser, Sentencia
-from .simbolos import Simbolos
+from .simbolos import Simbolos, campos_en
 
 __all__ = ["Traduccion", "Traductor", "es_comentario", "sin_avisos"]
 
@@ -393,12 +393,14 @@ class _Estado:
         self._anotar_asignaciones(s)
         self._emitir(codigo, numero)
         self._definir(sim, s.define)
+        sim.apuntar_campos(campos_en(codigo))  # «mi energía vale 10»: el objeto tiene energía
         self.cerrado = None
 
     def _bloque(self, s: Sentencia, numero: int, sangria: int) -> None:
         fuera = self.pila[-1].sim if self.pila else self.sim_modulo
         self._emitir(s.codigo, numero)
         self._definir(fuera, s.define)
+        fuera.apuntar_funcion(s.codigo)
         if s.ambito:
             dentro = fuera.entrar(s.ambito, s.nombre if s.ambito == "clase" else None)
             if s.ambito == "funcion" and fuera.ambito == "clase" and s.nombre:

@@ -49,6 +49,12 @@ def test_el_programa_para_ir_mas_lejos_da_lo_que_dice():
     assert len(ejecutar(programa + "muestra fibonacci de 300\n").splitlines()[-1]) > 60
 
 
+def test_la_historia_da_lo_que_dice():
+    bloque = _readme().split("<!-- historia")[1].split("<!-- /historia -->")[0]
+    programa = bloque.split("```text\n")[1].split("```")[0]
+    assert ejecutar(programa) == "Rex juega con Luna\nLuna saluda a Ana\n6\n"
+
+
 def test_el_programa_en_varios_archivos_da_lo_que_dice(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     bloque = _readme().split("<!-- varios")[1].split("<!-- /varios -->")[0]

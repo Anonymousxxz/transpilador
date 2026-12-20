@@ -31,6 +31,14 @@ MACROS = {
         "importa", "importar", "usa", "usar", "carga", "cargar", "trae", "traer", "incluye", "incluir",
         "necesito", "import",
     ],
+    "sube": [
+        "aumenta", "aumentan", "sube", "suben", "crece", "crecen", "se incrementa", "se incrementan",
+        "incrementa", "incrementan", "se aumenta", "se aumentan",
+    ],
+    "baja": [
+        "baja", "bajan", "disminuye", "disminuyen", "decrece", "decrecen", "desciende", "descienden",
+        "se reduce", "se reducen", "se decrementa", "se decrementan", "mengua", "menguan",
+    ],
     "el_modulo": [
         "el modulo", "la libreria", "la biblioteca", "el archivo", "el programa", "el fichero",
         "modulo", "libreria", "biblioteca", "archivo", "programa", "fichero",

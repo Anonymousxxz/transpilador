@@ -196,6 +196,36 @@ transpilador adivina.es
 
 Si algo falla, te lo explica en español y te dice en qué línea.
 
+### Contado como una historia
+
+Un programa se puede contar casi como se lo contarías a alguien. Las cosas
+tienen sus datos y saben hacer cosas, y luego se dice qué le pasa a cada una:
+
+<!-- historia: este programa se comprueba en tests/test_readme.py -->
+```text
+clase Mascota con nombre y energía:
+    método comer:
+        energía sube en 2
+    método jugar con amiga:
+        energía baja en 1
+        muestra "{nombre} juega con {el nombre de amiga}"
+    método saludar a alguien:
+        muestra "{nombre} saluda a {alguien}"
+
+rex es una Mascota con nombre "Rex" y energía 5
+luna es una Mascota llamada "Luna" con energía 3
+
+rex come
+rex juega con luna
+luna saluda a Ana
+muestra la energía de rex
+```
+<!-- /historia -->
+
+Enseña «Rex juega con Luna», «Luna saluda a Ana» y un 6. Dentro de la clase,
+«nombre» y «energía» son los de cada mascota; fuera, «rex come» le pide a Rex
+que coma.
+
 ### Programas grandes: varios archivos
 
 Cuando un programa crece, se reparte en varios archivos: lo que hay en uno

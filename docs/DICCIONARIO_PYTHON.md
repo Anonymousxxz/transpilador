@@ -4,7 +4,7 @@
 
 Cada palabra de Python tiene su forma en español, y casi siempre varias: `range` puede ser «rango», «entre», «de 1 a 10» o «desde 1 hasta 10». Se escribe como un telegrama: frases cortas, sin adornos.
 
-Hay 847 entradas. Para leer las tablas:
+Hay 856 entradas. Para leer las tablas:
 
 - **‹x›** es el sitio de lo tuyo: un número, un texto, una variable...
 - **[palabra]** se puede poner o quitar: «muestra [el] total».
@@ -72,6 +72,13 @@ Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro 
 | `x -= 1` | (disminuye / decrementa / baja / reduce / disminuir / decrementar / bajar / reducir) ‹destino› [en ‹valor›]<br>‹destino› --<br>‹destino› menos menos | «disminuye vidas» · «baja x en 3» | Disminuye una variable (en 1 si no se dice cuánto) |
 | `x *= 2` | (duplica / dobla / duplicar / doblar) ‹destino› | «duplica puntos» | Multiplica una variable por dos |
 | `x *= 3` | (triplica / triplicar) ‹destino› | «triplica puntos» | Multiplica una variable por tres |
+| `x += 1` | ‹destino› aumenta… en ‹valor›<br>‹destino› aumenta… ‹valor›<br>‹destino› aumenta…<br>‹destino› (gana / ganan / suma / suman) ‹valor› | «contador aumenta en 1» · «los puntos suben en 10» | Una variable sube (contado al revés: primero la variable y luego lo que le pasa) |
+| `x -= 1` | ‹destino› baja… en ‹valor›<br>‹destino› baja… ‹valor›<br>‹destino› baja…<br>‹destino› (pierde / pierden) ‹valor› | «las vidas bajan en 1» · «vidas disminuye» | Una variable baja (contado al revés) |
+| `x = valor` | ‹destino› (aumenta… / baja…) (a / hasta) ‹valor› | «nivel sube a 3» · «precio baja hasta 10» | Una variable sube o baja hasta un valor |
+| `x *= 2` | ‹destino› (se duplica / se duplican / se dobla / se doblan) | «puntos se duplica» | Una variable pasa a valer el doble |
+| `x *= 3` | ‹destino› (se triplica / se triplican) | «puntos se triplica» | Una variable pasa a valer el triple |
+| `x *= n` | ‹destino› (se multiplica / se multiplican) por ‹valor› | «precio se multiplica por 2» | Una variable se multiplica por un número |
+| `x /= n` | ‹destino› (se divide / se dividen) (entre / por) ‹valor›<br>‹destino› (se reduce / se reducen / baja / bajan / queda / quedan) a la mitad | «precio se divide entre 2» · «precio se reduce a la mitad» | Una variable se divide entre un número |
 | `x = -x` | (cambia / cambiar / invierte / invertir / dale la vuelta a) [el] signo (de / a) ‹destino› | «cambia el signo de x» | Cambia el signo de un número (de positivo a negativo y al revés) |
 | `x = not x` | (alterna / alternar / conmuta / conmutar) ‹destino›<br>(invierte / invertir) [el] valor de ‹destino› | «alterna terminado» | Cambia un verdadero por falso y al revés (como un interruptor) |
 | `del x` | (borra / elimina / olvida) la variable ‹destino›<br>(borra / elimina / olvida) [las] variables ‹destino›<br>(olvida / borra / elimina) ‹destino› | «borra la variable x» · «borra las variables a y b» | Borra una variable |
@@ -202,7 +209,8 @@ Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro 
 | `or` | ‹a› (o / u / or / o bien) ‹b› | «si x es 1 o 2» | Una cosa o la otra (o las dos) |
 | `not` | (no / not / no es cierto que / es falso que) ‹x› | «si no terminado» | Lo contrario |
 | `a if c else b` | ‹a› si ‹c› si no… ‹b› | «tipo vale adulto si edad mayor que 17 si no niño» | Un valor u otro según una condición |
-| `(cuenta)` | (cuanto es / cuanto son / cuanto vale / cuanto da / cuanto hace / el resultado de / resultado de) ‹x› | «muestra cuánto es 2 más 2» | El resultado de una cuenta |
+| `(cuenta)` | (cuanto es / cuanto son / cuanto vale / cuanto da / cuanto hace / el resultado de / resultado de) ‹x›<br>(lo que devuelve / lo que da / lo que responde) ‹x› | «muestra cuánto es 2 más 2» | El resultado de una cuenta (o lo que devuelve una función) |
+| `f (la función, sin llamarla)` | (la función / la propia función) ‹f› | «función saludar: muestra hola ⏎ f vale la función saludar» | La función misma, sin ponerla en marcha (para guardarla o pasársela a otra) |
 | `range(a, b + 1, paso)` | (de / desde) ‹a› (a / hasta) ‹b› de ‹p› en ‹p2›<br>(de / desde) ‹a› (a / hasta) ‹b› (con paso / con saltos de / saltando de / saltando / en pasos de / de paso) ‹p› | «para cada n de 0 a 10 de 2 en 2» | Números de uno a otro, contando de tanto en tanto |
 | `range(a, b + 1)` | (de / desde) ‹a› (a / hasta) ‹b›<br>(números / los números / valores) (de / desde / entre) ‹a› (a / hasta / y) ‹b›<br>(rango / el rango / intervalo) (de / desde / entre) ‹a› (a / hasta / y) ‹b›<br>(rango / el rango / intervalo) ‹a› (a / hasta / al) ‹b›<br>(y 1 forma más) | «para cada n de 1 a 5» · «para cada n de 5 a 1» | Los números de uno a otro, los dos incluidos |
 | `range(a, b + 1)` | ‹a› (a / hasta) ‹b› | «muestra 1 a 3» | Del primero al último (incluidos) |
@@ -240,7 +248,7 @@ Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro 
 | `lista[:-n]` | ‹x› (sin / salvo / quitando / menos) ‹n› (últimos / últimas) [elementos / valores / números / datos]<br>(todos / todas / todo) (menos / salvo / quitando / sin) ‹n› (últimos / últimas) [elementos / valores / números / datos] (de / del) ‹x› | «muestra lista sin los 2 últimos» · «muestra todos menos los 2 últimos de numeros» | Todos menos los últimos (sin los 2 últimos...) |
 | `lista[1::2]` | [los / las] (elementos / valores / números / datos) (en / de) [las] posiciones (pares / impares) (de / del) ‹x›<br>‹x› en [las] posiciones (pares / impares) | «muestra los elementos en posiciones pares de numeros» · «muestra lista en las posiciones impares» | Los que están en las posiciones pares (la 2, la 4...) o impares (la 1, la 3...) |
 | `lista[::n]` | ‹x› de ‹n› en ‹n2›<br>(uno / una) de cada ‹n› (de / del) ‹x› | «muestra numeros de 2 en 2» · «muestra uno de cada 2 de lista» | Uno sí y otro no (o uno de cada tres...) |
-| `lista.append(x)` | añade… ‹x› (a / en / al final de / dentro de) ‹l›<br>añade… a ‹l› ‹x›<br>(inserta / insertar) ‹x› (en / al final de) ‹l› | «añade 4 a lista» · «mete manzana en lista» | Añade algo al final de una lista (en un conjunto, lo mete si no estaba) |
+| `lista.append(x)` | añade… ‹x› (a / en / al final de / dentro de) ‹l›<br>añade… (a / en) ‹l› ‹x›<br>(inserta / insertar) ‹x› (en / al final de) ‹l› | «añade 4 a lista» · «mete manzana en lista» | Añade algo al final de una lista (en un conjunto, lo mete si no estaba) |
 | `lista.extend([...])` | añade… ‹xs› (a / en / al final de) ‹l›<br>añade… a ‹l› ‹xs› | «añade 4, 5 y 6 a lista» | Añade varios elementos a una lista |
 | `lista.extend(otra)` | añade… a ‹l› [todo / todos / todas] (lo / los / las) [elementos / datos / valores / cosas] de ‹o›<br>añade… [todo / todos / todas] (lo / los / las) [elementos / datos / valores / cosas] de ‹o› (a / en / al final de) ‹l›<br>(actualiza / actualizar / completa / completar) ‹l› con [todo / todos / todas] [lo / los / las] [elementos / datos / valores] [de] ‹o› | «añade todos los de numeros a lista» · «añade a d lo de persona» | Añade todo lo de otra lista (o los datos de otro diccionario) |
 | `if x not in lista: lista.append(x)` | añade… ‹x› (a / en) ‹l› (si no esta / si no estaba / si aun no esta / si todavía no esta / si no lo tiene / si no la tiene / si no existe / si falta / sin repetir) | «añade 5 a lista si no está» | Añade algo a una lista solo si todavía no está |
@@ -912,7 +920,8 @@ Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro 
 | `super().otro_método(...)` | (llama a… / haz) [el / la] [método / acción] ‹m› (de / del) padre… [con… ‹args›] | «clase Animal ⏎   sabe comer ⏎     muestra ñam ⏎ clase Perro hija de Animal ⏎   sabe cenar ⏎     llama al comer del padre» | Usa un método de la clase de la que sale |
 | `super().otro_método(...) (valor)` | ‹m› (de / del) padre… [con… ‹args›] | «clase Animal ⏎   sabe hablar ⏎     devuelve hola ⏎ clase Perro hija de Animal ⏎   sabe ladrar ⏎     devuelve hablar del padre» | Lo que devuelve un método de la clase de la que sale |
 | `self.método(...)` | (llama a… / haz) (mi / su) (método / acción) ‹m› [con… ‹args›] | «clase Perro ⏎   sabe ladrar ⏎     muestra guau ⏎   sabe saludar ⏎     llama a mi método ladrar» | Dentro de un método, usa otro método del mismo objeto |
-| `Clase(dato=valor)` | (nuevo / nueva / un nuevo / una nueva / crea un / crea una / crear un / crear una / otro / otra) ‹c› (con / de / con los datos) ‹kw› | «clase Perro con nombre y edad ⏎ fin ⏎ rex vale nuevo Perro con nombre Rex y edad 3» | Crea un objeto diciendo el nombre de cada dato |
+| `Clase(dato=valor)` | (nuevo / nueva / un nuevo / una nueva / crea un / crea una / crear un / crear una / otro / otra / un / una) ‹c› (con / de / con los datos / que tiene / con el / con la) ‹kw› | «clase Perro con nombre y edad ⏎ fin ⏎ rex vale nuevo Perro con nombre Rex y edad 3» · «clase Perro con nombre y edad ⏎ fin ⏎ rex es un Perro con nombre Rex y edad 3» | Crea un objeto diciendo el nombre de cada dato |
+| `Clase('nombre', dato=valor)` | (nuevo / nueva / un nuevo / una nueva / otro / otra / un / una) ‹c› (llamado / llamada / que se llama / de nombre) ‹n› (con / de / y con / que tiene / y) ‹kw› | «clase Perro con nombre y edad ⏎ fin ⏎ rex es un Perro llamado Rex con edad 3» | Crea un objeto dando su nombre y, además, otros datos |
 | `Clase(...)` | (nuevo / nueva / un nuevo / una nueva / crea un / crea una / crear un / crear una / otro / otra / instancia de / una instancia de / objeto de / un objeto de / ejemplar de / un ejemplar de) ‹c› [(con / llamado / llamada / que se llama / de / con los datos) ‹args›]<br>(un / una) ‹c› [(con / llamado / llamada / que se llama / con los datos) ‹args›] | «clase Perro con nombre ⏎ fin ⏎ rex vale nuevo Perro con Rex» · «clase Punto con x e y ⏎ fin ⏎ p vale un nuevo Punto con 1 y 2» | Crea un objeto de una clase |
 | `Clase('nombre')` | ‹c› (llamado / llamada / que se llama / de nombre) ‹args› | «clase Perro con nombre ⏎ fin ⏎ rex es un Perro llamado Rex» | Crea un objeto dando su nombre: «un Perro llamado Rex» |
 | `objeto.método()` | (haz que / hacer que) [el / la] ‹obj› [se] ‹verbo› (una vez / otra vez / de nuevo)<br>dile a… [el / la] ‹obj› que [se] ‹verbo› (una vez / otra vez / de nuevo)<br>(haz que / hacer que) [el / la] ‹obj› [se] ‹verbo› ‹n› (veces / vez)<br>dile a… [el / la] ‹obj› que [se] ‹verbo› ‹n› (veces / vez)<br>(y 4 formas más) | «clase Perro ⏎   sabe ladrar ⏎     muestra guau ⏎ rex vale nuevo Perro ⏎ haz que rex ladre» · «clase Perro ⏎   sabe saludar a otro ⏎     muestra hola otro ⏎ rex vale nuevo Perro ⏎ dile a rex que salude a Ana» | Le pide a un objeto que haga algo que sabe hacer: «haz que rex ladre» |
@@ -1029,6 +1038,7 @@ Donde una forma pone «palabra…», vale cualquiera de estas:
 | carpeta… | carpeta, directorio |
 | archivo… | archivo, fichero, documento |
 | como… | como, llamado, llamada, llamándolo, llamándola, y llámalo, y llámala, con el nombre, con el nombre de, de nombre |
+| baja… | baja, bajan, disminuye, disminuyen, decrece, decrecen, desciende, descienden, se reduce, se reducen, se decrementa, se decrementan, mengua, menguan |
 | al crear… | al crear, al crearlo, al crearla, al crearse, al nacer, al construir, al construirlo, al construirla, al empezar, al iniciar, al iniciarse, cuando se crea, cuando nace, cuando se construye, constructor |
 | con… | con, con los datos, con datos, con los campos, con campos, con los atributos, con atributos, que tiene, que tienen, tiene, guarda, que guarda, que recibe, recibe |
 | llama a… | llama a, llama, llamar a, usa, ejecuta, invoca a, invoca |
@@ -1037,7 +1047,7 @@ Donde una forma pone «palabra…», vale cualquiera de estas:
 | hija de… | hija de, hijo de, hereda de, que hereda de, basada en, basado en, derivada de, derivado de, que es un, que es una, es un, es una, un tipo de, una clase de, subclase de, a partir de |
 | con… | con, pasándole, pasando, usando |
 | dile a… | dile a, di a, pide a, pídele a, ordena a, ordenale a, manda a, mándale a |
-| con… | con, a, que recibe, recibe, con los datos, con el dato, usando, según, de, a partir de, con parámetros, con los parámetros, pasándole, dado, dados |
+| con… | con, a, que recibe, recibe, con los datos, con el dato, usando, según, de, a partir de, con parámetros, con los parámetros, pasándole, dado, dados, al, hasta, hacia, sobre, contra |
 | padre… | padre, madre, clase padre, clase madre, clase base, superclase, su padre, su madre |
 | quita… | quita, quitar, quítale, elimina, eliminar, elimínale, borra, borrar, bórrale, suprime, suprimir |
 | cambia… | cambia, cambiar, sustituye, sustituir, reemplaza, reemplazar |
@@ -1112,6 +1122,7 @@ Donde una forma pone «palabra…», vale cualquiera de estas:
 | enter… | enter, intro, una tecla, cualquier tecla, alguna tecla, la tecla enter, la tecla intro |
 | vacío… | vacío, vacía, vacíos, vacías |
 | si no… | si no, sino, en otro caso, de lo contrario, en caso contrario, si no es así, y si no, o si no, si no se cumple, en cualquier otro caso, en los demás casos, si tampoco, else |
+| aumenta… | aumenta, aumentan, sube, suben, crece, crecen, se incrementa, se incrementan, incrementa, incrementan, se aumenta, se aumentan |
 | del final… | del final, al final, de detrás, detrás, por detrás, de la derecha, a la derecha, finales, final, de después |
 | del principio… | del principio, al principio, del inicio, al inicio, de delante, delante, por delante, de la izquierda, a la izquierda, iniciales, inicial, de antes |
 | de los lados… | de los lados, a los lados, sobrantes, de sobra, de los extremos, de los bordes, del principio y del final, del principio y el final, de principio y final, al principio y al final, de delante y de detrás, de alrededor |

@@ -198,7 +198,8 @@ def _argumentos_mostrar(v: Valores, p: Any) -> str:
     if any(x.desconocidas or x.dudoso for x in valores):
         if not (len(valores) == 1 and _llamada_propia(valores[0], p)):
             valores = [p.plantilla(inicio, fin)]
-    return ", ".join(x.codigo for x in valores)
+    # «muestra tirada»: de una función que no pide datos se enseña lo que devuelve.
+    return ", ".join(p.valor_de(x).codigo for x in valores)
 
 
 def _mostrar(v: Valores, p: Any) -> str:
@@ -379,6 +380,7 @@ def _asignar(v: Valores, p: Any) -> Optional[Resultado]:
     multiple = _asignacion_multiple(destino, valor)
     if multiple is not None:
         return multiple
+    valor = p.valor_de(valor)  # «x vale tirada»: lo que devuelve la función, no la función
     return _resultado_asignacion(destino, "%s = %s" % (destino.codigo, valor.codigo), valor.tipo)
 
 
@@ -446,6 +448,46 @@ def _aumentar(operador: str, por_defecto: Optional[str] = None):
         return Resultado("%s %s %s" % (destino.codigo, operador, texto), asigna=list(destino.nombres))
 
     return codigo
+
+
+def _se_lo_piden(destino: Destino, p: Any) -> bool:
+    """«a sube» cuando «sube» es un método del programa y de «a» no se sabe nada.
+
+    Entonces no es una cuenta: a «a» se le pide que suba (``a.sube()``).
+    De un dato del propio objeto («piso sube») sí se hace la cuenta.
+    """
+    if destino.tipo is not None or destino.codigo.startswith("self."):
+        return False
+    return any(t.tipo == PALABRA and t.clave in p.sim.metodos for t in p.t)
+
+
+def _le_pasa(operador: str, por_defecto: Optional[str] = None):
+    """«contador aumenta en 1»: primero la variable y luego lo que le pasa.
+
+    Solo vale para una variable que ya existe y guarda un número (o no se
+    sabe qué): «lista crece» o «rex sube» son otras cosas.
+    """
+    cambiar = _aumentar(operador, por_defecto)
+
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        destino: Destino = v["destino"]
+        valor = v.get("valor")
+        if destino.nuevos or destino.tipo not in (None, "int", "float") or _se_lo_piden(destino, p):
+            return None
+        if valor is not None and (valor.desconocido or valor.tipo in ("str", "list", "dict", "set", "tuple")):
+            return None
+        return cambiar(v, p)
+
+    return codigo
+
+
+def _pasa_a_valer(v: Valores, p: Any) -> Optional[Resultado]:
+    """«la temperatura sube a 30» → ``temperatura = 30``."""
+    destino: Destino = v["destino"]
+    valor: Nodo = v["valor"]
+    if destino.nuevos or destino.tipo not in (None, "int", "float") or valor.desconocido or _se_lo_piden(destino, p):
+        return None
+    return Resultado("%s = %s" % (destino.codigo, valor.codigo), asigna=list(destino.nombres))
 
 
 def _sumar_a(v: Valores, p: Any) -> Optional[Resultado]:
@@ -1699,6 +1741,85 @@ ENTRADAS: List[Entrada] = [
         clase="sentencia",
         descripcion="Multiplica una variable por tres",
         ejemplos=[("triplica puntos", "puntos *= 3")],
+    ),
+    # --- Contado al revés: primero la variable y luego lo que le pasa -----
+    Entrada(
+        python="x += 1",
+        formas=[
+            "{destino:destino} <sube> en {valor:expr}",
+            "{destino:destino} <sube> {valor:expr}",
+            "{destino:destino} <sube>",
+            "{destino:destino} (gana|ganan|suma|suman) {valor:expr}",
+        ],
+        codigo=_le_pasa("+=", "1"),
+        clase="sentencia",
+        descripcion="Una variable sube (contado al revés: primero la variable y luego lo que le pasa)",
+        ejemplos=[
+            ("contador aumenta en 1", "contador += 1"),
+            ("los puntos suben en 10", "puntos += 10"),
+            ("puntos gana 5", "puntos += 5"),
+            ("contador aumenta", "contador += 1"),
+        ],
+    ),
+    Entrada(
+        python="x -= 1",
+        formas=[
+            "{destino:destino} <baja> en {valor:expr}",
+            "{destino:destino} <baja> {valor:expr}",
+            "{destino:destino} <baja>",
+            "{destino:destino} (pierde|pierden) {valor:expr}",
+        ],
+        codigo=_le_pasa("-=", "1"),
+        clase="sentencia",
+        descripcion="Una variable baja (contado al revés)",
+        ejemplos=[
+            ("las vidas bajan en 1", "vidas -= 1"),
+            ("vidas disminuye", "vidas -= 1"),
+            ("puntos pierde 3", "puntos -= 3"),
+        ],
+    ),
+    Entrada(
+        python="x = valor",
+        formas=["{destino:destino} (<sube>|<baja>) (a|hasta) {valor:expr}"],
+        codigo=_pasa_a_valer,
+        clase="sentencia",
+        descripcion="Una variable sube o baja hasta un valor",
+        ejemplos=[("nivel sube a 3", "nivel = 3"), ("precio baja hasta 10", "precio = 10")],
+    ),
+    Entrada(
+        python="x *= 2",
+        formas=["{destino:destino} (se duplica|se duplican|se dobla|se doblan)"],
+        codigo=_le_pasa("*=", "2"),
+        clase="sentencia",
+        descripcion="Una variable pasa a valer el doble",
+        ejemplos=[("puntos se duplica", "puntos *= 2")],
+    ),
+    Entrada(
+        python="x *= 3",
+        formas=["{destino:destino} (se triplica|se triplican)"],
+        codigo=_le_pasa("*=", "3"),
+        clase="sentencia",
+        descripcion="Una variable pasa a valer el triple",
+        ejemplos=[("puntos se triplica", "puntos *= 3")],
+    ),
+    Entrada(
+        python="x *= n",
+        formas=["{destino:destino} (se multiplica|se multiplican) por {valor:expr}"],
+        codigo=_le_pasa("*="),
+        clase="sentencia",
+        descripcion="Una variable se multiplica por un número",
+        ejemplos=[("precio se multiplica por 2", "precio *= 2")],
+    ),
+    Entrada(
+        python="x /= n",
+        formas=[
+            "{destino:destino} (se divide|se dividen) (entre|por) {valor:expr}",
+            "{destino:destino} (se reduce|se reducen|baja|bajan|queda|quedan) a la mitad",
+        ],
+        codigo=_le_pasa("/=", "2"),
+        clase="sentencia",
+        descripcion="Una variable se divide entre un número",
+        ejemplos=[("precio se divide entre 2", "precio /= 2"), ("precio se reduce a la mitad", "precio /= 2")],
     ),
     Entrada(
         python="x = -x",
