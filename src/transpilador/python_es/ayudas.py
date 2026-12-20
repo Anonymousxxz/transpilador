@@ -105,6 +105,10 @@ class _Pantalla:
         return False
 
 
+#: Marca de «todavía no se ha enseñado nada» (None también es un valor).
+SIN_ENSENAR: Any = object()
+
+
 class Ayudas:
     """El objeto ``_es`` que ve el código traducido.
 
@@ -122,6 +126,9 @@ class Ayudas:
     ) -> None:
         self._salida = salida
         self._leer = leer
+        #: Lo último que se ha enseñado en pantalla (cuando ha sido una sola
+        #: cosa): la consola lo recuerda como «eso».
+        self.ultimo_ensenado: Any = SIN_ENSENAR
 
     # ------------------------------------------------------------------
     # Mostrar
@@ -186,6 +193,8 @@ class Ayudas:
             if flush:
                 file.flush()
             return
+        if len(valores) == 1:
+            self.ultimo_ensenado = valores[0]
         self.escribir(texto)
 
     def escribir(self, texto: str) -> None:

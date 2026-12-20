@@ -230,7 +230,12 @@ def _calcular(v: Valores, p: Any) -> Optional[str]:
     """«cuánto es 7 por 6» → ``print(7 * 6)``; «qué es Ana» no es ninguna cuenta."""
     x: Nodo = v["x"]
     if x.desconocido or x.desconocidas:
-        return None
+        # «cuánto vale z», sin «z»: se pregunta por algo guardado, no por la letra
+        # (así, al hacerlo, se dice que «z» no existe todavía).
+        variable = p.como_variable(x)
+        if variable is None:
+            return None
+        x = variable
     return "print(%s)" % x.codigo
 
 
@@ -415,8 +420,9 @@ def _asignar_es(v: Valores, p: Any) -> Optional[Resultado]:
     """«x es 5» guarda; pero «x es mayor que 5» o «x es par» es una pregunta."""
     valor: Nodo = v["valor"]
     destino: Destino = v["destino"]
-    if destino.nuevos and normalizar(destino.texto or destino.codigo) in p.dic.claves_bloque:
-        return None  # «función es par de n...», «mientras es...»: no es guardar nada
+    nombre = normalizar(destino.texto or destino.codigo)
+    if destino.nuevos and len(nombre) > 1 and nombre in p.dic.claves_bloque:
+        return None  # «función es par de n...», «mientras es...»: no es guardar nada («y es 3» sí: es la letra)
     partes = re.split(r"[\s_]+", normalizar(destino.texto or destino.codigo))
     if destino.nuevos and (partes[0] == "no" or any(x in _VERBOS_SER for x in partes)):
         return None  # «hasta que x | (no) sea igual a 10»: «sea» no es una variable nueva
@@ -1660,6 +1666,7 @@ ENTRADAS: List[Entrada] = [
             "(cual es|cuales son|cual seria|cuanto seria|cuanto hacen|cuanto dan|cuanto valen|a cuanto equivale|a cuanto equivalen) {x:expr}",
             "(dime|di|dinos|sabes|sabrias decirme|me dices|me puedes decir|puedes decirme) (cuanto es|cuanto son|cuanto vale|cuanto da|cual es|cuales son|que es) {x:expr}",
             "(el resultado de|resultado de|haz la cuenta) {x:expr}",
+            "(cual es|dime|di|cuanto es|sabes|me dices) el valor de {x:expr}",
         ],
         codigo=_calcular,
         clase="sentencia",

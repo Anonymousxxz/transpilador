@@ -346,7 +346,8 @@ def test_los_argumentos_llegan_al_programa(tmp_path):
 def test_bucle_hasta_salir():
     consola, salida = consola_de_prueba(["muestra hola", "x vale 2", "muestra x por 21", "salir", "muestra no"])
     assert consola.bucle(banner=False) == 0
-    assert salida.getvalue() == "hola\n42\n¡Hasta luego!\n"
+    # Al hablar con ella contesta siempre algo: también a lo que solo guarda.
+    assert salida.getvalue() == "hola\nGuardado: x vale 2.\n42\n¡Hasta luego!\n"
 
 
 def test_bucle_con_cartel():

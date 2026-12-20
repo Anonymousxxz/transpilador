@@ -99,6 +99,57 @@ def test_guardar_varias_a_la_vez(frase: str, esperado: str) -> None:
     _igual(frase, esperado)
 
 
+LETRAS_QUE_TAMBIEN_UNEN = [
+    # «y», «o», «e», «u» son palabras de unir, pero solas también son letras: nombres como «x».
+    ("y vale 3", "y = 3"),
+    ("y = 3", "y = 3"),
+    ("y es 3", "y = 3"),
+    ("o vale 3", "o = 3"),
+    ("e es 2", "e = 2"),
+    ("u vale 2", "u = 2"),
+    ("guarda 3 en y", "y = 3"),
+    # Dos órdenes de guardar en la misma frase son dos órdenes, no un nombre larguísimo.
+    ("x vale 1, y vale 2", "x = 1\ny = 2"),
+    ("x vale 1 y z vale 2", "x = 1\nz = 2"),
+    ("x vale 1 y y vale 2", "x = 1\ny = 2"),
+    ("x es 1, y es 2", "x = 1\ny = 2"),
+    ("x vale 1, y vale 2 y z vale 3", "x = 1\ny = 2\nz = 3"),
+    # La palabra de unir sigue uniendo.
+    ("y luego muestra hola", "print('hola')"),
+    ("y muestra hola", "print('hola')"),
+    ("muestra hola y adiós", "print('hola y adiós')"),
+    # Y «vale», de nombre, sigue pudiendo ser un vale.
+    ("el vale de descuento vale 5", "vale_de_descuento = 5"),
+]
+
+
+@pytest.mark.parametrize("frase, esperado", LETRAS_QUE_TAMBIEN_UNEN)
+def test_las_letras_que_tambien_unen_sirven_de_nombre(frase: str, esperado: str) -> None:
+    # Sin nada guardado de antes: es la primera vez que se nombra la letra.
+    assert SesionPython().traducir(frase).codigo.strip() == esperado
+
+
+def test_la_letra_y_se_usa_como_cualquier_otro_nombre() -> None:
+    programa = """
+x vale 3
+y vale 4
+muestra x más y
+muestra x por y
+si x es 3 y y es 4 muestra bien
+y vale y más 1
+muestra y
+muestra x e y
+y vale x más 5
+muestra y
+"""
+    assert correr(programa) == ["7", "12", "bien", "5", "3 5", "8"]
+
+
+def test_preguntar_por_la_letra_y_sin_haberla_creado_lo_dice() -> None:
+    assert "«y» no existe todavía" in " ".join(correr("¿y es par?"))
+    assert "«y» no existe todavía" in " ".join(correr("si y es mayor que 3 muestra hola"))
+
+
 CUENTAS_SOBRE_SI_MISMA = [
     ("suma 1 a contador", "contador += 1"),
     ("resta 1 a vidas", "vidas -= 1"),

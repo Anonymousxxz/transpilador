@@ -3,12 +3,19 @@
 Todo lo que se escribe es programar en español (por dentro se convierte a
 Python, el único lenguaje al que se traduce). Orden en el que se mira cada línea:
 
-1. Órdenes de la propia consola: ``ayuda``, ``tutorial``, ``historial``,
-   ``variables``, ``salir``.
-2. Preguntas «cómo ...»: se contesta con las frases en español que lo hacen,
+1. Conversación: saludos, «¿quién eres?», «me llamo Ana», «recuerda que...»,
+   «¿qué es un bucle?»... Lo contesta :mod:`transpilador.conversacion`.
+2. Órdenes de la propia consola: ``ayuda``, ``tutorial``, ``historial``,
+   ``variables``, ``repite``, ``deshaz``, ``salir``.
+3. Preguntas «cómo ...»: se contesta con las frases en español que lo hacen,
    sin hacer nada.
-3. Todo lo demás es una orden del programa: se traduce y se ejecuta. Las
+4. Todo lo demás es una orden del programa: se traduce y se ejecuta. Las
    variables, funciones y clases se recuerdan de una línea a otra.
+
+Se habla con ella como con alguien: contesta siempre algo, se acuerda de lo
+último («eso», «repite», «deshaz», «¿por qué?») y, cuando no entiende, lo
+dice y propone otra manera. Todo con reglas escritas aquí: sin internet ni
+servicios de nadie.
 
 Nunca se enseña el código en que se convierte una frase: la consola solo lo
 hace. Antes de borrar algo, pregunta.
@@ -16,18 +23,25 @@ hace. Antes de borrar algo, pregunta.
 
 from __future__ import annotations
 
+import ast
+import contextlib
+import copy
 import os
 import re
 import shutil
 import sys
+import time
 import types
-from typing import Any, Callable, Dict, Iterable, List, Optional, TextIO
+from typing import Any, Callable, Dict, Iterable, List, Optional, TextIO, Tuple, Union
 
 from . import __version__
 from .buscador import Buscador, temas
 from .colores import Colores, soporta_color
+from .conversacion import Conversacion, Memoria, Respuesta, archivo_de_memoria, es_pregunta, llano
 from .normalizar import normalizar
 from .python_es import ErrorEspanol, SesionPython, Traduccion
+from .python_es.ayudas import SIN_ENSENAR
+from .python_es.programa import NO_MANDAN
 from .python_es.diccionario import cargar as cargar_diccionario
 from .python_es.peligros import peligros
 from .python_es.sesion import ejecutar_archivo as ejecutar_programa
@@ -46,6 +60,9 @@ PREFIJOS_ANTIGUOS = ("python_", "py_")
 PALABRAS_SALIR = {
     "salir", "sal", "exit", "exit()", "quit", "quit()", "logout", "adios", "chao", "chau", "hasta luego",
     "cerrar", "terminar", "cerrar transpilador", "cerrar el transpilador", "salir del transpilador",
+    "hasta manana", "hasta pronto", "hasta otra", "hasta la vista", "hasta la proxima", "nos vemos", "me voy",
+    "me tengo que ir", "tengo que irme", "bye", "adios transpilador", "hasta luego transpilador", "adios adios",
+    "ya he terminado", "he terminado", "fin de la sesion", "eso es todo por hoy",
 }
 PALABRAS_TUTORIAL = {
     "tutorial", "empezar tutorial", "iniciar tutorial", "empezar el tutorial", "aprender", "curso", "lecciones",
@@ -57,11 +74,6 @@ PALABRAS_VARIABLES = {
     "que variables hay", "que variables tengo", "que hay guardado", "que he guardado", "que tengo guardado",
     "memoria",
 }
-SALUDOS = {
-    "hola", "buenas", "buenos dias", "buenas tardes", "buenas noches", "hey", "oye", "que tal",
-    "gracias", "muchas gracias", "vale", "ok", "okay", "de acuerdo", "genial", "perfecto",
-}
-
 _RE_AYUDA = re.compile(
     r"(?:ayuda|help|ayudame|socorro|que puedo (?:hacer|decir|escribir|pedir)|que sabes hacer|que entiendes)"
     r"(?:\s+(?:con|sobre|de|del|para))?(?:\s+(?P<tema>.+))?"
@@ -70,8 +82,160 @@ _RE_COMO = re.compile(
     r"como(?:\s+(?:se hace para|hago para|hacer para|puedo|podria|se puede|se|hago|haria|hacer))?\s+(?P<frase>.+)"
 )
 
+#: «cómo se escribe 123»: eso no se busca, se contesta (lo hace el programa).
+_RE_COMO_SE_ESCRIBE = re.compile(
+    r"como se (?:escribe|dice|lee|pronuncia)(?: el numero| el)? -?\d[\d.,]*(?: (?:en|con) (?:letras|palabras|letra))?"
+)
+
 #: «ayuda vale 5»: con una de estas detrás, la primera palabra es un nombre que se guarda.
 _ASIGNAN = {"vale", "valen", "es", "son", "sera", "=", "guarda", "contiene", "tiene"}
+
+#: Repetir lo último que se hizo.
+_REPETIR = frozenset(
+    """repite|repitelo|repite eso|repite lo ultimo|repite lo mismo|repite la ultima orden|repite la orden|repetir|
+    otra vez|de nuevo|hazlo otra vez|hazlo de nuevo|lo mismo|lo mismo otra vez|otra vez lo mismo|una vez mas|
+    vuelve a hacerlo|vuelve a hacer eso|repitelo otra vez|hazlo una vez mas|otra""".replace("\n", "").split("|")
+)
+#: Deshacer lo último que cambió algo.
+_DESHACER = frozenset(
+    """deshaz|deshacer|deshazlo|deshaz eso|deshaz lo ultimo|deshaz el ultimo cambio|deshaz la ultima orden|
+    deshaz el cambio|anula eso|anulalo|anula lo ultimo|anula la ultima orden|marcha atras|
+    da marcha atras|undo|ctrl z|control z|quita lo ultimo que he hecho|no queria eso|eso no era|
+    me he equivocado deshazlo|deshaz lo que he hecho|deshaz lo anterior""".replace("\n", "").split("|")
+)
+#: Preguntar por lo que ha fallado.
+_POR_QUE = frozenset(
+    """por que|y eso por que|por que no|por que ha fallado|por que falla|por que fallo|que ha pasado|que paso|
+    que ha fallado|que fallo|por que no funciona|por que no va|que he hecho mal|que hice mal|que esta mal|
+    cual es el error|cual es el problema|que pasa|explicame el error|explica el error|no entiendo el error|
+    que significa ese error|que significa el error|que quiere decir el error|que quiere decir eso|
+    por que da error|por que sale error|y eso|que error|que significa eso|como lo arreglo|como se arregla|
+    como lo soluciono""".replace("\n", "").split("|")
+)
+_REPETIR, _DESHACER, _POR_QUE = (frozenset(" ".join(f.split()) for f in grupo) for grupo in (_REPETIR, _DESHACER, _POR_QUE))
+
+#: Maneras de nombrar lo último que salió, sin decir «eso».
+_RE_LO_ANTERIOR = re.compile(
+    r"\b(?:el resultado anterior|el ultimo resultado|el resultado de antes|lo anterior|lo de antes|ese resultado|"
+    r"ese numero|ese valor|ese dato|ese texto|esa lista|esa cuenta|esa cifra|esa cantidad|esa respuesta)\b"
+)
+_RE_EL_RESULTADO = re.compile(r"\bel resultado\b(?! de\b)")
+_RE_ESO = re.compile(r"\beso\b")
+
+#: «muéstralo», «ordénala», «súmale 3»: una orden con el pronombre pegado.
+_RE_PRONOMBRE = re.compile(r"(?P<verbo>[a-z]+?)(?P<me>me|nos)?(?P<pron>los|las|les|lo|la|le)")
+
+#: Por qué suele pasar cada error, y qué hacer (se busca en el mensaje, sin tildes).
+_CONSEJOS: Tuple[Tuple[str, str], ...] = (
+    ("eso no lo se", "Porque eso no es programar, es saber cosas del mundo, y yo no tengo enciclopedia ni internet. "
+     "Si me lo enseñas (recuerda que ...), te lo contestaré siempre que me lo preguntes."),
+    ("no he entendido la pregunta", "No encontré esa pregunta en mi diccionario. Pregunta por algo que hayas guardado "
+     "(¿cuánto vale total?, ¿lista está vacía?) o por una cuenta (¿cuánto es 3 por 4?)."),
+    ("le falta decir que", "Esa palabra es una orden y necesita algo más: qué mostrar, qué borrar, a qué sumar... "
+     "Escribe «ayuda» y la orden para ver cómo se usa."),
+    ("no existe todavia", "Has usado un nombre que aún no has creado (o lo has escrito de otra manera). "
+     "Créalo antes, por ejemplo: total vale 0. Con «variables» ves los que tienes."),
+    ("dividir entre cero", "Ningún número se puede dividir entre cero. Comprueba antes el divisor: si divisor no es 0 ..."),
+    ("no entiendo", "Esa frase no está en mi diccionario: no adivino, sigo reglas. Dilo empezando por la orden "
+     "(muestra, guarda, suma...), en frases cortas, o pregúntame «cómo ...» y te digo cómo se dice."),
+    ("juntar un texto", "Has mezclado un texto con un número. Convierte uno de los dos: texto de x, o número de x."),
+    ("no es un numero", "Ahí hacía falta un número y había otra cosa (letras, por ejemplo)."),
+    ("no tiene tantos", "Has pedido una posición que no existe: hay menos cosas de las que creías. Pregunta cuántas hay."),
+    ("no tiene tantas", "Has pedido una posición que no existe: hay menos cosas de las que creías. Pregunta cuántas hay."),
+    ("esta vacia", "La lista no tiene nada dentro: añade algo antes."),
+    ("no existe el archivo", "Ese archivo o carpeta no está donde lo busco. Con «lista los archivos» ves los que hay aquí."),
+    ("no tienes permiso", "El ordenador no te deja tocar eso: es de otro usuario o está protegido."),
+    ("ya existe", "Ya hay algo con ese nombre: usa otro nombre o borra antes el que hay."),
+    ("le falta", "A esa función hay que darle más datos de los que le has dado."),
+    ("no recibe datos", "Esa función no espera ningún dato: úsala sin darle nada."),
+    ("recibe", "A esa función le has dado más o menos datos de los que espera."),
+    ("no es una funcion", "Has usado como si fuera una función algo que es un dato."),
+    ("es nada", "Una función no ha devuelto nada: seguramente le falta un «devuelve»."),
+    ("se llama a si misma", "Una función se llama a sí misma sin parar: le falta un caso en el que deje de hacerlo."),
+    ("no encuentro el modulo", "Eso necesita una pieza que no está instalada en este ordenador."),
+    ("no se puede", "Esa operación no vale para esa clase de dato (por ejemplo, restar dos textos)."),
+)
+
+#: Lo que tocan estas cosas queda fuera de la memoria de la consola: no se puede deshacer.
+_RE_FUERA = re.compile(r"\b(?:os|shutil|subprocess|urllib|webbrowser|turtle|pathlib)\.|\bopen\(|_es\.(?:archivos?_|descargar|borrar)")
+
+#: Marca de «no hay»: None también es un valor.
+_NADA: Any = object()
+
+#: Lo que se contesta a una pregunta de sí o no de la consola.
+_SI = frozenset(
+    [
+        "s", "si", "sip", "sep", "y", "yes", "vale", "ok", "okay", "claro", "venga", "dale", "adelante", "hazlo",
+        "eso", "exacto", "correcto", "afirmativo", "si por favor", "claro que si", "por supuesto", "eso es",
+        "asi es", "de acuerdo", "si eso", "eso mismo", "si hazlo", "si claro",
+    ]
+)
+_NO = frozenset(["n", "no", "nop", "nope", "que va", "para nada", "no gracias", "mejor no", "negativo", "no no", "tampoco", "eso no"])
+
+#: Cuántos cambios se pueden deshacer.
+_MAX_DESHACER = 30
+
+
+def _primera_linea(texto: str) -> str:
+    lineas = texto.strip().splitlines()
+    if not lineas:
+        return ""
+    return lineas[0] + (" ..." if len(lineas) > 1 else "")
+
+
+def _nombre_visible(nombre: str) -> str:
+    """Un nombre como lo dijo la persona: «capital de francia», no con guiones bajos."""
+    return nombre.replace("_", " ").strip() or nombre
+
+
+def _iguales(a: Any, b: Any, nivel: int = 0) -> bool:
+    """True si dos valores guardan lo mismo (aunque uno sea copia del otro)."""
+    if a is b:
+        return True
+    if type(a) is not type(b):
+        return False
+    try:
+        if bool(a == b):
+            return True
+    except Exception:  # noqa: BLE001 - un objeto raro que no se deja comparar
+        return False
+    if nivel > 6:
+        return False
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(_iguales(x, y, nivel + 1) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_iguales(a[k], b[k], nivel + 1) for k in a)
+    if type(a).__eq__ is object.__eq__ and hasattr(a, "__dict__") and hasattr(b, "__dict__"):
+        return _iguales(vars(a), vars(b), nivel + 1)  # un objeto: se mira lo que guarda
+    return False
+
+
+def _usa_lo_guardado(codigo: str, nombre: str) -> bool:
+    """True si el código trabaja con lo guardado bajo ese nombre (no con la palabra, como texto) y no lo machaca."""
+    try:
+        arbol = ast.parse(codigo)
+    except SyntaxError:
+        return False
+    usado = False
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Name) and nodo.id == nombre:
+            usado = True
+        if isinstance(nodo, ast.Assign) and any(isinstance(t, ast.Name) and t.id == nombre for t in nodo.targets):
+            if not any(isinstance(n, ast.Name) and n.id == nombre for n in ast.walk(nodo.value)):
+                return False  # «guarda 5 en total»: eso no es seguir con «total», es pisarlo
+    return usado
+
+
+def _es_dato(valor: Any) -> bool:
+    """True si es un dato (un número, un texto, una lista...), no una función, una clase o un módulo."""
+    return not (isinstance(valor, (type, types.ModuleType)) or callable(valor))
+
+
+def _se_copia(valor: Any) -> bool:
+    """False para lo que no cambia por dentro o no tiene sentido copiar (números, textos, funciones...)."""
+    if valor is None or isinstance(valor, (int, float, complex, str, bytes, bool, range, frozenset)):
+        return False
+    return not (isinstance(valor, (type, types.ModuleType)) or callable(valor))
 
 #: Órdenes de la terminal que alguien puede escribir por costumbre → la frase
 #: en español que hace eso mismo (o nada si no hay una frase directa).
@@ -151,7 +315,9 @@ class Consola:
     """El bucle interactivo del transpilador.
 
     Todo es inyectable para poder probarlo: ``entrada`` (función como
-    ``input``) y ``salida`` (archivo de texto).
+    ``input``), ``salida`` (archivo de texto) y ``memoria`` (el archivo, o
+    la :class:`~transpilador.conversacion.Memoria`, donde se apunta lo que
+    la persona enseña; por defecto, un archivo en su carpeta personal).
     """
 
     def __init__(
@@ -159,6 +325,7 @@ class Consola:
         entrada: Optional[Callable[[str], str]] = None,
         salida: Optional[TextIO] = None,
         color: Optional[bool] = None,
+        memoria: Union[None, str, Memoria] = None,
     ) -> None:
         self._entrada = entrada or input
         self._salida = salida or sys.stdout
@@ -173,10 +340,46 @@ class Consola:
         self._readline: Any = None
         self._opciones: List[str] = []
         self._palabras_inicio: Optional[List[str]] = None
+        #: True cuando se está hablando con ella (el bucle interactivo): entonces
+        #: contesta también a lo que no enseña nada («Guardado: x vale 2.»).
+        self.conversa = False
+        self._memoria = memoria
+        self._charla: Optional[Conversacion] = None
+        #: Mientras se ejecuta una orden, los errores se apartan aquí (para poder explicarlos después).
+        self._apartados: Optional[List[str]] = None
+        # Lo que se recuerda de la conversación:
+        #: lo último que se enseñó o se guardó (se le puede llamar «eso»),
+        self.eso: Any = _NADA
+        self._eso_reciente = False
+        self._eso_puesto = False
+        #: la última variable de la que se habló (para «ordénala», «¿es primo?»),
+        self.tema = ""
+        #: la última orden que salió bien (para «repite»),
+        self.ultima_orden = ""
+        #: lo último que falló: lo que se dijo y lo que se contestó (para «¿por qué?»),
+        self.ultimo_fallo: Optional[Tuple[str, List[str]]] = None
+        #: lo que había guardado antes de cada cambio (para «deshaz»),
+        self._deshacer: List[Tuple[str, Optional[Dict[str, Any]], bool]] = []
+        self._copias: Dict[str, Tuple[Any, Any]] = {}
+        self._pesadas: Dict[str, int] = {}
+        #: y las órdenes que han salido bien, en orden (son el programa que se lleva escrito).
+        self.hechas: List[str] = []
+        #: Una pregunta de la consola que espera respuesta en la línea siguiente.
+        self._pendiente: Optional[Callable[[str], Optional[int]]] = None
 
     def nueva_sesion(self) -> SesionPython:
         """Una sesión vacía (sin variables) que escribe y pregunta por esta consola."""
         return SesionPython(escribir=self.error, leer=self.leer, salida=self._escribir_crudo)
+
+    @property
+    def charla(self) -> Conversacion:
+        """Quien contesta a lo que no es una orden (y guarda lo que se le enseña)."""
+        if self._charla is None:
+            memoria = self._memoria
+            if not isinstance(memoria, Memoria):
+                memoria = Memoria(memoria if memoria is not None else archivo_de_memoria())
+            self._charla = Conversacion(memoria, __version__, confirmar=self._confirmar_olvido)
+        return self._charla
 
     # ------------------------------------------------------------------
     # Entrada y salida
@@ -195,10 +398,21 @@ class Consola:
         return self._entrada(prompt)
 
     def error(self, texto: str) -> None:
+        if self._apartados is not None:
+            self._apartados.append(texto)
+            return
         self.escribir(self.c.pintar(texto, "rojo"))
 
     def nota(self, texto: str) -> None:
         self.escribir(self.c.gris(texto))
+
+    def _decir(self, respuesta: Respuesta) -> int:
+        """Enseña lo que contesta la conversación."""
+        for linea in respuesta.lineas:
+            self.escribir(linea)
+        if respuesta.nota:
+            self.nota(respuesta.nota)
+        return respuesta.codigo
 
     def confirmar(self, cosas: List[str], orden: str) -> bool:
         """Pregunta antes de hacer algo que no se puede deshacer. Por defecto, NO.
@@ -218,6 +432,15 @@ class Consola:
         if not aceptado:
             self.nota("   Cancelado. No se ha hecho nada.")
         return aceptado
+
+    def _confirmar_olvido(self, que: str) -> bool:
+        """«olvídalo todo»: se pregunta antes, porque lo olvidado no vuelve."""
+        try:
+            respuesta = llano(self.leer("¿Seguro que quieres %s? [s/N] " % que))
+        except (EOFError, KeyboardInterrupt):
+            self.escribir("")
+            respuesta = ""
+        return respuesta in ("s", "si", "y", "yes", "vale", "ok", "claro", "seguro")
 
     # ------------------------------------------------------------------
     # Prompt
@@ -259,9 +482,17 @@ class Consola:
                     self.nota("Ya no hace falta escribir «%s»: aquí todo es programar en español." % prefijo)
                     return 0
                 break
+        pendiente, self._pendiente = self._pendiente, None
+        if pendiente is not None:
+            contestado = pendiente(texto)
+            if contestado is not None:
+                return contestado
         interno = self._orden_de_consola(texto)
         if interno is not None:
             return interno
+        recordado = self.charla.lo_recordado(texto, list(self._propias()))
+        if recordado is not None:
+            return self._decir(recordado)
         return self.hacer(texto)
 
     def _es_nombre_propio(self, palabra: str) -> bool:
@@ -269,20 +500,27 @@ class Consola:
         return any(normalizar(nombre) == palabra for nombre in self.python.variables())
 
     def _orden_de_consola(self, texto: str) -> Optional[int]:
-        """Órdenes de la propia consola. None si no es ninguna."""
+        """Lo que contesta la propia consola (conversación y órdenes suyas). None si no es nada de eso."""
         n = " ".join(normalizar(texto).split()).strip(" ¿?¡!.,")
         if not n:
             return None
         palabras = n.split()
         primera = palabras[0]
-        if self._es_nombre_propio(primera) or (len(palabras) > 1 and palabras[1] in _ASIGNAN):
+        if self._es_nombre_propio(primera):
             return None  # «ayuda vale 5» y luego «ayuda»: es su variable
+        dicho = llano(texto)
+        if dicho in _POR_QUE and (self.ultimo_fallo is not None or dicho.startswith(("por que", "que ha", "que he"))):
+            return self.por_que()
+        respuesta = self.charla.contestar(texto, list(self.python.variables()))
+        if respuesta is not None:
+            codigo = self._decir(respuesta)
+            if dicho.startswith("mi nombre es "):
+                self._hacer_callado(texto)  # además de recordarlo, es guardar algo en «nombre»
+            return codigo
+        if len(palabras) > 1 and palabras[1] in _ASIGNAN:
+            return None  # «ayuda vale 5»: se guarda algo con ese nombre
         if n in PALABRAS_SALIR:
             raise SalirConsola()
-        if n in SALUDOS:
-            self.escribir("¡Hola! Dime qué quieres que haga, por ejemplo: " + self.c.cian("muestra hola"))
-            self.nota("Escribe «ayuda» para ver más ejemplos o «tutorial» para aprender paso a paso.")
-            return 0
         if n == "?":
             self.ayuda(None)
             return 0
@@ -298,8 +536,17 @@ class Consola:
             return self.historial()
         if n in PALABRAS_VARIABLES:
             return self.variables()
+        if dicho in _REPETIR:
+            return self.repetir()
+        if dicho in _DESHACER and "turtle" not in self.python.ns:
+            return self.deshacer()
+        if _RE_COMO_SE_ESCRIBE.fullmatch(n):
+            return None  # «cómo se escribe 123»: lo contesta el programa
         m = _RE_COMO.fullmatch(n)
         if m:
+            recordado = self.charla.lo_recordado(texto, list(self._propias()))
+            if recordado is not None:
+                return self._decir(recordado)  # «¿cómo se llama mi perro?»: eso me lo contó
             return self.como_se_dice(m.group("frase"))
         orden = texto.split()[0].lower()
         if orden in ORDENES_TERMINAL and orden not in self.diccionario.palabras:
@@ -325,20 +572,63 @@ class Consola:
 
     def hacer(self, texto: str) -> int:
         """Entiende y ejecuta una orden en español (o un bloque de varias líneas)."""
+        with self._con_eso(texto) as texto:
+            return self._hacer(texto)
+
+    def _hacer(self, texto: str) -> int:
+        entendido = self._con_pronombre(texto)
+        if entendido is _NADA:
+            return 1  # «muéstralo», sin haber hablado de nada: ya se ha preguntado a qué se refiere
+        if entendido is not None:
+            return self._hacer_entendido(*entendido)
         try:
             traduccion = self.traducir(texto)
             if traduccion.pendiente:
                 texto = self._leer_bloque(texto)
                 traduccion = self.traducir(texto)
         except ErrorEspanol as error:
-            self.no_entendido(error)
-            return 1
+            entendido = self._con_el_tema(texto)
+            if entendido is not None:
+                return self._hacer_entendido(*entendido)
+            return self.no_entendido(error, texto)
         if not traduccion.codigo.strip():
             return 0
+        if self._orden_a_medias(texto, traduccion):
+            return 1
         cosas = peligros(traduccion.codigo)
         if cosas and not self.confirmar(cosas, texto):
             return 1
-        return 0 if self.python.correr(traduccion) else 1
+        return self._correr(texto, traduccion)
+
+    def _orden_a_medias(self, texto: str, traduccion: Traduccion) -> bool:
+        """«borra», sin más: no es el nombre de nada guardado, es una orden a la que le falta decir qué."""
+        palabras = texto.strip(" ¿?¡!.").split()
+        if len(palabras) != 1:
+            return False
+        verbo = normalizar(palabras[0])
+        if not self._es_una_orden(verbo):
+            return False
+        if not re.fullmatch(r"_es\.ver\(\w+\)", traduccion.codigo.strip()):
+            return False  # sola ya hace algo («muestra», «para»...)
+        self.ultimo_fallo = (texto, ["A «%s» le falta decir qué." % palabras[0]])
+        return self._preguntar_lo_que_falta(texto)
+
+    def _hacer_callado(self, texto: str) -> int:
+        """Hace una orden sin contestar nada más (ni «Guardado...» ni errores)."""
+        conversa, self.conversa = self.conversa, False
+        try:
+            traduccion = self.traducir(texto)
+            if traduccion.pendiente or not traduccion.codigo.strip() or peligros(traduccion.codigo):
+                return 1
+            self._apartados = []
+            try:
+                return 0 if self.python.correr(traduccion) else 1
+            finally:
+                self._apartados = None
+        except ErrorEspanol:
+            return 1
+        finally:
+            self.conversa = conversa
 
     def _leer_bloque(self, primera: str) -> str:
         """Lee lo de dentro de un bloque (si, repite, función...) hasta una línea vacía o «fin»."""
@@ -355,10 +645,530 @@ class Consola:
                 break  # se ha cerrado con «fin»
         return "\n".join(lineas)
 
-    def no_entendido(self, error: ErrorEspanol) -> None:
-        for linea in error.lineas():
+    def no_entendido(self, error: ErrorEspanol, texto: str = "") -> int:
+        """No se ha entendido: se dice, y se propone otra manera (o se pregunta lo que falta).
+
+        Devuelve 0 si al final sí se ha podido contestar (con algo que se le enseñó).
+        """
+        lineas = error.lineas()
+        una_linea = bool(texto) and "\n" not in texto
+        if una_linea and es_pregunta(texto):
+            # «¿cuál es el total del mes?», con una variable «total»: no era del programa.
+            recordado = self.charla.lo_recordado(texto)
+            if recordado is not None:
+                return self._decir(recordado)
+            if self._es_del_mundo(texto):
+                respuesta = self.charla.no_lo_se(texto)
+                self.ultimo_fallo = (texto, list(respuesta.lineas))
+                self._decir(respuesta)
+            else:
+                self.ultimo_fallo = (texto, ["No he entendido la pregunta."])
+                self.error("No he entendido la pregunta.")
+                self.nota(
+                    "Sé contestar cuentas y preguntas sobre lo que has guardado: ¿cuánto es 12 por 12?, ¿x es par?, "
+                    "¿cuántos elementos tiene lista? Y te digo cómo se dice algo: cómo ordeno una lista"
+                )
+            return 1
+        if texto:
+            self.ultimo_fallo = (texto, lineas)
+        if una_linea and (self._proponer_correccion(error, texto) or self._preguntar_lo_que_falta(texto)):
+            return 1
+        for linea in lineas:
             self.error(linea)
         self.nota("Escribe «ayuda» para ver lo que sé hacer, o pregúntame: cómo ordeno una lista")
+        return 1
+
+    def _proponer_correccion(self, error: ErrorEspanol, texto: str) -> bool:
+        """«mustra hola»: si con una palabra parecida se entiende, se pregunta si era eso."""
+        palabras = texto.split()
+        if not error.sugerencias or not palabras:
+            return False
+        resto = " ".join(palabras[1:])
+        encontrada = self._la_mejor([("%s %s" % (sugerencia, resto)).strip() for sugerencia in error.sugerencias])
+        if encontrada is None:
+            return False
+        frase = encontrada[0]
+        self.error("No entiendo «%s»." % palabras[0])
+        self.escribir("¿Querías decir «%s»?" % self.c.cian(frase))
+        if self.conversa:
+            self.nota("(Contesta «sí» y lo hago.)")
+
+        def contestar(respuesta: str) -> Optional[int]:
+            dicho = llano(respuesta)
+            if dicho in _SI:
+                return self.hacer(frase)
+            if dicho in _NO:
+                self.escribir("Vale, no hago nada. Dímelo de otra manera.")
+                return 0
+            return None  # no ha contestado a la pregunta: es otra cosa
+
+        self._pendiente = contestar
+        return True
+
+    def _ejemplos_de(self, verbo: str, frase: str = "", cuantos: int = 2) -> List[str]:
+        """Frases de ejemplo del diccionario que empiezan por esa orden (primero, las que más se parecen)."""
+        frases: List[str] = []
+        entradas = (self.buscador.buscar(frase, cuantas=8) if len(frase.split()) > 1 else []) + self.buscador.por_palabra(verbo)
+        for entrada in entradas:
+            for ejemplo, _ in entrada.ejemplos:
+                linea = ejemplo.splitlines()[-1].strip()
+                if normalizar(linea).split()[:1] == [verbo] and len(linea.split()) > 1 and linea not in frases:
+                    frases.append(linea)
+                    break
+            if len(frases) >= cuantos:
+                break
+        return frases
+
+    def _preguntar_lo_que_falta(self, texto: str) -> bool:
+        """«suma 3», «borra»: la orden se conoce pero está a medias. Se pregunta lo que falta."""
+        palabras = texto.split()
+        verbo = normalizar(palabras[0]).strip("¿¡") if palabras else ""
+        if not self._es_una_orden(verbo) or len(palabras) > 6:
+            return False
+        frase = texto.strip().rstrip(" .!")
+        self.error("Entiendo «%s», pero a la frase le falta algo." % palabras[0])
+        ejemplos = self._ejemplos_de(verbo, frase)
+        if ejemplos:
+            self.escribir("Por ejemplo: " + "   ·   ".join(self.c.cian(ejemplo) for ejemplo in ejemplos))
+        self.nota(
+            "Dime lo que falta y sigo (o escribe la frase entera)."
+            if self.conversa
+            else "Escribe «ayuda %s» para ver todas las maneras de decirlo." % verbo
+        )
+
+        def completar(respuesta: str) -> Optional[int]:
+            dicho = respuesta.strip().rstrip(" .!")
+            if not dicho or len(dicho.split()) > 6 or es_pregunta(respuesta):
+                return None
+            if llano(dicho) in _NO or llano(dicho) in ("nada", "dejalo", "olvidalo", "da igual"):
+                self.escribir("Vale, lo dejamos.")
+                return 0
+            sola = self._la_mejor([dicho], sin_dudas=True)
+            if sola is not None and sola[1].clases != ["expresion"]:
+                return None  # ha escrito otra orden entera, no lo que faltaba
+            candidatas = ["%s %s" % (frase, dicho)] + ["%s %s %s" % (frase, nexo, dicho) for nexo in ("a", "en", "de", "con")]
+            encontrada = self._la_mejor(candidatas, sin_dudas=True) or self._la_mejor(candidatas[:1])
+            if encontrada is None:
+                return None
+            return self._hacer_entendido(*encontrada)
+
+        self._pendiente = completar
+        return True
+
+    def _es_del_mundo(self, pregunta: str) -> bool:
+        """True si la pregunta habla de cosas que no son del programa (una capital, quién descubrió algo...)."""
+        propias = set()
+        for nombre in self._propias():
+            propias.update(normalizar(nombre).split("_"))
+        palabras = llano(pregunta).split()
+        if propias.intersection(palabras):
+            return False  # habla de algo suyo: es una pregunta sobre su programa
+        for palabra in palabras:
+            if palabra in self.diccionario.palabras or palabra in self.diccionario.claves_sentencia:
+                continue
+            if not palabra.isalpha() or len(palabra) < 3:
+                continue  # números, fechas, una letra suelta...
+            if palabra in ("quien", "quienes", "cuando", "donde", "adonde", "que", "cual", "cuales"):
+                continue
+            return True
+        return False
+
+    # ------------------------------------------------------------------
+    # Ejecutar, y acordarse de lo que ha pasado
+    # ------------------------------------------------------------------
+    def _propias(self) -> Dict[str, Any]:
+        """Lo que la persona tiene guardado (sin «eso», que lo pone la consola, ni los módulos que trae una orden)."""
+        variables = {
+            nombre: valor for nombre, valor in self.python.variables().items() if not isinstance(valor, types.ModuleType)
+        }
+        if self._eso_puesto:
+            variables.pop("eso", None)
+        return variables
+
+    def _foto(self) -> Dict[str, Any]:
+        """Copia de lo guardado: para saber qué cambia una orden y para poder deshacerla."""
+        foto: Dict[str, Any] = {}
+        memo: Dict[int, Any] = {}
+        for nombre, valor in self._propias().items():
+            if not _se_copia(valor) or self._pesadas.get(nombre) == id(valor):
+                foto[nombre] = valor
+                continue
+            anterior = self._copias.get(nombre)
+            if anterior is not None and anterior[0] is valor and _iguales(anterior[1], valor):
+                foto[nombre] = anterior[1]  # no ha cambiado: vale la copia que ya había
+                continue
+            inicio = time.perf_counter()
+            try:
+                copia = copy.deepcopy(valor, memo)
+            except Exception:  # noqa: BLE001 - hay cosas que no se pueden copiar (un archivo abierto...)
+                copia = valor
+            if time.perf_counter() - inicio > 0.2:
+                self._pesadas[nombre] = id(valor)  # demasiado grande para copiarlo en cada orden
+            self._copias[nombre] = (valor, copia)
+            foto[nombre] = copia
+        return foto
+
+    def _correr(self, texto: str, traduccion: Traduccion, callado: bool = False) -> int:
+        """Ejecuta una orden ya traducida y apunta lo que ha pasado. Devuelve 0 si ha ido bien."""
+        ayudas = self.python.ns.get("_es")
+        antes = self._foto()
+        escrito = self.escrito
+        eso_antes: Any = _NADA
+        if self._eso_puesto and "eso" in self.python.ns:
+            eso_antes = self.python.ns["eso"]
+            if _se_copia(eso_antes):
+                try:
+                    eso_antes = copy.deepcopy(eso_antes)
+                except Exception:  # noqa: BLE001
+                    eso_antes = _NADA
+        if ayudas is not None:
+            ayudas.ultimo_ensenado = SIN_ENSENAR
+        self._apartados = []
+        try:
+            bien = self.python.correr(traduccion)
+        finally:
+            fallos, self._apartados = self._apartados, None
+        despues = self._propias()
+        nuevos = [n for n in despues if n not in antes]
+        borrados = [n for n in antes if n not in despues]
+        cambiados = [n for n in despues if n in antes and not _iguales(antes[n], despues[n])]
+        fuera = bool(_RE_FUERA.search(traduccion.codigo))
+        if nuevos or borrados or cambiados:
+            self._deshacer.append((texto, antes, fuera))
+        elif fuera and self.escrito == escrito and bien:
+            self._deshacer.append((texto, None, True))
+        del self._deshacer[:-_MAX_DESHACER]
+        if not bien:
+            if traduccion.desconocidas and "no existe todavía" not in " ".join(fallos):
+                # Lo que no se conoce se toma como texto: si ha fallado, puede que sea por eso.
+                palabras = list(dict.fromkeys(traduccion.desconocidas))[:4]
+                fallos.append(
+                    "(No conozco %s: lo he tomado como un texto. Si es un nombre tuyo, créalo antes: %s vale ...)"
+                    % (" ni ".join("«%s»" % palabra for palabra in palabras), palabras[0])
+                )
+            if not callado:
+                for linea in fallos:
+                    self.error(linea)
+            self.ultimo_fallo = (texto, fallos)
+            return 1
+        self.ultimo_fallo = None
+        self.ultima_orden = texto
+        self.hechas.append(texto)
+        cambios = bool(nuevos or cambiados or borrados)
+        if eso_antes is not _NADA and not cambios and self.escrito == escrito and ayudas is not None and not callado:
+            eso_ahora = self.python.ns.get("eso", _NADA)
+            if eso_ahora is not _NADA and not _iguales(eso_antes, eso_ahora):
+                ayudas.imprimir(eso_ahora)  # «súmale 2» a lo último que salió: se enseña cómo queda
+        ensenado = ayudas.ultimo_ensenado if ayudas is not None else SIN_ENSENAR
+        self._apuntar_tema(texto, ensenado, despues, nuevos + cambiados)
+        if self.conversa and not callado and self.escrito == escrito:
+            self.nota(self._hecho(antes, despues, nuevos, cambiados, borrados))
+        return 0
+
+    def _apuntar_tema(self, texto: str, ensenado: Any, despues: Dict[str, Any], tocadas: List[str]) -> None:
+        """Se queda con de qué se ha hablado: lo último que salió («eso») y la variable de la que se trata."""
+        datos = [n for n in tocadas if _es_dato(despues[n])]
+        if ensenado is not SIN_ENSENAR:
+            self.eso = ensenado
+            self._eso_reciente = True
+        if len(datos) == 1:
+            self.tema = datos[0]
+            if ensenado is SIN_ENSENAR:
+                self.eso = despues[datos[0]]
+                self._eso_reciente = False
+            return
+        dicho = " %s " % llano(texto)
+        nombradas = [
+            (dicho.rfind(" %s " % _nombre_visible(normalizar(nombre))), nombre)
+            for nombre, valor in despues.items()
+            if _es_dato(valor)
+        ]
+        nombradas = [par for par in nombradas if par[0] >= 0]
+        if nombradas:
+            self.tema = max(nombradas)[1]
+
+    def _texto_de(self, valor: Any, largo: int = 70) -> str:
+        """Un valor como se le enseña a una persona, en una línea y sin pasarse de largo."""
+        if isinstance(valor, type):
+            return "(una clase)"
+        if isinstance(valor, types.ModuleType):
+            return "(un módulo)"
+        if callable(valor):
+            return "(una función)"
+        ayudas = self.python.ns.get("_es")
+        try:
+            texto = ayudas.texto(valor) if ayudas is not None else str(valor)
+        except Exception:  # noqa: BLE001 - un objeto raro no debe romper la lista
+            texto = "(un objeto)"
+        texto = " ".join(texto.split())
+        if len(texto) > largo:
+            texto = texto[: largo - 3] + "..."
+        return texto
+
+    def _hecho(
+        self, antes: Dict[str, Any], despues: Dict[str, Any], nuevos: List[str], cambiados: List[str], borrados: List[str]
+    ) -> str:
+        """Lo que se contesta cuando una orden ha ido bien y no ha enseñado nada."""
+        frases: List[str] = []
+
+        def con_valor(nombres: List[str]) -> str:
+            if len(nombres) > 3:
+                return "%s y %d más" % (", ".join(_nombre_visible(n) for n in nombres[:3]), len(nombres) - 3)
+            return _enumerar(
+                ["%s vale %s" % (_nombre_visible(n), self._texto_de(despues[n], 60) or "(un texto vacío)") for n in nombres]
+            )
+
+        funciones = [n for n in nuevos + cambiados if callable(despues[n]) and not isinstance(despues[n], type)]
+        clases = [n for n in nuevos + cambiados if isinstance(despues[n], type)]
+        datos_nuevos = [n for n in nuevos if _es_dato(despues[n])]
+        datos_cambiados = [n for n in cambiados if _es_dato(despues[n])]
+        if funciones:
+            frases.append(
+                "Aprendido: ya sé %s." % _enumerar([_nombre_visible(n) for n in funciones])
+                if len(funciones) > 1
+                else "Aprendido: ya sé hacer «%s»." % _nombre_visible(funciones[0])
+            )
+        if clases:
+            frases.append("Aprendido: ya sé lo que es %s." % _enumerar(["«%s»" % _nombre_visible(n) for n in clases]))
+        if datos_nuevos:
+            frases.append("Guardado: %s." % con_valor(datos_nuevos))
+        if datos_cambiados:
+            frases.append("Ahora %s." % con_valor(datos_cambiados))
+        if borrados:
+            frases.append("Borrado: %s." % _enumerar([_nombre_visible(n) for n in borrados]))
+        return " ".join(frases) if frases else "Hecho."
+
+    # ------------------------------------------------------------------
+    # «eso», «muéstralo», «¿es primo?»: lo que se dice sin nombrar de qué se habla
+    # ------------------------------------------------------------------
+    @contextlib.contextmanager
+    def _con_eso(self, texto: str) -> Any:
+        """Mientras se hace una orden, «eso» es lo último que salió (si la persona no tiene nada llamado así)."""
+        if self.eso is _NADA or self._eso_puesto or "eso" in self.python.ns:
+            yield texto
+            return
+        if '"' not in texto and "«" not in texto and "'" not in texto:
+            texto = self._nombrar_eso(texto)
+        puesto = self.eso
+        self.python.ns["eso"] = puesto
+        self._eso_puesto = True
+        try:
+            yield texto
+        finally:
+            self._eso_puesto = False
+            valor = self.python.ns.pop("eso", puesto)
+            if valor is not puesto:
+                self.eso = valor  # «eso vale 5»: pues eso es 5
+                self._eso_reciente = True
+
+    def _nombrar_eso(self, texto: str) -> str:
+        """«el resultado anterior», «ese número»... → «eso» (si no hay nada suyo que se llame «resultado»)."""
+        patrones = [_RE_LO_ANTERIOR]
+        if not self._es_nombre_propio("resultado"):
+            patrones.append(_RE_EL_RESULTADO)
+        for patron in patrones:
+            sin_tildes = normalizar(texto)  # misma longitud: las posiciones valen para el original
+            trozos: List[str] = []
+            desde = 0
+            for m in patron.finditer(sin_tildes):
+                trozos.append(texto[desde : m.start()] + "eso")
+                desde = m.end()
+            texto = "".join(trozos) + texto[desde:]
+        return texto
+
+    def _temas(self, primero_el_nombre: bool) -> List[str]:
+        """De qué se puede estar hablando: la última variable nombrada y «eso», lo más probable primero."""
+        temas: List[str] = []
+        if self.tema and self.tema in self.python.ns:
+            temas.append(_nombre_visible(self.tema))
+        if self.eso is not _NADA and self._eso_puesto:
+            if self.tema and self.python.ns.get(self.tema) is self.eso:
+                pass  # son lo mismo: basta con el nombre
+            elif self._eso_reciente and not primero_el_nombre:
+                temas.insert(0, "eso")
+            else:
+                temas.append("eso")
+        return temas
+
+    def _con_pronombre(self, texto: str) -> Any:
+        """«muéstralo», «ordénala», «súmale 3»: la misma orden, nombrando aquello de lo que se habla.
+
+        Devuelve ``(frase, traducción)`` si se entiende así, None si la frase
+        no lleva pronombre y ``_NADA`` si lo lleva pero no se sabe de qué se habla.
+        """
+        if "\n" in texto:
+            return None
+        palabras = texto.split()
+        primera = normalizar(palabras[0]).strip("¿¡")
+        if primera in self.diccionario.palabras or self._es_nombre_propio(primera):
+            return None  # una palabra que ya se entiende sola
+        m = _RE_PRONOMBRE.fullmatch(primera)
+        if not m:
+            return None
+        verbos = [v for v in (m.group("verbo") + (m.group("me") or ""), m.group("verbo")) if v in self.diccionario.claves_sentencia]
+        if not verbos:
+            return None
+        return self._con_el_verbo(texto, verbos, m.group("pron")) or self._sin_tema(m.group("pron"))
+
+    def _con_el_verbo(self, texto: str, verbos: List[str], pronombre: str) -> Any:
+        resto = " ".join(texto.split()[1:]).rstrip(" .!")
+        for tema in self._temas(primero_el_nombre=True):
+            candidatas: List[str] = []
+            for verbo in dict.fromkeys(verbos):
+                if pronombre in ("le", "les"):
+                    candidatas += ["%s %s a %s" % (verbo, resto, tema), "%s %s de %s" % (verbo, resto, tema)]
+                    candidatas += ["%s %s en %s" % (verbo, resto, tema), "%s %s %s" % (verbo, tema, resto)]
+                else:
+                    candidatas += ["%s %s %s" % (verbo, tema, resto), "%s %s de %s" % (verbo, resto, tema)]
+            encontrada = self._la_mejor([" ".join(c.split()) for c in candidatas], usa=tema)
+            if encontrada is not None:
+                return encontrada
+        return None
+
+    def _sin_tema(self, pronombre: str) -> Any:
+        if self._temas(primero_el_nombre=True):
+            return None  # se sabe de qué se habla, pero así no se entiende: que lo diga el error de siempre
+        self.escribir("¿A qué te refieres con «%s»? Todavía no hemos hablado de nada." % pronombre)
+        self.nota("Dímelo con su nombre, por ejemplo: muestra total")
+        return _NADA
+
+    def _la_mejor(
+        self, candidatas: List[str], sin_dudas: bool = False, usa: str = ""
+    ) -> Optional[Tuple[str, Traduccion]]:
+        """De varias maneras de decir algo, la que mejor se entiende (None si ninguna se entiende).
+
+        Con ``usa`` solo valen las que trabajan con lo guardado bajo ese
+        nombre: «crea la carpeta lista» no es seguir hablando de «lista».
+        """
+        mejor: Optional[Tuple[str, Traduccion]] = None
+        for frase in dict.fromkeys(candidatas):
+            try:
+                traduccion = self.traducir(frase)
+            except ErrorEspanol:
+                continue
+            if traduccion.pendiente or not traduccion.codigo.strip() or (sin_dudas and traduccion.dudas):
+                continue
+            if usa and not _usa_lo_guardado(traduccion.codigo, usa.replace(" ", "_")):
+                continue
+            if mejor is None or traduccion.dudas < mejor[1].dudas:
+                mejor = (frase, traduccion)
+        return mejor
+
+    def _con_el_tema(self, texto: str) -> Optional[Tuple[str, Traduccion]]:
+        """Lo que no se entiende solo («¿es primo?», «por 2», «el doble») se prueba con aquello de lo que se habla."""
+        if "\n" in texto:
+            return None
+        frase = texto.strip().lstrip("¿¡ ").rstrip("?!. ")
+        pregunta = "?" in texto
+        sin_y = re.sub(r"^(?:y|pero|entonces|pues)\s+", "", frase, flags=re.IGNORECASE)
+        con_y = sin_y != frase
+        if not sin_y:
+            return None
+        primera = normalizar(sin_y.split()[0])
+        m = _RE_PRONOMBRE.fullmatch(primera)
+        if m:  # «súmale 3»: la palabra existe, pero le falta decir a qué
+            verbos = [v for v in (m.group("verbo") + (m.group("me") or ""), m.group("verbo")) if v in self.diccionario.claves_sentencia]
+            if verbos:
+                encontrada = self._con_el_verbo(sin_y, verbos, m.group("pron"))
+                if encontrada is not None:
+                    return encontrada
+        sin_su = re.sub(r"^(?:su|sus)\s+", "", sin_y, flags=re.IGNORECASE)
+        orden = self._es_una_orden(primera) and not pregunta
+        for tema in self._temas(primero_el_nombre=con_y or orden):
+            if orden:  # «añade 5», «suma 3»: una orden a la que le falta decir a qué
+                candidatas = ["%s %s %s" % (sin_y, nexo, tema) for nexo in ("a", "en", "de")]
+                candidatas += ["%s %s" % (sin_y, tema), "%s %s" % (tema, sin_y)]
+            else:  # «por 2», «el doble», «¿es primo?»: una cuenta o una pregunta sin decir de qué
+                candidatas = ["%s %s" % (tema, sin_y), "%s %s" % (sin_y, tema), "%s de %s" % (sin_su, tema)]
+            if pregunta:
+                candidatas = ["¿%s?" % c for c in candidatas]
+            encontrada = self._la_mejor(candidatas, sin_dudas=True, usa=tema)
+            if encontrada is not None:
+                return encontrada
+        return None
+
+    def _es_una_orden(self, palabra: str) -> bool:
+        """True si con esa palabra se manda algo («suma», «borra»), no si solo enlaza («por», «la», «es»)."""
+        return (
+            palabra in self.diccionario.claves_sentencia
+            and palabra not in NO_MANDAN
+            and not self._es_nombre_propio(palabra)
+        )
+
+    def _hacer_entendido(self, frase: str, traduccion: Traduccion) -> int:
+        """Hace lo que se ha entendido al completar la frase, y dice cómo se ha entendido."""
+        if self.conversa:
+            self.nota("(Entiendo: %s)" % frase)
+        cosas = peligros(traduccion.codigo)
+        if cosas and not self.confirmar(cosas, frase):
+            return 1
+        return self._correr(frase, traduccion)
+
+    # ------------------------------------------------------------------
+    # Repetir, deshacer y «¿por qué?»
+    # ------------------------------------------------------------------
+    def repetir(self) -> int:
+        """«otra vez»: vuelve a hacer la última orden que salió bien."""
+        if not self.ultima_orden:
+            self.escribir("Todavía no hay nada que repetir. Dime qué hago, por ejemplo: " + self.c.cian("tira un dado"))
+            return 1
+        if self.conversa:
+            self.nota("(Repito: %s)" % _primera_linea(self.ultima_orden))
+        return self.hacer(self.ultima_orden)
+
+    def deshacer(self) -> int:
+        """«deshaz»: lo guardado vuelve a estar como antes de la última orden que lo cambió."""
+        if not self._deshacer:
+            self.escribir("No hay nada que deshacer: todavía no has cambiado nada.")
+            return 1
+        orden, foto, fuera = self._deshacer.pop()
+        if foto is None:
+            self._deshacer.append((orden, foto, fuera))
+            self.escribir("Lo último fue «%s», y eso no lo puedo deshacer:" % _primera_linea(orden))
+            self.escribir("lo que se hace con archivos, carpetas o internet queda hecho.")
+            return 1
+        ns = self.python.ns
+        for nombre in list(self._propias()):
+            if nombre not in foto:
+                del ns[nombre]
+        memo: Dict[int, Any] = {}
+        for nombre, valor in foto.items():
+            if _se_copia(valor):
+                try:
+                    valor = copy.deepcopy(valor, memo)  # la foto se queda intacta, por si hay que volver a ella
+                except Exception:  # noqa: BLE001
+                    pass
+            ns[nombre] = valor
+        self.python.traductor.ns = ns
+        self._copias.clear()
+        if self.hechas and self.hechas[-1] == orden:
+            self.hechas.pop()
+        self.ultimo_fallo = None
+        self.escribir("Deshecho: «%s». Lo que tenías guardado vuelve a estar como antes." % _primera_linea(orden))
+        if fuera:
+            self.nota("(Lo que esa orden hiciera con archivos, carpetas o internet no se puede deshacer.)")
+        return 0
+
+    def por_que(self) -> int:
+        """«¿por qué?»: explica el último fallo y dice qué se puede hacer."""
+        if self.ultimo_fallo is None:
+            if self.ultima_orden:
+                self.escribir("No ha fallado nada: lo último («%s») salió bien." % _primera_linea(self.ultima_orden))
+            else:
+                self.escribir("No ha fallado nada: todavía no hemos hecho nada. Dime qué quieres que haga.")
+            return 0
+        texto, lineas = self.ultimo_fallo
+        self.escribir("Dijiste: " + self.c.cian(_primera_linea(texto)))
+        for linea in lineas:
+            self.error(linea)
+        mensaje = llano(" ".join(lineas))
+        for clave, consejo in _CONSEJOS:
+            if clave in mensaje:
+                self.escribir(consejo)
+                break
+        else:
+            self.escribir("Eso es todo lo que sé del fallo. Prueba a decirlo de otra manera, o pregúntame «cómo ...».")
+        return 0
 
     def ejecutar_programa(self, texto: str) -> int:
         """Ejecuta un programa entero (varias líneas) en la sesión de la consola."""
@@ -398,30 +1208,13 @@ class Consola:
 
     def variables(self) -> int:
         """Lo que hay guardado: cada nombre con lo que vale."""
-        datos = {
-            nombre: valor
-            for nombre, valor in self.python.variables().items()
-            if not isinstance(valor, types.ModuleType)
-        }
+        datos = {_nombre_visible(nombre): valor for nombre, valor in self._propias().items()}
         if not datos:
             self.escribir("Todavía no has guardado nada. Prueba: " + self.c.cian("edad vale 20"))
             return 0
-        ayudas = self.python.ns.get("_es")
         ancho = min(max(len(nombre) for nombre in datos), 24)
         for nombre, valor in datos.items():
-            if isinstance(valor, type):
-                texto = "(una clase)"
-            elif callable(valor):
-                texto = "(una función)"
-            else:
-                try:
-                    texto = ayudas.texto(valor) if ayudas is not None else str(valor)
-                except Exception:  # noqa: BLE001 - un objeto raro no debe romper la lista
-                    texto = "(un objeto)"
-                texto = " ".join(texto.split())
-                if len(texto) > 70:
-                    texto = texto[:67] + "..."
-            self.escribir("  %s  %s" % (self.c.cian(nombre.ljust(ancho)), texto))
+            self.escribir("  %s  %s" % (self.c.cian(nombre.ljust(ancho)), self._texto_de(valor)))
         return 0
 
     # ------------------------------------------------------------------
@@ -501,7 +1294,7 @@ class Consola:
     # ------------------------------------------------------------------
     def _palabras_para_completar(self) -> List[str]:
         if self._palabras_inicio is None:
-            palabras = {"ayuda", "tutorial", "historial", "variables", "salir", "cómo"}
+            palabras = {"ayuda", "tutorial", "historial", "variables", "salir", "cómo", "repite", "deshaz", "recuerda"}
             palabras.update(p for p in self.diccionario.claves_sentencia if p.isalpha() and len(p) > 1)
             self._palabras_inicio = sorted(palabras)
         return self._palabras_inicio
@@ -590,6 +1383,7 @@ class Consola:
         self.interactivo = inyectada or sys.stdin.isatty()
         if not self.interactivo:
             return self._programa_por_la_entrada()
+        self.conversa = True  # se está hablando con ella: contesta siempre algo
         if not inyectada:
             self.configurar_readline()
         if banner:
@@ -612,7 +1406,8 @@ class Consola:
                     self.escribir("")
         finally:
             self.guardar_historial()
-        self.escribir(self.c.verde("¡Hasta luego!"))
+        nombre = self._charla.memoria.nombre if self._charla is not None else ""
+        self.escribir(self.c.verde("¡Hasta luego, %s!" % nombre if nombre else "¡Hasta luego!"))
         return self.ultimo_codigo
 
     def _programa_por_la_entrada(self) -> int:

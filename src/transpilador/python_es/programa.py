@@ -108,6 +108,16 @@ class Traduccion:
     nombres: Dict[str, Optional[str]] = field(default_factory=dict)
     #: Lo que se sabe de sus clases y métodos (para entender «rex ladra» en quien lo importe).
     metodos: Dict[str, str] = field(default_factory=dict)
+    #: Cuánto se ha dudado al leerlo (palabras que no se conocen, lecturas
+    #: forzadas...): 0 si se ha entendido del todo. Sirve para elegir entre
+    #: dos maneras de decir lo mismo, nunca se le enseña a nadie.
+    dudas: int = 0
+    #: Las clases de órdenes que tiene («asignacion», «expresion»...), en orden.
+    clases: List[str] = field(default_factory=list)
+    #: True si alguna de sus órdenes se dijo como una pregunta.
+    pregunta: bool = False
+    #: Palabras que no se conocen y se han tomado como texto («muestra hola»: hola).
+    desconocidas: List[str] = field(default_factory=list)
 
     def linea_espanol(self, linea_python: int) -> int:
         return self.origen.get(linea_python, 0)
@@ -180,6 +190,14 @@ def sin_avisos() -> Iterator[None]:
         yield
 
 
+#: Palabras con las que empiezan frases del diccionario pero que no mandan nada (enlazan, preguntan...).
+NO_MANDAN = frozenset(
+    """a al de del el la los las lo un una unos unas en con por para sin sobre entre desde hasta como cuando donde
+    que cual cuales cuanto cuanta cuantos cuantas quien es son esta estan era hay tiene tienen si no y o mas menos
+    mi mis tu tus su sus se cada todo toda todos todas mientras""".split()
+)
+
+
 class Traductor:
     """Traduce programas en español telegráfico a Python.
 
@@ -225,6 +243,11 @@ class _Estado:
         #: True si lo último que se ha puesto es un decorador: tiene que
         #: venir la función (o la clase) a la que se le pone.
         self.decorador = False
+        #: Lo que se ha dudado al leer, las clases de las órdenes y si alguna era una pregunta.
+        self.dudas = 0
+        self.clases: List[str] = []
+        self.pregunta = False
+        self.desconocidas: List[str] = []
 
     # ------------------------------------------------------------------
     # Bucle principal
@@ -258,7 +281,11 @@ class _Estado:
         continuables = frozenset(b.tipo for b in candidatos)
         sim = self.pila[-1].sim if self.pila else self.sim_modulo
         analisis = self.analizar(contenido, numero, sim, continuables)
+        self.dudas += analisis.penalizacion
         for sentencia in analisis.lista:
+            self.clases.append(sentencia.clase)
+            self.pregunta = self.pregunta or sentencia.pregunta
+            self.desconocidas.extend(sentencia.todas_desconocidas())
             self._poner(sentencia, numero, sangria, cerrado_ahora is not None)
             cerrado_ahora = None
 
@@ -691,7 +718,14 @@ class _Estado:
         if primera is not None:
             if primera.clave in self.dic.claves_continuacion and primera.clave not in self.dic.claves_sentencia:
                 return ErrorEspanol("«%s» tiene que ir después de un bloque que lo admita." % primera.original)
-            opciones = sorted(self.dic.claves_sentencia | set(sim.nombres_variables()))
+            if primera.clave in self.dic.claves_sentencia and primera.clave not in NO_MANDAN:
+                # La orden se conoce: lo que no se entiende es lo que le sigue (o le falta).
+                pista = "Conozco «%s», pero no dicho así. Para ver cómo se usa: ayuda %s" % (
+                    primera.original.lower(),
+                    primera.original.lower(),
+                )
+                return ErrorEspanol("No entiendo esta frase.", pista=pista)
+            opciones = sorted((self.dic.claves_sentencia | set(sim.nombres_variables())) - {primera.clave})
             sugerencias = sugerir(primera.clave, opciones)
         if not sugerencias:
             pista = "Prueba a empezar con una orden: muestra, guarda, si, repite, para cada, función..."
@@ -716,6 +750,10 @@ class _Estado:
             avisos=list(self.avisos),
             nombres=self.sim_modulo.definidos(),
             metodos=dict(self.sim_modulo.metodos),
+            dudas=self.dudas,
+            clases=list(self.clases),
+            pregunta=self.pregunta,
+            desconocidas=list(self.desconocidas),
         )
 
 

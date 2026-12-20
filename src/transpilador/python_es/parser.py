@@ -76,6 +76,10 @@ _ENLACES_NOMBRE = frozenset("de del la el los las tu tus mi mis su sus".split())
 _LECTURAS_POR_FORMA = 4
 #: Palabras que no pueden ser el nombre de una variable nueva.
 _NO_VARIABLE = frozenset("no si ni sino pero y o e u que cuando como donde nada todo".split())
+#: Verbos con los que se guarda algo: en medio de un nombre nuevo no pintan nada.
+_VERBOS_DE_GUARDAR = frozenset("vale valen valdra valdran valga valgan".split())
+#: Las letras que también son palabras de unir: solas sí pueden ser un nombre («y vale 3»).
+_LETRAS_QUE_UNEN = frozenset("yoeu")
 #: Palabras que tampoco pueden ir en el nombre de una función.
 _NO_EN_FUNCION = frozenset(
     "no si ni sino pero cuando como donde mientras fin funcion clase metodo llamada llamado recibe usando segun".split()
@@ -83,6 +87,9 @@ _NO_EN_FUNCION = frozenset(
 #: Palabras de pregunta: nunca forman parte del nombre de una variable nueva.
 PREGUNTAS = frozenset("cuanto cuanta cuantos cuantas que como donde cual cuales quien quienes cuando".split())
 #: Las que solo sirven para preguntar: nadie llama así a una variable.
+#: «mi nombre», «tu edad»: delante de algo guardado no añaden nada.
+_POSESIVOS = frozenset("mi mis tu tus nuestro nuestra nuestros nuestras".split())
+
 _SOLO_PREGUNTAN = frozenset("cuanto cuanta cuantos cuantas cual cuales".split())
 _ABREN = "([{"
 #: Contracciones: «del» vale por «de» y «al» por «a».
@@ -693,6 +700,11 @@ class Parser:
         if clave in RELLENO and pos + 1 < limite:
             for r in self._nuds(pos + 1, limite):
                 yield r[0].con(inicio=pos), r[1]
+        if clave in _POSESIVOS and pos + 1 < limite and t.tipo == PALABRA:
+            # «muestra mi nombre», «el doble de tu edad»: es lo guardado en «nombre», en «edad».
+            for r in self._nuds(pos + 1, limite):
+                if r[0].nombre_simple and r[0].codigo == r[0].nombre_simple and not r[0].desconocidas:
+                    yield r[0].con(inicio=pos), r[1]
         numero = leer_numero(self.t, pos, limite)
         if numero is not None:
             yield literal(numero[0], inicio=pos, fin=numero[1]), numero[1]
@@ -726,6 +738,9 @@ class Parser:
             ):
                 # «si lista está vacía» sin variable «lista»: puede ser una
                 # variable que aún no existe (lo decide la comparación).
+                yield self._desconocida(pos, pos + 1).con(dudoso=True), pos + 1
+            elif clave in _LETRAS_QUE_UNEN and self._sigue_comparacion(pos + 1):
+                # «y es mayor que 3» sin variable «y»: es la letra, que aún no existe.
                 yield self._desconocida(pos, pos + 1).con(dudoso=True), pos + 1
             elif clave not in PALABRAS_FUNCION and not keyword.iskeyword(t.original) and self._de_variable(pos + 1, limite):
                 # «el nombre de perro»: el dato de un objeto o diccionario,
@@ -1065,6 +1080,10 @@ class Parser:
             return self._metodo(izq, pos, limite)
         return None
 
+    def como_variable(self, n: Nodo) -> Optional[Nodo]:
+        """Para el diccionario: la palabra suelta que no se conoce, leída como el nombre de algo guardado."""
+        return self._como_variable(n)
+
     def _como_variable(self, n: Nodo) -> Optional[Nodo]:
         """«si edad mayor que 18» sin «edad»: es una variable, no el texto «edad».
 
@@ -1074,15 +1093,18 @@ class Parser:
         if not n.es_literal or len(n.desconocidas) != 1 or n.fin - n.inicio != 1:
             return None
         t = self.t[n.inicio]
-        if t.tipo != PALABRA or t.clave in PALABRAS_FUNCION or t.clave in _NO_VARIABLE or t.clave in PREGUNTAS:
+        if t.tipo != PALABRA or t.clave in PREGUNTAS:
             return None
-        if (
-            t.clave in VERBOS_MOSTRAR
-            or t.clave in self.dic.claves_sentencia
-            or t.clave in self.dic.claves_continuacion
-            or t.clave in self.dic.claves_bloque
-        ):
-            return None  # «muestra», «pon», «si»...: son órdenes, no variables
+        if t.clave not in _LETRAS_QUE_UNEN:  # «y es mayor que 3»: ahí «y» es la letra, aunque aún no exista
+            if t.clave in PALABRAS_FUNCION or t.clave in _NO_VARIABLE:
+                return None
+            if (
+                t.clave in VERBOS_MOSTRAR
+                or t.clave in self.dic.claves_sentencia
+                or t.clave in self.dic.claves_continuacion
+                or t.clave in self.dic.claves_bloque
+            ):
+                return None  # «muestra», «pon», «si»...: son órdenes, no variables
         if t.original[:1].isupper():
             return None  # «Ana», «Madrid»: un nombre propio es un texto
         real = self.sim.nombre_nuevo(t.original)
@@ -1868,10 +1890,13 @@ class Parser:
             self.t[j - 2].tipo == NUMERO or self.sim.buscar(self.t[j - 2].original) is not None
         ):
             return None  # «suma 1 a contador 5 veces»: ahí se dice cuántas veces, no un nombre
+        if any(normalizar(x) in _VERBOS_DE_GUARDAR for x in palabras[1:]):
+            return None  # «x vale 1 y z vale 2»: son dos órdenes, no una variable «x vale 1»
         crudo = "_".join(palabras)
-        # «x e y valen 1 y 2», «intercambia x e y»: tras «e» o una coma, «y» es la letra.
-        letra_y = crudo == "y" and i > 0 and self._clave(i - 1) in (",", "e")
-        if keyword.iskeyword(crudo) or (normalizar(crudo) in _NO_VARIABLE and not letra_y):
+        # «y vale 3», «guarda 5 en y», «x e y valen 1 y 2»: cuando es todo lo que
+        # se nombra, «y» (o «o», «e», «u») es la letra, no la palabra que une.
+        letra = j - i == 1 and crudo.lower() in _LETRAS_QUE_UNEN
+        if keyword.iskeyword(crudo) or (normalizar(crudo) in _NO_VARIABLE and not letra):
             return None
         existente = self.sim.buscar(crudo)
         if existente is None and (normalizar(crudo) in _SOLO_PREGUNTAN or crudo.lower() in ("quién", "quiénes")):
@@ -1982,13 +2007,23 @@ class Parser:
                     a = fin
                     cambiado = True
                     break
-            if not cambiado and self._clave(a) in CONECTORES and a + 1 < b and self._empieza_sentencia(a + 1):
+            if (
+                not cambiado
+                and self._clave(a) in CONECTORES
+                and a + 1 < b
+                and self._empieza_sentencia(a + 1)
+                and not self._letra_con_valor(a)
+            ):
                 a += 1
                 cambiado = True
             if not cambiado and self._clave(a) in (",", ";", ".") and a + 1 < b and not self.t[a + 1].pegado:
                 a += 1  # «. muestra hola», pero no «.5»
                 cambiado = True
         return a, b, pregunta
+
+    def _letra_con_valor(self, a: int) -> bool:
+        """True si en ``a`` está la letra «y» (o «e») y se le da un valor: «y es 3», «e = 2»."""
+        return self._clave(a) in ("y", "e") and self._clave(a + 1) in ("es", "son", "=", "sera", "seran", "vale", "valen")
 
     def sentencias(self, inicio: int, fin: int) -> Optional[Analisis]:
         """Todas las órdenes que hay entre ``inicio`` y ``fin`` (o None si no se entiende)."""
