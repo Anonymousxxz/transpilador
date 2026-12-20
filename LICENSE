@@ -1,0 +1,36 @@
+Licencia de uso del transpilador
+
+Copyright (c) 2026 Los autores de transpilador.
+Todos los derechos reservados.
+
+1. Lo que puedes hacer
+
+   Puedes descargar, instalar y usar el transpilador gratis, para lo que
+   quieras: en casa, para aprender, en clase o en el trabajo.
+
+2. Lo que no puedes hacer sin permiso por escrito de los autores
+
+   a) Modificar el código o crear obras derivadas de él.
+   b) Copiarlo, publicarlo, distribuirlo, venderlo o alquilarlo, entero o en
+      parte, modificado o sin modificar, salvo las copias que hagan falta
+      para instalarlo y usarlo.
+   c) Concederle a otra persona una licencia sobre él.
+   d) Quitar o cambiar este aviso.
+
+   Que el repositorio sea público en GitHub permite verlo y hacer un fork
+   dentro de GitHub, como dicen las condiciones de uso de GitHub. Eso no da
+   ningún otro derecho de los que reserva esta licencia.
+
+3. Contribuciones
+
+   El transpilador lo desarrollan y lo mejoran solo sus autores. No se
+   aceptan contribuciones de otras personas (pull requests, parches ni
+   código).
+
+4. Sin garantía
+
+   El transpilador se ofrece «tal cual», sin garantías de ningún tipo,
+   expresas ni implícitas, incluidas las de que sirva para un fin concreto o
+   funcione sin errores. Los autores no responden de ningún daño o pérdida
+   que resulte de usarlo o de no poder usarlo. Revisa lo que pides antes de
+   confirmar las acciones que borran o cambian cosas.
