@@ -154,7 +154,7 @@ PEDIR_Y_ESPERAR = [
     ("pide entero", "entero = _es.pedir('Entero: ')"),
     ("pide teléfono como texto", "telefono = input('Teléfono: ')"),
     ("pide nombre diciendo cómo te llamas", "nombre = _es.pedir('¿Cómo te llamas? ')"),
-    ("pide nombre diciendo escribe aquí", "nombre = _es.pedir('escribe aquí: ')"),
+    ("pide nombre diciendo escribe aquí", "nombre = _es.pedir('Escribe aquí: ')"),
     ("pregunta cómo te llamas y guárdalo en nombre", "nombre = _es.pedir('¿Cómo te llamas? ')"),
     # Una pregunta: lo que contesten se guarda en «respuesta».
     ("pregunta cómo te llamas", "respuesta = _es.pedir('¿Cómo te llamas? ')"),

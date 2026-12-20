@@ -205,22 +205,31 @@ class Ayudas:
     # ------------------------------------------------------------------
     # Pedir datos
     # ------------------------------------------------------------------
-    def _input(self, mensaje: str) -> str:
+    def _input(self, mensaje: Any) -> str:
+        mensaje = "" if mensaje is None else str(mensaje)
         if self._leer is not None:
             return self._leer(mensaje)
         return builtins.input(mensaje)
 
-    def pedir(self, mensaje: str = "") -> Any:
-        """Pide un dato. Si la respuesta es un número, devuelve el número."""
-        return _numero_de_texto(self._input(mensaje))
-
-    def pedir_texto(self, mensaje: str = "") -> str:
+    def _preguntar(self, mensaje: Any) -> str:
+        """Hace la pregunta dejando un hueco para que lo tecleado no vaya pegado a ella."""
+        mensaje = "" if mensaje is None else str(mensaje)
+        if mensaje and not mensaje[-1].isspace():
+            mensaje += " "
         return self._input(mensaje)
 
-    def pedir_numero(self, mensaje: str = "") -> Any:
+    def pedir(self, mensaje: Any = "") -> Any:
+        """Pide un dato. Si la respuesta es un número, devuelve el número."""
+        return _numero_de_texto(self._preguntar(mensaje))
+
+    def pedir_texto(self, mensaje: Any = "") -> str:
+        """Lo que hace ``input``: escribe el mensaje tal cual y devuelve lo tecleado."""
+        return self._input(mensaje)
+
+    def pedir_numero(self, mensaje: Any = "") -> Any:
         """Pide un número y vuelve a preguntar hasta que lo sea."""
         while True:
-            respuesta = _numero_de_texto(self._input(mensaje))
+            respuesta = _numero_de_texto(self._preguntar(mensaje))
             if isinstance(respuesta, (int, float)):
                 return respuesta
             self.imprimir("Eso no es un número. Escribe un número, por favor.")

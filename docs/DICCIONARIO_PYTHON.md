@@ -4,7 +4,7 @@
 
 Cada palabra de Python tiene su forma en español, y casi siempre varias: `range` puede ser «rango», «entre», «de 1 a 10» o «desde 1 hasta 10». Se escribe como un telegrama: frases cortas, sin adornos.
 
-Hay 859 entradas. Para leer las tablas:
+Hay 860 entradas. Para leer las tablas:
 
 - **‹x›** es el sitio de lo tuyo: un número, un texto, una variable...
 - **[palabra]** se puede poner o quitar: «muestra [el] total».
@@ -55,6 +55,7 @@ Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro 
 | `x = valor` | ‹destino› (vale / valen / = / será / serán / pasa a valer / pasa a ser / ahora vale / ahora es / tiene el valor / toma el valor / queda en) ‹valor› | «edad vale 20» · «nombre vale Ana» | Guarda un valor en una variable (la crea si no existe) |
 | `x = valor` | ‹destino› (es / son / es igual a / son iguales a / igual a / iguales a) ‹valor› | «ciudad es Madrid» · «x es 7» | Guarda un valor con «es» (si no es una pregunta como «x es mayor que 5») |
 | `x = valor` | (guarda / guardar / almacena / almacenar / apunta / pon / mete) ‹valor› en ‹destino› | «guarda 5 en puntos» · «guarda 3 en lista» | Guarda un valor en una variable (si es una lista, lo añade al final) |
+| `x = valor` | (guarda / guardar / almacena / almacenar / apunta / anota) en ‹resto› | «guarda en total 5» · «guarda en lista 3» | Guarda un valor diciendo antes dónde: «guarda en total 5» |
 | `x = valor` | (pon / cambia / asigna / establece / fija / deja) ‹destino› (a / como / = / con valor / con el valor) ‹valor›<br>asigna ‹valor› a ‹destino›<br>sea ‹destino› (igual a / =) ‹valor›<br>(inicializa / inicializar / inicia / iniciar / reinicia / reiniciar) ‹destino› (a / en / con / = / con valor / con el valor / con un valor de) ‹valor›<br>(y 1 forma más) | «pon x a 10» · «asigna 3 a vidas» | Cambia el valor de una variable |
 | `x = valor` | (crea / crear / declara / declarar / haz / nueva / define) [una / la] [nueva] variable ‹destino› [(con / = / que valga / igual a / con valor / con el valor / valiendo / que vale) ‹valor›]<br>(crea / crear / declara / declarar) [las] variables ‹destino› [(con / = / que valgan / valiendo / con valor / con el valor) ‹valor›] | «crea una variable puntos con 0» · «crea la variable resultado» | Crea una variable (vacía, o con un valor) |
 | `a, b = b, a` | (intercambia / intercambiar / cambia de sitio) ‹a› (y / e / con / por) ‹b› | «intercambia a y b» | Intercambia los valores de dos variables |
@@ -82,17 +83,17 @@ Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro 
 | `x = -x` | (cambia / cambiar / invierte / invertir / dale la vuelta a) [el] signo (de / a) ‹destino› | «cambia el signo de x» | Cambia el signo de un número (de positivo a negativo y al revés) |
 | `x = not x` | (alterna / alternar / conmuta / conmutar) ‹destino›<br>(invierte / invertir) [el] valor de ‹destino› | «alterna terminado» | Cambia un verdadero por falso y al revés (como un interruptor) |
 | `del x` | (borra / elimina / olvida) la variable ‹destino›<br>(borra / elimina / olvida) [las] variables ‹destino›<br>(olvida / borra / elimina) ‹destino› | «borra la variable x» · «borra las variables a y b» | Borra una variable |
-| `x = input() (número)` | pide… un número [(y lo guardas / y guárdalo / y guarda / y lo guarda) en] ‹destino›<br>pide… ‹destino› como número<br>pide… el número ‹destino›<br>pide… un número (decimal / real / cualquiera / con decimales) [(y lo guardas / y guárdalo / y guarda / y lo guarda / guardando) en] ‹destino›<br>(y 1 forma más) | «pide un número n» · «pide un número decimal» | Pide un número (vuelve a preguntar si no se escribe un número) |
-| `x = int(input()) (número entero)` | pide… un número entero [(y lo guardas / y guárdalo / y guarda / y lo guarda / guardando) en] ‹destino›<br>pide… ‹destino› como número entero<br>pide… el número entero ‹destino›<br>pide… un número entero | «pide un número entero n» · «pide un número entero» | Pide un número sin decimales (vuelve a preguntar si se escribe otra cosa) |
-| `x = input() (texto)` | pide… ‹destino› (como texto / en texto / como palabra / tal cual / sin convertir)<br>pide… ‹destino› como texto (con el mensaje / diciendo / preguntando) ‹mensaje› | «pide teléfono como texto» | Pide un dato y lo guarda como texto, aunque se escriban cifras (un teléfono, un código...) |
-| `x = input('mensaje')` | pide… ‹destino› (con el mensaje / con el texto / diciendo / con la pregunta / preguntando) ‹mensaje›<br>pide… ‹mensaje› (y guárdalo / y lo guardas / y guarda / y lo guarda / y guardarlo / guardando) en ‹destino› | «pide nombre diciendo cómo te llamas» | Pide un dato con una pregunta |
-| `x = input()` | pide… ‹destino› | «pide edad» · «pregunta el nombre» | Pide un dato al usuario (si escribe un número, se guarda como número) |
-| `input('mensaje')` | lo que (escriba / escribe / diga / dice / responda / conteste / teclee / introduzca / ponga) [el usuario / la persona] [(a / tras / después de) ‹mensaje›]<br>(la respuesta a / respuesta a) ‹mensaje› | «nombre vale lo que escriba el usuario» | Lo que el usuario escriba (para guardarlo en una variable) |
-| `_es.pedir_numero('Número: ')` | pide… un número [decimal / real / cualquiera / con decimales] | «n vale pide un número» | Un número que escribe el usuario, dentro de otra orden (vuelve a preguntar si no es un número) |
-| `int(input('Número: '))` | pide… un número entero | «n vale pide un número entero» | Un número sin decimales que escribe el usuario, dentro de otra orden |
+| `x = input() (número)` | pide… un número [del teclado…] [y guárdalo… en] ‹destino›<br>pide… ‹destino› como número<br>pide… el número ‹destino›<br>pide… un número (decimal / real / cualquiera / con decimales) [del teclado…] [y guárdalo… en] ‹destino›<br>(y 7 formas más) | «pide un número n» · «pide un número decimal» | Pide un número (vuelve a preguntar si no se escribe un número) |
+| `x = int(input()) (número entero)` | pide… un número entero [del teclado…] [y guárdalo… en] ‹destino›<br>pide… ‹destino› como número entero<br>pide… el número entero ‹destino›<br>pide… un número entero [del teclado…]<br>(y 5 formas más) | «pide un número entero n» · «pide un número entero» | Pide un número sin decimales (vuelve a preguntar si se escribe otra cosa) |
+| `x = input() (texto)` | pide… ‹destino› (como texto / en texto / como palabra / tal cual / sin convertir)<br>pide… ‹destino› como texto con el mensaje… ‹mensaje›<br>pide… ‹mensaje› y guárdalo… en ‹destino› como texto<br>pide… ‹mensaje› y guárdalo… como texto en ‹destino› | «pide teléfono como texto» | Pide un dato y lo guarda como texto, aunque se escriban cifras (un teléfono, un código...) |
+| `x = input('mensaje')` | pide… ‹destino› con el mensaje… ‹mensaje›<br>pide… ‹mensaje› y guárdalo… en ‹destino› | «pide nombre diciendo cómo te llamas» · «pregunta "¿Cómo te llamas?" y guárdalo en nombre» | Pide un dato con una pregunta |
+| `x = input()` | pide… ‹destino› [del teclado…]<br>(pregunta / preguntar / pregúntale / pregunta al usuario / pregúntale al usuario) por ‹destino› | «pide edad» · «pregunta el nombre» | Pide un dato al usuario (si escribe un número, se guarda como número) |
+| `input('mensaje')` | lo que (escriba / escribe / diga / dice / responda / conteste / teclee / introduzca / ponga) [el usuario / la persona] [(a / tras / después de) ‹mensaje›]<br>(la respuesta a / respuesta a) ‹mensaje›<br>lo que el usuario… (escriba / escribe / diga / dice / responda / conteste / teclee / introduzca / ponga)<br>(un / el / una / la) (texto / dato / valor / palabra / frase) que escriba… [el usuario…] | «nombre vale lo que escriba el usuario» | Lo que el usuario escriba (para guardarlo en una variable) |
+| `_es.pedir_numero('Número: ')` | pide… un número [decimal / real / cualquiera / con decimales] [del teclado…] [con el mensaje… ‹mensaje›]<br>(lee / leer) un número [decimal / real / cualquiera / con decimales] [del teclado…]<br>(un / el) número [decimal / real] que escriba… [el usuario…]<br>(un / el) número (escrito / tecleado / introducido / dado / elegido / indicado / dicho) por el usuario…<br>(y 2 formas más) | «n vale pide un número» · «n vale un número que escriba el usuario» | Un número que escribe el usuario, dentro de otra orden (vuelve a preguntar si no es un número) |
+| `int(input('Número: '))` | pide… un número entero [del teclado…] [con el mensaje… ‹mensaje›]<br>(lee / leer) un número entero [del teclado…]<br>(un / el) número entero que escriba… [el usuario…] | «n vale pide un número entero» | Un número sin decimales que escribe el usuario, dentro de otra orden |
 | `input('Dato: ')` | pide… [su / tu / el / la / los / las] ‹dato› | «edad vale pide la edad» | Lo que escribe el usuario, dentro de otra orden: «edad vale pide la edad» |
-| `input('¿Pregunta? ')` | pide… ‹regla_pregunta› | «nombre vale pregunta cómo te llamas» | Lo que contesta el usuario a una pregunta, dentro de otra orden |
-| `respuesta = input('¿Pregunta? ')` | (pregunta / pregúntale / pregunta al usuario / pregúntale al usuario) ‹mensaje› | «pregunta cómo te llamas» | Hace una pregunta al usuario; lo que conteste se guarda en «respuesta» |
+| `input('¿Pregunta? ')` | pide… ‹regla_pregunta› | «nombre vale pregunta cómo te llamas» · «nombre vale pregunta "¿Cómo te llamas?"» | Lo que contesta el usuario a una pregunta, dentro de otra orden |
+| `respuesta = input('¿Pregunta? ')` | (pregunta / pregúntale / pregunta al usuario / pregúntale al usuario) ‹mensaje›<br>(pide / pídele / solicita / pide al usuario / pídele al usuario) ‹mensaje› | «pregunta cómo te llamas» · «pregunta "¿Cómo te llamas?"» | Hace una pregunta al usuario; lo que conteste se guarda en «respuesta» |
 | `input()` | (espera / esperar / aguarda / aguardar) a que [el usuario / la persona / alguien] pulse… enter…<br>(espera / esperar / aguarda / pausa / pausar / para / haz una pausa) hasta que [el usuario / la persona / alguien] pulse… enter…<br>(espera / esperar / aguarda) (una tecla / a una tecla / a enter / al enter / el enter / un enter / a intro / al intro)<br>(pulsa / pulse / presiona) enter… para (seguir / continuar)<br>(y 1 forma más) | «espera a que pulse enter» · «pausa hasta que pulse una tecla» | Espera a que se pulse Enter para seguir |
 | `if` | si ‹cond›<br>cuando ‹cond›<br>en caso de que ‹cond›<br>solo si ‹cond›<br>(y 5 formas más) | «si edad mayor que 18» · «si x es 5 entonces muestra hola» | Hace algo solo si se cumple una condición |
 | `if __name__ == '__main__'` | si (es / este es / estamos en / esta en / se ejecuta como / se arranca como) [el] programa principal<br>si se (ejecuta / arranca / lanza / abre) (directamente / este archivo / el archivo) | «si es el programa principal muestra hola» | Lo de dentro solo se hace si se ejecuta este archivo directamente (no si otro lo usa) |
@@ -1101,7 +1102,7 @@ Donde una forma pone «palabra…», vale cualquiera de estas:
 | más repetidos… | más repetidos, más repetidas, más frecuentes, más comunes, que más se repiten, que más salen, que más aparecen, que más veces salen, que más veces aparecen |
 | tira… | tira, lanza, tirar, lanzar, echa, echar, arroja, arrojar |
 | muestra… | muestra, muéstrame, mostrar, imprime, imprimir, escribe, escribir, di, dime, decir, enseña, enséñame, enseñar, saca por pantalla, pon en pantalla, pinta, visualiza, printea, muestre, imprima, escriba |
-| pide… | pide, pedir, pídele, pregunta, preguntar, pregúntale, lee, leer, solicita, solicitar, pide al usuario, pregunta al usuario, pide que escriba, pide que introduzca |
+| pide… | pide, pedir, pídele, pregunta, preguntar, pregúntale, lee, leer, solicita, solicitar, pide al usuario, pregunta al usuario, pide que escriba, pide que introduzca, pide por teclado, pide por pantalla, pide por consola, lee del teclado, lee por teclado, lee de teclado, lee desde el teclado, lee por consola, pide al usuario por teclado |
 | quita… | quita, quitar, elimina, eliminar, borra, borrar, saca, sacar, suprime, suprimir, quítale, bórrale |
 | rompe… | rompe, romper, rompe el bucle, para, parar, para el bucle, sal del bucle, salir del bucle, termina el bucle, detente, detener, corta, corta el bucle, deja de repetir, basta, break |
 | a la vez… | a la vez, juntos, juntas, en paralelo, al mismo tiempo, emparejados, emparejadas, por parejas, de dos en dos a la vez |
@@ -1109,14 +1110,18 @@ Donde una forma pone «palabra…», vale cualquiera de estas:
 | cuenta… | cuenta, contar, cuenta de nuevo |
 | salta a la siguiente vuelta… | salta a la siguiente vuelta, salta al siguiente, salta a la proxima, salta al siguiente elemento, pasa al siguiente, pasa a la proxima, pasa al siguiente elemento, pasa a la proxima vuelta, sigue con el siguiente, sigue con la siguiente, ve al siguiente, ve a la siguiente, vete al siguiente, vuelve al principio del bucle, vuelve al inicio del bucle, saltate este, saltate esta vuelta, saltate este elemento, salta este, salta este elemento |
 | cuenta atrás… | cuenta atrás, cuenta hacia atrás, cuenta para atrás, cuenta regresiva, cuenta descendente, cuenta al revés, contar hacia atrás, contar atrás, haz una cuenta atrás |
+| con el mensaje… | con el mensaje, con el texto, diciendo, con la pregunta, preguntando, con |
 | distinto… | distinto, distinta, distintos, distintas, diferente, diferentes |
+| el usuario… | el usuario, la persona, el jugador, la jugadora, quien juega, alguien |
 | elementos… | elementos, algo, cosas, datos, valores, números, palabras, letras |
 | llegue a… | llegue a, lleguen a, llega a, llegan a, alcance, alcancen, alcanza, alcanzan |
 | mayor… | mayor, mayores, más grande, más grandes, superior, superiores, más alto, más alta, más altos, más altas |
 | menor… | menor, menores, más pequeño, más pequena, más pequenos, más pequenas, inferior, inferiores, más bajo, más baja, más bajos, más bajas |
 | pide… | pide, pídele, pregunta, pregúntale, solicita, pide al usuario, pregunta al usuario, pídele al usuario |
+| del teclado… | del teclado, por teclado, por el teclado, desde el teclado, desde teclado, de teclado, con el teclado, por consola, por la consola, desde la consola, de la consola, por pantalla |
 | produce… | produce, producir, entrega, entregar, cede, ceder, ve dando, va dando, yield |
 | pulse… | pulse, pulses, presione, presiones, toque, toques, apriete, aprietes, teclee, le de a, le des a, le den a, den a, de a, des a |
+| que escriba… | que escriba, que escribe, que diga, que dice, que responda, que conteste, que teclee, que introduzca, que ponga, que elija, que indique, que meta, que de |
 | queden… | queden, quede, haya, siga habiendo, sigan quedando, siga quedando |
 | vuelve a lanzar… | vuelve a lanzar, volver a lanzar, relanza, relanzar, lanza de nuevo, lanza otra vez, vuelve a provocar, deja pasar, deja seguir, propaga, propagar |
 | deten el bucle… | deten el bucle, detener el bucle, interrumpe el bucle, interrumpir el bucle, acaba el bucle, sal de la repetición, sal del recorrido, para de repetir, deja de recorrer, corta la repetición, deja el bucle, abandona el bucle |
@@ -1124,6 +1129,7 @@ Donde una forma pone «palabra…», vale cualquiera de estas:
 | supere… | supere, superen, sobrepase, sobrepasen, rebase, rebasen, supera, superan, sobrepasa, sobrepasan, rebasa, rebasan |
 | enter… | enter, intro, una tecla, cualquier tecla, alguna tecla, la tecla enter, la tecla intro |
 | vacío… | vacío, vacía, vacíos, vacías |
+| y guárdalo… | y guárdalo, y guardala, y guardalos, y guardalas, y lo guardas, y la guardas, y los guardas, y las guardas, y guarda, y lo guarda, y la guarda, y guardarlo, y guardarla, guardando, guardandolo, guardandola, y metelo, y lo metes, y ponlo, y lo pones, y apuntalo, y lo apuntas |
 | si no… | si no, sino, en otro caso, de lo contrario, en caso contrario, si no es así, y si no, o si no, si no se cumple, en cualquier otro caso, en los demás casos, si tampoco, else |
 | aumenta… | aumenta, aumentan, sube, suben, crece, crecen, se incrementa, se incrementan, incrementa, incrementan, se aumenta, se aumentan |
 | del final… | del final, al final, de detrás, detrás, por detrás, de la derecha, a la derecha, finales, final, de después |

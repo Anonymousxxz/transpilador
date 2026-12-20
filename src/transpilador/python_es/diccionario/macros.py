@@ -17,6 +17,8 @@ MACROS = {
     "pedir": [
         "pide", "pedir", "pidele", "pregunta", "preguntar", "preguntale", "lee", "leer", "solicita",
         "solicitar", "pide al usuario", "pregunta al usuario", "pide que escriba", "pide que introduzca",
+        "pide por teclado", "pide por pantalla", "pide por consola", "lee del teclado", "lee por teclado",
+        "lee de teclado", "lee desde el teclado", "lee por consola", "pide al usuario por teclado",
     ],
     "devolver": [
         "devuelve", "devolver", "retorna", "retornar", "regresa", "regresar", "responde", "da como resultado",

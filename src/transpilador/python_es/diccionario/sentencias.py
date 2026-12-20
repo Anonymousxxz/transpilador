@@ -11,7 +11,7 @@ from ...normalizar import normalizar
 from .. import modulos_es
 from ..errores import ErrorEspanol
 from ..formas import RELLENO, definir_macros_py
-from ..lexico import PALABRA, nombre_python
+from ..lexico import PALABRA, TEXTO, nombre_python
 from ..nodos import Destino, Nodo, Resultado, literal
 from . import COMPARACION, Entrada
 from . import macros  # noqa: F401  (define los sinónimos <mostrar>, <pedir>...)
@@ -80,6 +80,26 @@ definir_macros_py(
             "pide", "pidele", "pregunta", "preguntale", "solicita", "pide al usuario", "pregunta al usuario",
             "pidele al usuario",
         ],
+        # «pregunta cómo te llamas y guárdalo en nombre»
+        "sentencias_y_guardalo": [
+            "y guardalo", "y guardala", "y guardalos", "y guardalas", "y lo guardas", "y la guardas",
+            "y los guardas", "y las guardas", "y guarda", "y lo guarda", "y la guarda", "y guardarlo",
+            "y guardarla", "guardando", "guardandolo", "guardandola", "y metelo", "y lo metes", "y ponlo",
+            "y lo pones", "y apuntalo", "y lo apuntas",
+        ],
+        # «pide edad diciendo cuántos años tienes» (tras un «con» a secas, la pregunta va entre comillas)
+        "sentencias_diciendo": ["con el mensaje", "con el texto", "diciendo", "con la pregunta", "preguntando", "con"],
+        # «lee un número del teclado»: por dónde se pide no cambia lo que se pide
+        "sentencias_por_teclado": [
+            "del teclado", "por teclado", "por el teclado", "desde el teclado", "desde teclado", "de teclado",
+            "con el teclado", "por consola", "por la consola", "desde la consola", "de la consola", "por pantalla",
+        ],
+        # «un número que escriba el usuario»
+        "sentencias_que_escriba": [
+            "que escriba", "que escribe", "que diga", "que dice", "que responda", "que conteste", "que teclee",
+            "que introduzca", "que ponga", "que elija", "que indique", "que meta", "que de",
+        ],
+        "sentencias_el_usuario": ["el usuario", "la persona", "el jugador", "la jugadora", "quien juega", "alguien"],
         # Más maneras de salir del bucle o de pasar a la siguiente vuelta
         "sentencias_romper": [
             "deten el bucle", "detener el bucle", "interrumpe el bucle", "interrumpir el bucle", "acaba el bucle",
@@ -422,6 +442,43 @@ def _guardar_en(v: Valores, p: Any) -> Resultado:
     return _asignar(v, p)
 
 
+#: «guarda en el archivo...», «guarda en pantalla...»: eso no es guardar en una variable.
+_NO_SON_VARIABLES = {"archivo", "fichero", "documento", "carpeta", "pantalla", "consola"}
+
+
+def _guardar_en_destino(v: Valores, p: Any) -> Optional[Resultado]:
+    """«guarda en total 5»: primero se dice dónde y luego qué.
+
+    Dónde acaba el nombre y dónde empieza el valor no lo marca ninguna
+    palabra: se prueba primero con el nombre más corto y se elige el primer
+    corte en el que el valor se entiende entero.
+    """
+    resto: Nodo = v.pop("resto")
+    inicio, fin = resto.inicio, resto.fin
+    de_reserva = None
+    for corte in range(inicio + 1, fin):
+        if "." in (p.t[corte].clave, p.t[corte - 1].clave):
+            continue  # «notas.txt»: el nombre de un archivo
+        destino = p._hueco("destino", inicio, corte)
+        if destino is None:
+            continue
+        dicho = normalizar(destino.texto or destino.codigo).replace("_", " ").split()
+        if destino.nuevos and (set(dicho) & _NO_SON_VARIABLES or p.t[corte - 1].clave in RELLENO):
+            continue
+        valor = p._hueco("valor", corte, fin)
+        if valor is None:
+            continue
+        if not valor.desconocidas and not valor.dudoso:
+            de_reserva = (destino, valor)
+            break
+        if de_reserva is None and (not destino.nuevos or len(dicho) == 1):
+            de_reserva = (destino, valor)  # «guarda en nombre Ana»: el valor es un texto sin comillas
+    if de_reserva is None:
+        return None
+    v["destino"], v["valor"] = de_reserva
+    return _guardar_en(v, p)
+
+
 def _crear_variable(v: Valores, p: Any) -> Resultado:
     destino: Destino = v["destino"]
     valor = v.get("valor")
@@ -555,6 +612,8 @@ def _mensaje(nodo: Nodo, p: Any) -> str:
         if pregunta is not None:
             return repr(pregunta)  # «diciendo cómo te llamas» → «¿Cómo te llamas? »
         texto = nodo.valor
+        if texto and nodo.fin > nodo.inicio and not _es_un_texto_dicho(nodo, p):
+            texto = texto[:1].upper() + texto[1:]  # «pide una frase y guárdala» → «Una frase: »
         if texto and not texto.endswith((" ", ":", "?", ">")):
             texto += ": "
         elif texto and not texto.endswith(" "):
@@ -580,12 +639,53 @@ _COMO_ES_EL_NUMERO = {"entero", "decimal", "real", "cualquiera", "positivo", "na
 _NO_EN_DATO_PEDIDO = {"diciendo", "preguntando", "mensaje", "pregunta", "escribe", "escriba", "pon", "muestra", "si"}
 
 
+#: Lo que solo dice por dónde se pide el dato: «lee la edad del teclado».
+_POR_DONDE_SE_PIDE = {"teclado", "consola", "pantalla"}
+
+
+def _es_un_texto_dicho(nodo: Nodo, p: Any) -> bool:
+    """True si el valor es un texto entre comillas: «"¿Cómo te llamas?"»."""
+    return nodo.fin - nodo.inicio == 1 and p.t[nodo.inicio].tipo == TEXTO
+
+
+def _con_a_secas(mensaje: Nodo, p: Any) -> bool:
+    """«pide nombre con apellidos»: tras un «con» a secas solo vale una pregunta entre comillas."""
+    if mensaje.inicio < 1 or p.t[mensaje.inicio - 1].clave != "con":
+        return False
+    return not _es_un_texto_dicho(mensaje, p)
+
+
+def _como_se_dijo(p: Any, nombre: str) -> str:
+    """«teléfono» para ``telefono``: el nombre tal como lo escribió la persona."""
+    a, b = p.actual
+    partes = nombre.split("_")
+    for k in range(a, b - len(partes) + 1):
+        trozo = p.t[k:k + len(partes)]
+        if all(t.tipo == PALABRA and nombre_python(t.original) == parte for t, parte in zip(trozo, partes)):
+            return " ".join(t.original for t in trozo)
+    return nombre.replace("_", " ")
+
+
+def _pedir_varios(destino: Destino, funcion: str, p: Any) -> Resultado:
+    """«pide nombre y edad»: se hace una pregunta por cada dato."""
+    tipo = _TIPO_PEDIDO.get(funcion)
+    lineas = []
+    for nombre in destino.nombres:
+        dicho = _como_se_dijo(p, nombre)
+        lineas.append("%s = _es.%s(%r)" % (nombre, funcion, dicho[:1].upper() + dicho[1:] + ": "))
+    return Resultado("\n".join(lineas), define=[(n, tipo) for n in destino.nombres], asigna=list(destino.nombres))
+
+
 def _pedir(funcion: str):
     def codigo(v: Valores, p: Any) -> Optional[Resultado]:
         destino: Optional[Destino] = v.get("destino")
         if destino is None:
             # «pide un número entero»: se guarda en «numero».
-            codigo = "numero = _es.%s('Número: ')" % funcion
+            mensaje = v.get("mensaje")
+            if mensaje is not None and _con_a_secas(mensaje, p):
+                return None
+            texto = _mensaje(mensaje, p) if mensaje is not None else "'Número: '"
+            codigo = "numero = _es.%s(%s)" % (funcion, texto)
             return Resultado(codigo, define=[("numero", _TIPO_PEDIDO.get(funcion))], asigna=["numero"])
         palabras = normalizar(destino.texto or destino.codigo).replace("_", " ").split()
         if destino.nuevos and (len(palabras) > 4 or any(x in _NO_EN_DATO_PEDIDO for x in palabras)):
@@ -593,7 +693,13 @@ def _pedir(funcion: str):
         como_es = normalizar(destino.texto or destino.codigo) in _COMO_ES_EL_NUMERO
         if funcion != "pedir" and destino.nuevos and destino.simple and como_es:
             return None  # «pide un número entero»: «entero» no es el nombre
+        if destino.nuevos and palabras and palabras[-1] in _POR_DONDE_SE_PIDE:
+            return None  # «lee la edad del teclado»: el dato es la edad
         mensaje = v.get("mensaje")
+        if mensaje is not None and _con_a_secas(mensaje, p):
+            return None  # «pide nombre con apellidos»: tras un «con» a secas, la pregunta va entre comillas
+        if mensaje is None and len(destino.nombres) > 1 and destino.codigo == ", ".join(destino.nombres):
+            return _pedir_varios(destino, funcion, p)  # «pide nombre y edad»: una pregunta por cada dato
         texto = _mensaje(mensaje, p) if mensaje is not None else _mensaje_para(destino)
         nombre_funcion = funcion
         if funcion == "pedir" and destino.simple and destino.codigo in ("numero", "numeros"):
@@ -604,10 +710,12 @@ def _pedir(funcion: str):
     return codigo
 
 
-def _pedir_texto(v: Valores, p: Any) -> Resultado:
+def _pedir_texto(v: Valores, p: Any) -> Optional[Resultado]:
     """«pide código postal como texto»: se guarda tal cual, aunque sean cifras."""
     destino: Destino = v["destino"]
     mensaje = v.get("mensaje")
+    if mensaje is not None and _con_a_secas(mensaje, p):
+        return None
     texto = _mensaje(mensaje, p) if mensaje is not None else _mensaje_para(destino)
     return _resultado_asignacion(destino, "%s = input(%s)" % (destino.codigo, texto), "str")
 
@@ -632,9 +740,14 @@ def _pedir_dato(v: Valores, p: Any) -> Optional[Nodo]:
     return p.nodo("_es.pedir(%r)" % (texto[:1].upper() + texto[1:] + ": "), None)
 
 
-def _pedir_numero_expresion(v: Valores, p: Any) -> Nodo:
+def _pedir_numero_expresion(v: Valores, p: Any) -> Optional[Nodo]:
     """«n vale pide un número» → ``_es.pedir_numero('Número: ')``."""
-    return p.nodo("_es.pedir_numero('Número: ')", "float")
+    mensaje = v.get("mensaje")
+    if mensaje is None:
+        return p.nodo("_es.pedir_numero('Número: ')", "float")
+    if _con_a_secas(mensaje, p):
+        return None
+    return p.nodo("_es.pedir_numero(%s)" % _mensaje(mensaje, p), "float", [mensaje])
 
 
 #: Palabras con las que empieza una pregunta: «pregunta cómo te llamas».
@@ -688,28 +801,54 @@ def _texto_pregunta(p: Any, inicio: int, fin: int) -> Optional[str]:
     return "¿%s%s? " % (cuerpo[:1].upper(), cuerpo[1:])
 
 
+def _pregunta_dicha(p: Any, inicio: int, fin: int, solo_entre_comillas: bool = False) -> Optional[Nodo]:
+    """Lo que se pregunta: un texto entre comillas, tal cual, o la pregunta dicha sin comillas.
+
+    «pregunta "¿Cómo te llamas?"» y «pregunta cómo te llamas» preguntan lo mismo.
+    """
+    if fin - inicio == 1 and p.t[inicio].tipo == TEXTO:
+        dicho = p.expresion_completa(inicio, fin)  # con {variables} dentro, también
+        if dicho is None or dicho.desconocido:
+            return None
+        return p.nodo(_mensaje(dicho, p), "str", [dicho])
+    pregunta = None if solo_entre_comillas else _texto_pregunta(p, inicio, fin)
+    return None if pregunta is None else p.nodo(repr(pregunta), "str")
+
+
 def _preguntar_expresion(v: Valores, p: Any) -> Optional[Nodo]:
     """«nombre vale pregunta cómo te llamas» → ``_es.pedir('¿Cómo te llamas? ')``."""
     mensaje: Nodo = v["regla_pregunta"]
-    pregunta = _texto_pregunta(p, mensaje.inicio, mensaje.fin)
+    pregunta = _pregunta_dicha(p, mensaje.inicio, mensaje.fin)
     if pregunta is None:
         return None
-    return p.nodo("_es.pedir(%r)" % pregunta, None)
+    return p.nodo("_es.pedir(%s)" % pregunta.codigo, None, [pregunta])
 
 
 def _preguntar(v: Valores, p: Any) -> Optional[Resultado]:
     """«pregunta cómo te llamas» → ``respuesta = _es.pedir('¿Cómo te llamas? ')``."""
     mensaje: Nodo = v["mensaje"]
-    pregunta = _texto_pregunta(p, mensaje.inicio, mensaje.fin)
+    # «pide edad» pide la edad: con «pide», la pregunta va entre comillas.
+    pide = p._clave(p.actual[0]) in ("pide", "pidele", "solicita")
+    pregunta = _pregunta_dicha(p, mensaje.inicio, mensaje.fin, solo_entre_comillas=pide)
     if pregunta is None:
         return None
     nombre = p.sim.nombre_nuevo("respuesta")
-    return Resultado("%s = _es.pedir(%r)" % (nombre, pregunta), define=[(nombre, None)], asigna=[nombre])
+    return Resultado(
+        "%s = _es.pedir(%s)" % (nombre, pregunta.codigo),
+        define=[(nombre, None)],
+        asigna=[nombre],
+        importa=pregunta.importa,
+    )
 
 
-def _pedir_entero_expresion(v: Valores, p: Any) -> Nodo:
+def _pedir_entero_expresion(v: Valores, p: Any) -> Optional[Nodo]:
     """«n vale pide un número entero» → ``_es.sentencias_pedir_entero('Número: ')``."""
-    return p.nodo("_es.sentencias_pedir_entero('Número: ')", "int")
+    mensaje = v.get("mensaje")
+    if mensaje is None:
+        return p.nodo("_es.sentencias_pedir_entero('Número: ')", "int")
+    if _con_a_secas(mensaje, p):
+        return None
+    return p.nodo("_es.sentencias_pedir_entero(%s)" % _mensaje(mensaje, p), "int", [mensaje])
 
 
 # ---------------------------------------------------------------------------
@@ -1567,6 +1706,19 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="x = valor",
+        formas=["(guarda|guardar|almacena|almacenar|apunta|anota) en {resto:texto}"],
+        codigo=_guardar_en_destino,
+        clase="sentencia",
+        texto_en=("valor",),
+        descripcion="Guarda un valor diciendo antes dónde: «guarda en total 5»",
+        ejemplos=[
+            ("guarda en total 5", "total = 5"),
+            ("guarda en lista 3", "lista.append(3)"),
+            ("guarda en nombre lo que escriba el usuario", "nombre = _es.pedir('')"),
+        ],
+    ),
+    Entrada(
+        python="x = valor",
         formas=[
             "(pon|cambia|asigna|establece|fija|deja) {destino:destino} (a|como|=|con valor|con el valor) {valor:valor}",
             "asigna {valor:valor} a {destino:destino}",
@@ -1863,27 +2015,46 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x = input() (número)",
         formas=[
-            "<pedir> un numero [(y lo guardas|y guardalo|y guarda|y lo guarda) en] {destino:destino}",
+            "<pedir> un numero [<sentencias_por_teclado>] [<sentencias_y_guardalo> en] {destino:destino}",
             "<pedir> {destino:destino} como numero",
             "<pedir> el numero {destino:destino}",
-            "<pedir> un numero (decimal|real|cualquiera|con decimales) [(y lo guardas|y guardalo|y guarda|y lo guarda|guardando) en] {destino:destino}",
-            "<pedir> un numero (decimal|real|cualquiera|con decimales)",
+            "<pedir> un numero (decimal|real|cualquiera|con decimales) [<sentencias_por_teclado>] [<sentencias_y_guardalo> en] {destino:destino}",
+            "<pedir> un numero (decimal|real|cualquiera|con decimales) [<sentencias_por_teclado>]",
+            "<pedir> {destino:destino} como numero <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero [decimal|real|cualquiera|con decimales] {destino:destino} <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero (decimal|real|cualquiera|con decimales) <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero [decimal|real|cualquiera|con decimales] <sentencias_diciendo> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino}",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino} como numero",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> como numero en {destino:destino}",
         ],
         codigo=_pedir("pedir_numero"),
         clase="sentencia",
+        texto_en=("mensaje",),
         descripcion="Pide un número (vuelve a preguntar si no se escribe un número)",
-        ejemplos=[("pide un número n", "n = _es.pedir_numero('N: ')"), ("pide un número decimal", "numero = _es.pedir_numero('Número: ')")],
+        ejemplos=[
+            ("pide un número n", "n = _es.pedir_numero('N: ')"),
+            ("pide un número decimal", "numero = _es.pedir_numero('Número: ')"),
+            ('pide edad como número diciendo "¿Cuántos años tienes?"', "edad = _es.pedir_numero('¿Cuántos años tienes? ')"),
+            ('pregunta "¿Cuántos años tienes?" y guárdalo en edad como número', "edad = _es.pedir_numero('¿Cuántos años tienes? ')"),
+            ("lee un número del teclado y guárdalo en n", "n = _es.pedir_numero('N: ')"),
+        ],
     ),
     Entrada(
         python="x = int(input()) (número entero)",
         formas=[
-            "<pedir> un numero entero [(y lo guardas|y guardalo|y guarda|y lo guarda|guardando) en] {destino:destino}",
+            "<pedir> un numero entero [<sentencias_por_teclado>] [<sentencias_y_guardalo> en] {destino:destino}",
             "<pedir> {destino:destino} como numero entero",
             "<pedir> el numero entero {destino:destino}",
-            "<pedir> un numero entero",
+            "<pedir> un numero entero [<sentencias_por_teclado>]",
+            "<pedir> {destino:destino} como numero entero <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero entero {destino:destino} <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero entero <sentencias_diciendo> {mensaje:valor} [<sentencias_y_guardalo> en {destino:destino}]",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino} como numero entero",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> como numero entero en {destino:destino}",
         ],
         codigo=_pedir("sentencias_pedir_entero"),
         clase="sentencia",
+        texto_en=("mensaje",),
         descripcion="Pide un número sin decimales (vuelve a preguntar si se escribe otra cosa)",
         ejemplos=[
             ("pide un número entero n", "n = _es.sentencias_pedir_entero('N: ')"),
@@ -1894,7 +2065,9 @@ ENTRADAS: List[Entrada] = [
         python="x = input() (texto)",
         formas=[
             "<pedir> {destino:destino} (como texto|en texto|como palabra|tal cual|sin convertir)",
-            "<pedir> {destino:destino} como texto (con el mensaje|diciendo|preguntando) {mensaje:valor}",
+            "<pedir> {destino:destino} como texto <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino} como texto",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> como texto en {destino:destino}",
         ],
         codigo=_pedir_texto,
         clase="sentencia",
@@ -1905,8 +2078,8 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x = input('mensaje')",
         formas=[
-            "<pedir> {destino:destino} (con el mensaje|con el texto|diciendo|con la pregunta|preguntando) {mensaje:valor}",
-            "<pedir> {mensaje:valor} (y guardalo|y lo guardas|y guarda|y lo guarda|y guardarlo|guardando) en {destino:destino}",
+            "<pedir> {destino:destino} <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino}",
         ],
         codigo=_pedir("pedir"),
         clase="sentencia",
@@ -1914,21 +2087,34 @@ ENTRADAS: List[Entrada] = [
         descripcion="Pide un dato con una pregunta",
         ejemplos=[
             ("pide nombre diciendo cómo te llamas", "nombre = _es.pedir('¿Cómo te llamas? ')"),
+            ('pregunta "¿Cómo te llamas?" y guárdalo en nombre', "nombre = _es.pedir('¿Cómo te llamas? ')"),
+            ('pide el nombre con "¿Cómo te llamas?"', "nombre = _es.pedir('¿Cómo te llamas? ')"),
         ],
     ),
     Entrada(
         python="x = input()",
-        formas=["<pedir> {destino:destino}"],
+        formas=[
+            "<pedir> {destino:destino} [<sentencias_por_teclado>]",
+            "(pregunta|preguntar|preguntale|pregunta al usuario|preguntale al usuario) por {destino:destino}",
+        ],
         codigo=_pedir("pedir"),
         clase="sentencia",
         descripcion="Pide un dato al usuario (si escribe un número, se guarda como número)",
-        ejemplos=[("pide edad", "edad = _es.pedir('Edad: ')"), ("pregunta el nombre", "nombre = _es.pedir('Nombre: ')")],
+        ejemplos=[
+            ("pide edad", "edad = _es.pedir('Edad: ')"),
+            ("pregunta el nombre", "nombre = _es.pedir('Nombre: ')"),
+            ("pide nombre y edad", "nombre = _es.pedir('Nombre: ')\nedad = _es.pedir('Edad: ')"),
+            ("pregunta por el nombre", "nombre = _es.pedir('Nombre: ')"),
+            ("lee la edad del teclado", "edad = _es.pedir('Edad: ')"),
+        ],
     ),
     Entrada(
         python="input('mensaje')",
         formas=[
             "lo que (escriba|escribe|diga|dice|responda|conteste|teclee|introduzca|ponga) [el usuario|la persona] [(a|tras|despues de) {mensaje:valor}]",
             "(la respuesta a|respuesta a) {mensaje:valor}",
+            "lo que <sentencias_el_usuario> (escriba|escribe|diga|dice|responda|conteste|teclee|introduzca|ponga)",
+            "(un|el|una|la) (texto|dato|valor|palabra|frase) <sentencias_que_escriba> [<sentencias_el_usuario>]",
         ],
         codigo=_pedir_expresion,
         texto_en=("mensaje",),
@@ -1937,15 +2123,32 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="_es.pedir_numero('Número: ')",
-        formas=["<sentencias_pedir_valor> un numero [decimal|real|cualquiera|con decimales]"],
+        formas=[
+            "<sentencias_pedir_valor> un numero [decimal|real|cualquiera|con decimales] [<sentencias_por_teclado>] [<sentencias_diciendo> {mensaje:valor}]",
+            "(lee|leer) un numero [decimal|real|cualquiera|con decimales] [<sentencias_por_teclado>]",
+            "(un|el) numero [decimal|real] <sentencias_que_escriba> [<sentencias_el_usuario>]",
+            "(un|el) numero (escrito|tecleado|introducido|dado|elegido|indicado|dicho) por <sentencias_el_usuario>",
+            "(un|el) numero (leido|pedido|escrito|tecleado) <sentencias_por_teclado>",
+            "(un|el) numero pedido (al usuario|a la persona|al jugador)",
+        ],
         codigo=_pedir_numero_expresion,
+        texto_en=("mensaje",),
         descripcion="Un número que escribe el usuario, dentro de otra orden (vuelve a preguntar si no es un número)",
-        ejemplos=[("n vale pide un número", "n = _es.pedir_numero('Número: ')")],
+        ejemplos=[
+            ("n vale pide un número", "n = _es.pedir_numero('Número: ')"),
+            ("n vale un número que escriba el usuario", "n = _es.pedir_numero('Número: ')"),
+            ('edad vale pide un número diciendo "¿Cuántos años tienes?"', "edad = _es.pedir_numero('¿Cuántos años tienes? ')"),
+        ],
     ),
     Entrada(
         python="int(input('Número: '))",
-        formas=["<sentencias_pedir_valor> un numero entero"],
+        formas=[
+            "<sentencias_pedir_valor> un numero entero [<sentencias_por_teclado>] [<sentencias_diciendo> {mensaje:valor}]",
+            "(lee|leer) un numero entero [<sentencias_por_teclado>]",
+            "(un|el) numero entero <sentencias_que_escriba> [<sentencias_el_usuario>]",
+        ],
         codigo=_pedir_entero_expresion,
+        texto_en=("mensaje",),
         descripcion="Un número sin decimales que escribe el usuario, dentro de otra orden",
         ejemplos=[("n vale pide un número entero", "n = _es.sentencias_pedir_entero('Número: ')")],
     ),
@@ -1962,15 +2165,24 @@ ENTRADAS: List[Entrada] = [
         formas=["<sentencias_pedir_valor> {regla_pregunta:texto}"],
         codigo=_preguntar_expresion,
         descripcion="Lo que contesta el usuario a una pregunta, dentro de otra orden",
-        ejemplos=[("nombre vale pregunta cómo te llamas", "nombre = _es.pedir('¿Cómo te llamas? ')")],
+        ejemplos=[
+            ("nombre vale pregunta cómo te llamas", "nombre = _es.pedir('¿Cómo te llamas? ')"),
+            ('nombre vale pregunta "¿Cómo te llamas?"', "nombre = _es.pedir('¿Cómo te llamas? ')"),
+        ],
     ),
     Entrada(
         python="respuesta = input('¿Pregunta? ')",
-        formas=["(pregunta|preguntale|pregunta al usuario|preguntale al usuario) {mensaje:texto}"],
+        formas=[
+            "(pregunta|preguntale|pregunta al usuario|preguntale al usuario) {mensaje:texto}",
+            "(pide|pidele|solicita|pide al usuario|pidele al usuario) {mensaje:texto}",
+        ],
         codigo=_preguntar,
         clase="sentencia",
         descripcion="Hace una pregunta al usuario; lo que conteste se guarda en «respuesta»",
-        ejemplos=[("pregunta cómo te llamas", "respuesta = _es.pedir('¿Cómo te llamas? ')")],
+        ejemplos=[
+            ("pregunta cómo te llamas", "respuesta = _es.pedir('¿Cómo te llamas? ')"),
+            ('pregunta "¿Cómo te llamas?"', "respuesta = _es.pedir('¿Cómo te llamas? ')"),
+        ],
     ),
     Entrada(
         python="input()",
