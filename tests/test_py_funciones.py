@@ -347,8 +347,8 @@ NO_CAPTURADAS = [
     ("muestra 5 como verdadero", "print('5 como verdadero')"),
     ("muestra numeros emparejados", "print(f'{_es.texto(numeros)} emparejados')"),
     ("muestra empareja lista", "print(f'empareja {_es.texto(lista)}')"),
-    ("muestra numeros ordenados por favor", "print(f'{_es.texto(numeros)} ordenados por favor')"),
-    ("muestra el mayor de numeros por favor", "print(f'el mayor de {_es.texto(numeros)} por favor')"),
+    ("muestra numeros ordenados de verdad", "print(f'{_es.texto(numeros)} ordenados de verdad')"),
+    ("muestra el mayor de numeros de siempre", "print(f'el mayor de {_es.texto(numeros)} de siempre')"),
 ]
 
 

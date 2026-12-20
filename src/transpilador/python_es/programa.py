@@ -16,19 +16,29 @@ from __future__ import annotations
 import ast
 import builtins
 import contextlib
+import dataclasses
 import re
 import warnings
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
-from ..normalizar import normalizar
+from ..normalizar import infinitivos, normalizar, orden_de, preparar
 from .diccionario import Diccionario, cargar
 from .errores import ErrorEspanol, sugerir
 from .lexico import PALABRA, ErrorLexico, tokenizar
-from .parser import Analisis, Parser, Sentencia
+from .parser import CONECTORES, SEPARADORES_SUAVES, Analisis, Parser, Sentencia
 from .simbolos import Simbolos
 
 __all__ = ["Traduccion", "Traductor", "es_comentario", "sin_avisos"]
+
+#: Detrás de esto empieza otra orden («creo la carpeta fotos y entro en ella»).
+_ABREN_ORDEN = SEPARADORES_SUAVES | CONECTORES | frozenset([":"])
+#: Quien cuenta la historia: «yo creo una lista», «nosotros sumamos».
+_SUJETOS = frozenset(["yo", "nosotros", "nosotras"])
+#: «lo guardo», «la borro», «me muevo»: el verbo es la palabra siguiente.
+_PRONOMBRES = frozenset(["lo", "la", "los", "las", "le", "les", "se"])
+#: «me muevo», «nos vamos»: lo hace quien lo cuenta.
+_REFLEXIVOS = frozenset(["me", "nos"])
 
 #: Sangría de cada nivel en el código Python que sale.
 SANGRIA = "    "
@@ -123,6 +133,27 @@ class _Bloque:
         self.locales: Set[str] = set()
         #: Variable del bucle (si el bloque es un bucle con una sola variable).
         self.bucle = ""
+
+
+def _sin_cortesia_final(tokens: List[Any]) -> List[Any]:
+    """Quita el «por favor» (o «, gracias») con el que acaba una orden: no es parte de ella."""
+    fin = len(tokens)
+    while fin > 1 and tokens[fin - 1].tipo != PALABRA and tokens[fin - 1].clave in (".", "!", "?"):
+        fin -= 1
+    claves = [t.clave if t.tipo == PALABRA else "" for t in tokens[:fin]]
+    quitar = 0
+    if claves[-2:] == ["por", "favor"]:
+        quitar = 2
+    elif claves[-1:] in (["porfa"], ["porfavor"], ["porfi"]):
+        quitar = 1
+    elif claves[-1:] == ["gracias"] and fin >= 2 and tokens[fin - 2].clave == ",":
+        quitar = 1
+    if not quitar or fin - quitar < 1:
+        return tokens
+    fin -= quitar
+    while fin > 1 and tokens[fin - 1].clave == ",":
+        fin -= 1
+    return tokens[:fin]
 
 
 @contextlib.contextmanager
@@ -424,6 +455,7 @@ class _Estado:
             raise ErrorEspanol(str(error)) from None
         if not tokens:
             return Analisis([])
+        tokens = _sin_cortesia_final(tokens)
         try:
             parser = Parser(self.dic, sim, contenido, tokens, continuables)
             analisis = parser.sentencias(0, len(tokens))
@@ -436,9 +468,105 @@ class _Estado:
         self._continuacion_suelta(contenido, tokens, sim, continuables, analisis)
         if python.valido:
             return python.analisis()
-        if analisis is not None and analisis.lista:
+        entendido = analisis is not None and bool(analisis.lista)
+        contado = self._contado(contenido, sim, continuables)
+        if contado is not None and (not entendido or contado.penalizacion < analisis.penalizacion):
+            return contado  # «leo notas.txt y lo muestro»: contado se entiende mejor
+        if entendido:
             return analisis
         raise self._no_entiendo(contenido, tokens, sim)
+
+    # ------------------------------------------------------------------
+    # Contado como una historia: «por favor...», «creo la carpeta fotos»
+    # ------------------------------------------------------------------
+    def _contado(self, contenido: str, sim: Simbolos, continuables: frozenset) -> Optional[Analisis]:
+        """La línea, dicha como una orden, cuando tal cual no se entiende.
+
+        Se quitan las fórmulas de cortesía («por favor», «¿puedes...?») y lo
+        que se cuenta en primera persona («creo la carpeta fotos y entro en
+        ella», «voy a mostrar hola») se lee como la orden que es («crea la
+        carpeta fotos», «muestra hola»). None si así tampoco se entiende.
+        """
+        limpio = preparar(contenido).original
+        try:
+            tokens = tokenizar(limpio)
+        except ErrorLexico:
+            return None
+        if not tokens:
+            return Analisis([])  # solo había cortesía: «gracias»
+        probadas: List[List[Any]] = []
+        # Primero solo lo que no es una orden («creo»); luego también los
+        # infinitivos («hay que borrar el archivo» → «borra el archivo»).
+        for infinitivos_tambien in (False, True):
+            ordenes = self._como_ordenes(tokens, sim, infinitivos_tambien)
+            if ordenes in probadas or (limpio == contenido and ordenes == tokens):
+                continue  # no hay nada que leer de otra manera
+            probadas.append(ordenes)
+            try:
+                analisis = Parser(self.dic, sim, limpio, ordenes, continuables).sentencias(0, len(ordenes))
+            except ErrorEspanol:
+                continue
+            if analisis is not None and analisis.lista:
+                return analisis
+        return None
+
+    def _como_ordenes(self, tokens: Sequence[Any], sim: Simbolos, infinitivos_tambien: bool = False) -> List[Any]:
+        """Los verbos en primera persona con los que empieza cada orden, como órdenes."""
+        ordenes: List[Any] = []
+        empieza = True  # ¿estamos al principio de una orden?
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            if empieza and token.tipo == PALABRA:
+                if token.clave in _SUJETOS and i + 1 < len(tokens):
+                    i += 1  # «yo creo...»
+                    continue
+                if token.clave in ("voy", "vamos") and i + 2 < len(tokens) and tokens[i + 1].clave == "a":
+                    i += 2  # «voy a crear...» → «crear...»
+                    continue
+                if token.clave in CONECTORES:
+                    ordenes.append(token)  # «y luego entro...»: sigue empezando una orden
+                    i += 1
+                    continue
+                if token.clave in _REFLEXIVOS and i + 1 < len(tokens) and tokens[i + 1].tipo == PALABRA:
+                    # «me muevo a la carpeta» → «muévete a la carpeta» (o «mueve...»)
+                    verbo = self._como_orden(tokens[i + 1], True)
+                    contigo = dataclasses.replace(verbo, clave=verbo.clave + "te")
+                    ordenes.append(contigo if contigo.clave in self.dic.claves_sentencia else verbo)
+                    empieza = False
+                    i += 2
+                    continue
+                if token.clave in _PRONOMBRES and i + 1 < len(tokens) and tokens[i + 1].tipo == PALABRA:
+                    ordenes.append(token)  # «y lo guardo en n»: el verbo viene detrás
+                    i += 1
+                    continue
+                if sim.buscar(token.original) is None:
+                    token = self._como_orden(token, infinitivos_tambien)
+            ordenes.append(token)
+            empieza = token.clave in _ABREN_ORDEN and not (
+                token.clave == "." and i + 1 < len(tokens) and tokens[i + 1].pegado
+            )
+            i += 1
+        return ordenes
+
+    def _como_orden(self, token: Any, infinitivos_tambien: bool) -> Any:
+        """«creo» → «crea»; con ``infinitivos_tambien``, «borrar» → «borra»."""
+        claves = self.dic.claves_sentencia
+        if token.clave not in claves:
+            posibles = infinitivos(token.clave)
+            # «escribo»: como «escribir» es una orden, la suya es «escribe» (y no «escriba»).
+            formas = [orden_de(f) for f in posibles if f.endswith("r") and f in claves]
+            # Mejor la orden («crea») que el infinitivo («crear»).
+            formas += sorted(posibles, key=lambda f: f.endswith("r"))
+            formas.append(orden_de(token.clave))
+        elif infinitivos_tambien:
+            formas = [orden_de(token.clave)]
+        else:
+            return token
+        for forma in formas:
+            if forma and forma != token.clave and forma in claves:
+                return dataclasses.replace(token, clave=forma)
+        return token
 
     def _continuacion_suelta(
         self,

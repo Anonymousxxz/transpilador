@@ -1659,7 +1659,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x = input() (número)",
         formas=[
-            "<pedir> un numero [(y lo guardas|y guardalo|y guarda) en] {destino:destino}",
+            "<pedir> un numero [(y lo guardas|y guardalo|y guarda|y lo guarda) en] {destino:destino}",
             "<pedir> {destino:destino} como numero",
             "<pedir> el numero {destino:destino}",
             "<pedir> un numero (decimal|real|cualquiera|con decimales) [(y lo guardas|y guardalo|y guarda|y lo guarda|guardando) en] {destino:destino}",

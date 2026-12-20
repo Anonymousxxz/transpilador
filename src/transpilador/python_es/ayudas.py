@@ -696,6 +696,160 @@ class Ayudas:
         finally:
             sys.argv = anteriores
 
+    # ------------------------------------------------------------------
+    # El ordenador: buscar, comprimir, descargar, instalar
+    # ------------------------------------------------------------------
+    def buscar_en_archivo(self, ruta: Any, texto: Any) -> None:
+        """«busca hola en notas.txt»: enseña las líneas donde aparece, con su número."""
+        import os
+
+        ruta = os.fspath(ruta)
+        buscado = self.texto(texto)
+        if os.path.isdir(ruta):
+            raise ErrorEs("«%s» es una carpeta: dime en qué archivo busco." % ruta)
+        with open(ruta, encoding="utf-8", errors="replace") as archivo:
+            lineas = archivo.read().splitlines()
+        aparece = False
+        for numero, linea in enumerate(lineas, 1):
+            if buscado.lower() in linea.lower():
+                aparece = True
+                self.escribir("%d: %s\n" % (numero, linea))
+        if not aparece:
+            self.escribir("«%s» no aparece en %s.\n" % (buscado, ruta))
+
+    def comprimir(self, origen: Any, destino: Any = None) -> str:
+        """«comprime la carpeta fotos»: la guarda entera en un archivo zip."""
+        import os
+        import shutil
+        import zipfile
+
+        origen = os.fspath(origen).rstrip("/\\") or os.fspath(origen)
+        if not os.path.exists(origen):
+            raise ErrorEs("No encuentro «%s»." % origen)
+        if destino is None:
+            base = origen if os.path.isdir(origen) else os.path.splitext(origen)[0]
+            destino = base + ".zip"
+        destino = os.fspath(destino)
+        if not destino.lower().endswith(".zip"):
+            destino += ".zip"
+        if os.path.isdir(origen):
+            dentro = os.path.abspath(destino).startswith(os.path.abspath(origen) + os.sep)
+            if dentro:
+                raise ErrorEs("El archivo comprimido no puede quedar dentro de la carpeta que se comprime.")
+            shutil.make_archive(destino[:-4], "zip", os.path.dirname(os.path.abspath(origen)), os.path.basename(origen))
+        else:
+            with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as comprimido:
+                comprimido.write(origen, os.path.basename(origen))
+        return destino
+
+    def descomprimir(self, origen: Any, destino: Any = None) -> None:
+        """«descomprime fotos.zip»: saca lo que tiene dentro (aquí o en la carpeta que se diga)."""
+        import os
+        import shutil
+
+        origen = os.fspath(origen)
+        if not os.path.isfile(origen):
+            raise ErrorEs("No encuentro el archivo «%s»." % origen)
+        destino = os.fspath(destino) if destino is not None else "."
+        try:
+            try:
+                shutil.unpack_archive(origen, destino, filter="data")
+            except TypeError:  # las versiones antiguas de Python no tienen ese filtro
+                shutil.unpack_archive(origen, destino)
+        except (shutil.ReadError, ValueError):
+            raise ErrorEs("«%s» no es un archivo comprimido que yo sepa abrir." % origen) from None
+
+    def espacio_libre(self) -> str:
+        """«cuánto espacio queda»: lo que queda libre en el disco, dicho para leerlo."""
+        import shutil
+
+        libre = shutil.disk_usage(".").free
+        for unidad, tamano in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+            if libre >= tamano:
+                return "%s %s libres" % (self.texto(round(libre / tamano, 1)), unidad)
+        return "%d bytes libres" % libre
+
+    def descargar(self, direccion: Any, destino: Any = None) -> str:
+        """«descarga https://...»: guarda aquí lo que hay en esa dirección de internet."""
+        import os
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+
+        direccion = self.texto(direccion).strip()
+        if "://" not in direccion:
+            direccion = "https://" + direccion
+        if destino is None:
+            destino = os.path.basename(urllib.parse.urlparse(direccion).path) or "descarga"
+        destino = os.fspath(destino)
+        try:
+            with urllib.request.urlopen(direccion, timeout=60) as respuesta, open(destino, "wb") as archivo:
+                while True:
+                    trozo = respuesta.read(65536)
+                    if not trozo:
+                        break
+                    archivo.write(trozo)
+        except urllib.error.HTTPError as error:
+            raise ErrorEs("No he podido descargar «%s»: esa dirección no existe o no deja entrar (%d)." % (direccion, error.code)) from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise ErrorEs("No he podido descargar «%s». Mira que la dirección esté bien y que haya internet." % direccion) from None
+        return destino
+
+    def pagina(self, direccion: Any) -> str:
+        """«el contenido de la página https://...»: el texto que hay en esa dirección."""
+        import urllib.error
+        import urllib.request
+
+        direccion = self.texto(direccion).strip()
+        if "://" not in direccion:
+            direccion = "https://" + direccion
+        try:
+            with urllib.request.urlopen(direccion, timeout=60) as respuesta:
+                return respuesta.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            raise ErrorEs("No he podido leer «%s»: esa dirección no existe o no deja entrar (%d)." % (direccion, error.code)) from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise ErrorEs("No he podido leer «%s». Mira que la dirección esté bien y que haya internet." % direccion) from None
+
+    def instalar(self, *nombres: Any) -> None:
+        """«instala requests»: añade una librería de Python para poder usarla."""
+        import importlib
+        import subprocess
+
+        for nombre in nombres:
+            nombre = self.texto(nombre).strip()
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._\-]*(\[[A-Za-z0-9,._\-]+\])?", nombre):
+                raise ErrorEs("«%s» no parece el nombre de una librería." % nombre)
+            self.escribir("Instalando %s...\n" % nombre)
+            try:
+                hecho = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--quiet", nombre],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                )
+            except OSError:
+                raise ErrorEs("No he podido instalar «%s»: este ordenador no me deja instalar librerías." % nombre) from None
+            if hecho.returncode != 0:
+                salida = hecho.stdout.decode("utf-8", "replace")
+                if "No matching distribution" in salida or "Could not find a version" in salida:
+                    raise ErrorEs("No he podido instalar «%s»: no encuentro ninguna librería con ese nombre (o no hay internet)." % nombre)
+                if "No module named pip" in salida:
+                    raise ErrorEs("No he podido instalar «%s»: a este Python le falta el instalador de librerías." % nombre)
+                raise ErrorEs("No he podido instalar «%s». Mira que el nombre esté bien y que haya internet." % nombre)
+            importlib.invalidate_caches()
+            self.escribir("Instalada: %s. Ya puedes usarla con «importa %s».\n" % (nombre, nombre.split("[")[0]))
+
+    def borrar_carpeta_entera(self, ruta: Any) -> None:
+        """«borra la carpeta fotos con todo lo que tiene»."""
+        import os
+        import shutil
+
+        ruta = os.fspath(ruta)
+        if not os.path.isdir(ruta):
+            raise ErrorEs("No encuentro la carpeta «%s»." % ruta)
+        if os.path.abspath(ruta) in (os.path.abspath(os.sep), os.path.abspath(os.path.expanduser("~"))):
+            raise ErrorEs("Esa carpeta no la borro: es donde está todo lo tuyo.")
+        shutil.rmtree(ruta)
+
     def tortuga_relleno(self, tortuga: Any, color: Any = None) -> Any:
         """Para ``with``: lo que se dibuja dentro sale relleno (del color que se diga)."""
         import contextlib
