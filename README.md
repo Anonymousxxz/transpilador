@@ -196,6 +196,34 @@ transpilador adivina.es
 
 Si algo falla, te lo explica en español y te dice en qué línea.
 
+### Programas grandes: varios archivos
+
+Cuando un programa crece, se reparte en varios archivos: lo que hay en uno
+(sus funciones, sus clases, sus variables) se usa desde otro. Si en
+`utilidades.es` pones:
+
+<!-- varios: estos dos archivos se comprueban en tests/test_readme.py -->
+```text
+función doble con n:
+    devuelve n por 2
+
+IVA vale 21
+```
+
+en cualquier otro programa de la misma carpeta puedes escribir:
+
+```text
+usa el archivo utilidades.es
+muestra doble de 21
+muestra IVA
+```
+<!-- /varios -->
+
+y salen 42 y 21. También vale «usa utilidades», traer solo una cosa («importa
+doble de utilidades») o usar un archivo de una carpeta de dentro («usa el
+archivo herramientas/dibujos.es»). Si algo falla en el otro archivo, el error
+dice en cuál y en qué línea.
+
 ### Para ir más lejos
 
 Cuando los programas crecen, también se dice en español lo que usan los

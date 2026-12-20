@@ -8,6 +8,8 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from ...normalizar import normalizar
+from .. import modulos_es
+from ..errores import ErrorEspanol
 from ..formas import RELLENO, definir_macros_py
 from ..lexico import PALABRA, nombre_python
 from ..nodos import Destino, Nodo, Resultado, literal
@@ -1166,12 +1168,72 @@ def _si_detras(cuerpo: Callable[[Valores, Any], Optional[str]]):
 # ---------------------------------------------------------------------------
 
 
+def _lo_que_trae(p: Any, modulo: str) -> Dict[str, Optional[str]]:
+    """Lo que hay en un módulo (nombre → tipo), para entender después «doble de 4».
+
+    Si es otro programa en español, de paso se aprende lo que se sabe de sus
+    clases («rex ladra» se entiende igual que si la clase estuviera aquí).
+    """
+    visto = modulos_es.lo_que_trae(modulo)
+    if visto.fallo:
+        raise ErrorEspanol("No puedo usar ese programa. " + visto.fallo)
+    for clave, valor in visto.metodos.items():
+        if clave != " metodo actual":
+            p.sim.metodos.setdefault(clave, valor)
+    return visto.nombres
+
+
+def _programa_en_espanol(p: Any, modulo: str) -> bool:
+    """True si ``modulo`` es otro programa en español (se pidió por su archivo o está en la carpeta)."""
+    if isinstance(modulo, modulos_es.Archivo):
+        if modulos_es.hay_modulo_de_python(modulo):
+            archivo = modulo.split(".")[-1]
+            raise ErrorEspanol(
+                "«%s.es» se llama igual que el módulo «%s» de Python y no se puede usar así. "
+                "Ponle otro nombre al archivo (por ejemplo «mi_%s.es»)." % (archivo, modulo, archivo)
+            )
+        return True
+    return modulos_es.es_programa(modulo) is not None
+
+
+def _todo_de(p: Any, modulo: str) -> Resultado:
+    """``from modulo import *``: todo lo que hay en un módulo queda a mano."""
+    if p.sim.ambito != "modulo":
+        raise ErrorEspanol("Eso va fuera de las funciones y de las clases (lo normal es al principio del programa).")
+    return Resultado("from %s import *" % modulo, define=sorted(_lo_que_trae(p, modulo).items()))
+
+
 def _importar(v: Valores, p: Any) -> Resultado:
     modulos = [v["m"]] + ([v["m2"]] if "m2" in v else [])
-    return Resultado(
-        "import %s" % ", ".join(modulos),
-        define=[(m.split(".")[0], "modulo") for m in modulos],
-    )
+    enteros: List[str] = []  # los que se cargan con su nombre («import math»)
+    lineas: List[str] = []
+    define: List[Tuple[str, Optional[str]]] = []
+    for m in modulos:
+        es_programa = _programa_en_espanol(p, m)
+        if not isinstance(m, modulos_es.Archivo):
+            enteros.append(m)
+            define.append((m.split(".")[0], "modulo"))
+        if es_programa:
+            # Otro programa en español: lo normal es querer usar lo que tiene sin más.
+            todo = _todo_de(p, m)
+            lineas.append(todo.codigo)
+            define.extend(todo.define)
+    if enteros:
+        lineas.insert(0, "import %s" % ", ".join(enteros))
+    return Resultado("\n".join(lineas), define=define)
+
+
+def _usar_archivo(v: Valores, p: Any) -> Optional[Resultado]:
+    """«usa el archivo utilidades.es»: solo para programas en español (lo demás sigue su camino)."""
+    if not isinstance(v["m"], modulos_es.Archivo):
+        return None
+    return _importar(v, p)
+
+
+def _importar_todo(v: Valores, p: Any) -> Resultado:
+    modulo: str = v["m"]
+    _programa_en_espanol(p, modulo)  # si se llama como un módulo de Python, se avisa
+    return _todo_de(p, modulo)
 
 
 def _importar_como(v: Valores, p: Any) -> Optional[Resultado]:
@@ -1179,18 +1241,29 @@ def _importar_como(v: Valores, p: Any) -> Optional[Resultado]:
     alias: str = v["alias"]
     if alias == modulo:
         return None
+    if _programa_en_espanol(p, modulo):
+        _lo_que_trae(p, modulo)
     return Resultado("import %s as %s" % (modulo, alias), define=[(alias, "modulo")])
 
 
 def _importar_de(v: Valores, p: Any) -> Optional[Resultado]:
     modulo: str = v["m"]
     texto: str = v["nombres"].valor
-    if normalizar(texto) in ("todo", "todo lo que tiene", "todos"):
-        return Resultado("from %s import *" % modulo)
+    if normalizar(texto) in ("todo", "todo lo que tiene", "todo lo que hay", "todos", "todas", "todas las funciones"):
+        return _importar_todo(v, p)
     nombres = [n for n in re.split(r"\s*(?:,|\by\b|\be\b)\s*", texto.strip()) if n]
     if not nombres or not all(n.isidentifier() for n in nombres):
         return None
-    return Resultado("from %s import %s" % (modulo, ", ".join(nombres)), define=[(n, None) for n in nombres])
+    _programa_en_espanol(p, modulo)
+    tipos = _lo_que_trae(p, modulo)
+    reales = []
+    for n in nombres:
+        # «importa Doble de utilidades»: vale aunque no se escriba igual de mayúsculas o tildes.
+        iguales = [real for real in tipos if normalizar(real) == normalizar(n)]
+        reales.append(n if n in tipos or not iguales else iguales[0])
+    return Resultado(
+        "from %s import %s" % (modulo, ", ".join(reales)), define=[(n, tipos.get(n)) for n in reales]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2428,7 +2501,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="import ... as ...",
         formas=[
-            "<importar> [el modulo|la libreria|la biblioteca] {m:modulo} (como|con el nombre|con el nombre de|llamandolo|llamandola|y llamalo|y llamala) {alias:nombre}",
+            "<importar> [<el_modulo>] {m:modulo} (como|con el nombre|con el nombre de|llamandolo|llamandola|y llamalo|y llamala) {alias:nombre}",
         ],
         codigo=_importar_como,
         clase="sentencia",
@@ -2437,22 +2510,52 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="import",
-        formas=["<importar> [el modulo|la libreria|la biblioteca] {m:modulo} [y {m2:modulo}]"],
+        formas=["<importar> [<el_modulo>] {m:modulo} [y [<el_modulo>] {m2:modulo}]"],
         codigo=_importar,
         clase="sentencia",
         descripcion="Carga un módulo de Python (matemáticas, aleatorio, tiempo...)",
         ejemplos=[("importa matemáticas", "import math"), ("usa aleatorio", "import random")],
     ),
     Entrada(
+        python="from programa import *",
+        formas=["<importar> (el archivo|el programa|el fichero|archivo|programa|fichero) {m:modulo}"],
+        codigo=_usar_archivo,
+        clase="sentencia",
+        descripcion="Usa otro programa escrito en español (un archivo .es): sus funciones, clases y variables quedan a mano. Así un programa grande se reparte en varios archivos",
+        ejemplos=[
+            ("usa el archivo utilidades.es", "from utilidades import *"),
+            ("incluye el archivo mis funciones.es", "from mis_funciones import *"),
+            ("necesito el programa herramientas/dibujos.es", "from herramientas.dibujos import *"),
+        ],
+        nota="El archivo tiene que estar en la misma carpeta que el programa (o en una carpeta de dentro). "
+        "Con «usa utilidades» (sin el .es) también vale si en la carpeta hay un «utilidades.es».",
+    ),
+    Entrada(
+        python="from ... import *",
+        formas=[
+            "<importar> (todo lo de|todo lo del|todo lo que hay en|todo lo que tiene|todas las funciones de|todas las funciones del|las funciones de|las funciones del|lo de|lo del|lo que hay en|lo que tiene) [<el_modulo>] {m:modulo}",
+        ],
+        codigo=_importar_todo,
+        clase="sentencia",
+        descripcion="Carga todo lo que hay en un módulo (o en otro programa en español)",
+        ejemplos=[
+            ("usa todo lo de matemáticas", "from math import *"),
+            ("trae las funciones de utilidades.es", "from utilidades import *"),
+        ],
+    ),
+    Entrada(
         python="from ... import",
         formas=[
-            "(de|desde) [el modulo] {m:modulo} <importar> {nombres:texto}",
-            "<importar> {nombres:texto} (de|desde) [el modulo] {m:modulo}",
+            "(de|desde) [<el_modulo>] {m:modulo} <importar> {nombres:texto}",
+            "<importar> {nombres:texto} (de|desde) [<el_modulo>] {m:modulo}",
         ],
         codigo=_importar_de,
         clase="sentencia",
-        descripcion="Carga algunas cosas de un módulo",
-        ejemplos=[("de matemáticas importa sqrt y pi", "from math import sqrt, pi")],
+        descripcion="Carga algunas cosas de un módulo (o de otro programa en español)",
+        ejemplos=[
+            ("de matemáticas importa sqrt y pi", "from math import sqrt, pi"),
+            ("importa doble y triple de utilidades.es", "from utilidades import doble, triple"),
+        ],
     ),
     # --- Errores ---------------------------------------------------------
     Entrada(

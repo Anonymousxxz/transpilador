@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, Iterator, List, Optional, Sequence, Set, Tuple
 
 from ..normalizar import normalizar
+from . import modulos_es
 from .diccionario import COMPARACION, FUNCION, POSTFIJO, UNARIO, Y, Diccionario, Entrada
 from .errores import ErrorEspanol
 from .formas import RELLENO, Forma, Grupo, Hueco, Lit
@@ -1736,7 +1737,15 @@ class Parser:
         if claves in self.dic.modulos:
             return self.dic.modulos[claves]
         texto = self.texto_original(i, j)
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", texto):
+        if len(texto) > 2 and texto[0] == texto[-1] and texto[0] in "\"'":
+            if not texto[1:-1].strip().lower().endswith(modulos_es.EXTENSION):
+                return None  # «carga "datos.json"»: eso es leer un archivo de datos
+            texto = texto[1:-1].strip()  # «usa el archivo "utilidades.es"»
+        if texto.lower().endswith(modulos_es.EXTENSION) and len(texto) > len(modulos_es.EXTENSION):
+            # «usa el archivo mis funciones.es»: otro programa en español (se usa por su nombre).
+            nombre = modulos_es.nombre_de_modulo(texto)
+            return modulos_es.Archivo(nombre) if nombre else None
+        if texto and all(parte.isidentifier() and not keyword.iskeyword(parte) for parte in texto.split(".")):
             return texto
         return None
 

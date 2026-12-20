@@ -102,6 +102,7 @@ _YO_IRREGULARES = {
     "pongo": "poner", "hago": "hacer", "digo": "decir", "salgo": "salir", "traigo": "traer",
     "tengo": "tener", "veo": "ver", "leo": "leer", "suelto": "soltar", "incluyo": "incluir",
     "sustituyo": "sustituir", "destruyo": "destruir", "construyo": "construir", "conozco": "conocer",
+    "uso": "usar",
 }
 
 #: Palabras acabadas en -o que no son verbos (y una que se confundiría: «listo»).

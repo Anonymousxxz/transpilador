@@ -687,13 +687,16 @@ class Ayudas:
                     except SystemExit:
                         pass
                 return
+            from . import modulos_es
             from .sesion import SesionPython
 
             with open(ruta, encoding="utf-8-sig") as archivo:
                 texto = archivo.read()
             errores: List[str] = []
             sesion = SesionPython(escribir=errores.append, leer=self._leer, salida=self.escribir)
-            if not sesion.ejecutar(texto):
+            with modulos_es.programa(ruta):  # lo que use se busca junto a él
+                bien = sesion.ejecutar(texto)
+            if not bien:
                 detalle = " ".join(linea.strip() for linea in errores if linea.strip())
                 raise ErrorEs("El programa «%s» se ha parado. %s" % (ruta, detalle))
         finally:

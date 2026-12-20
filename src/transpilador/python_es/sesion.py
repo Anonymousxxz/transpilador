@@ -6,6 +6,7 @@ import sys
 import traceback
 from typing import Any, Callable, Dict, List, Optional
 
+from . import modulos_es
 from .ayudas import crear_espacio
 from .errores import ErrorEspanol, explicar_excepcion
 from .programa import Traduccion, Traductor, sin_avisos
@@ -25,6 +26,10 @@ class SesionPython:
     :param leer: función que pide una línea (para «pide edad»).
     :param salida: función que escribe texto tal cual (para lo que muestra
         el programa). Por defecto usa ``escribir``.
+    :param ns: espacio de variables donde ejecutar (por defecto, uno nuevo).
+        Se usa para cargar un programa desde otro.
+    :param archivo: nombre con el que se compila el código (cada programa
+        cargado desde otro lleva el suyo, para saber dónde salta un error).
     """
 
     def __init__(
@@ -33,14 +38,24 @@ class SesionPython:
         escribir: Callable[[str], None] = print,
         leer: Optional[Callable[[str], str]] = None,
         salida: Optional[Callable[[str], Any]] = None,
+        ns: Optional[Dict[str, Any]] = None,
+        archivo: str = NOMBRE_ARCHIVO,
     ) -> None:
         self.ctx = ctx
         self.escribir = escribir
+        self.archivo = archivo
         self._pendiente = ""
         if salida is None:
             salida = self._salida_por_lineas
         self.ns: Dict[str, Any] = crear_espacio(salida=salida, leer=leer)
+        if ns is not None:
+            # Conserva su nombre: así «si es el programa principal» no se cumple en un programa cargado desde otro.
+            propios = {k: v for k, v in ns.items() if k.startswith("__") and k != "__builtins__"}
+            ns.update(self.ns)
+            ns.update(propios)
+            self.ns = ns
         self.traductor = Traductor(self.ns)
+        modulos_es.instalar()
 
     def _salida_por_lineas(self, texto: str) -> None:
         texto = self._pendiente + texto
@@ -92,10 +107,12 @@ class SesionPython:
             return False
         try:
             with sin_avisos():
-                compilado = compile(traduccion.codigo, NOMBRE_ARCHIVO, "exec")
+                compilado = compile(traduccion.codigo, self.archivo, "exec")
         except SyntaxError as error:
             self._explicar(error, traduccion, error.lineno or 0)
             return False
+        modulos_es.refrescar(self.ns["_es"])
+        modulos_es.activar(self.ns["_es"])
         try:
             exec(compilado, self.ns)
         except KeyboardInterrupt:
@@ -107,9 +124,10 @@ class SesionPython:
             return True
         except BaseException as error:  # noqa: B902 - se explica cualquier error
             self._vaciar()
-            self._explicar(error, traduccion, _linea_del_error(error))
+            self._explicar(error, traduccion, _linea_del_error(error, self.archivo))
             return False
         finally:
+            modulos_es.desactivar()
             self.traductor.ns = self.ns
         self._vaciar()
         return True
@@ -117,6 +135,16 @@ class SesionPython:
     def _explicar(self, error: BaseException, traduccion: Traduccion, linea_python: int) -> None:
         mensaje = explicar_excepcion(error)
         linea = traduccion.linea_espanol(linea_python)
+        fuera = modulos_es.donde_fallo(error, self.archivo)
+        if fuera is not None:
+            # Ha saltado dentro de un programa cargado desde este: se dice en cuál y dónde.
+            archivo, linea_fuera, texto = fuera
+            self.escribir("Error en la línea %d de «%s»: %s" % (linea_fuera, archivo, mensaje))
+            if texto:
+                self.escribir("  » " + texto)
+            if linea and len([x for x in traduccion.lineas if x.strip()]) > 1:
+                self.escribir("  (se llegó ahí desde la línea %d: «%s»)" % (linea, traduccion.lineas[linea - 1].strip()))
+            return
         varias = len([x for x in traduccion.lineas if x.strip()]) > 1
         if linea and varias:
             self.escribir("Error en la línea %d: %s" % (linea, mensaje))
@@ -135,11 +163,11 @@ class SesionPython:
         }
 
 
-def _linea_del_error(error: BaseException) -> int:
+def _linea_del_error(error: BaseException, archivo: str = NOMBRE_ARCHIVO) -> int:
     """La línea del código traducido donde saltó el error (la más interna)."""
     linea = 0
     for marco in traceback.extract_tb(error.__traceback__):
-        if marco.filename == NOMBRE_ARCHIVO:
+        if marco.filename == archivo:
             linea = marco.lineno or 0
     return linea
 
@@ -175,6 +203,7 @@ def ejecutar_archivo(
     anteriores = sys.argv
     sys.argv = [ruta] + list(argumentos or [])
     try:
-        return 0 if sesion.ejecutar(texto) else 1
+        with modulos_es.programa(ruta):
+            return 0 if sesion.ejecutar(texto) else 1
     finally:
         sys.argv = anteriores

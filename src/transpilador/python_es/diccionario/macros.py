@@ -31,6 +31,10 @@ MACROS = {
         "importa", "importar", "usa", "usar", "carga", "cargar", "trae", "traer", "incluye", "incluir",
         "necesito", "import",
     ],
+    "el_modulo": [
+        "el modulo", "la libreria", "la biblioteca", "el archivo", "el programa", "el fichero",
+        "modulo", "libreria", "biblioteca", "archivo", "programa", "fichero",
+    ],
     "romper": [
         "rompe", "romper", "rompe el bucle", "para", "parar", "para el bucle", "sal del bucle", "salir del bucle",
         "termina el bucle", "detente", "detener", "corta", "corta el bucle", "deja de repetir", "basta", "break",

@@ -4,7 +4,7 @@
 
 Cada palabra de Python tiene su forma en español, y casi siempre varias: `range` puede ser «rango», «entre», «de 1 a 10» o «desde 1 hasta 10». Se escribe como un telegrama: frases cortas, sin adornos.
 
-Hay 845 entradas. Para leer las tablas:
+Hay 847 entradas. Para leer las tablas:
 
 - **‹x›** es el sitio de lo tuyo: un número, un texto, una variable...
 - **[palabra]** se puede poner o quitar: «muestra [el] total».
@@ -131,9 +131,11 @@ Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro 
 | `yield from x` | produce… (todos los de / todos los elementos de / todas las de / cada elemento de / cada uno de / uno a uno los de / uno a uno los elementos de / uno por uno los de) ‹x› | «función todos: produce todos los de lista» | Dentro de una función que va dando valores: da uno a uno todos los de una lista |
 | `yield x` | produce… ‹valor› | «función pares: produce 2» · «función cuenta de n: entrega n» | Dentro de una función: da un valor y sigue luego por donde iba (la función va dando valores) |
 | `f(argumentos)` | (llama a / llama / ejecuta / usa la función / llamar a / invoca a / invoca) ‹f› [(con / pasándole / pasando / usando) ‹args›] | «llama a saludar» · «llama a saludar con Ana» | Usa una función |
-| `import ... as ...` | importa… [el módulo / la librería / la biblioteca] ‹m› (como / con el nombre / con el nombre de / llamándolo / llamándola / y llámalo / y llámala) ‹alias› | «importa matemáticas como mates» | Carga un módulo y le pone otro nombre más corto |
-| `import` | importa… [el módulo / la librería / la biblioteca] ‹m› [y ‹m2›] | «importa matemáticas» · «usa aleatorio» | Carga un módulo de Python (matemáticas, aleatorio, tiempo...) |
-| `from ... import` | (de / desde) [el módulo] ‹m› importa… ‹nombres›<br>importa… ‹nombres› (de / desde) [el módulo] ‹m› | «de matemáticas importa sqrt y pi» | Carga algunas cosas de un módulo |
+| `import ... as ...` | importa… [el módulo…] ‹m› (como / con el nombre / con el nombre de / llamándolo / llamándola / y llámalo / y llámala) ‹alias› | «importa matemáticas como mates» | Carga un módulo y le pone otro nombre más corto |
+| `import` | importa… [el módulo…] ‹m› [y [el módulo…] ‹m2›] | «importa matemáticas» · «usa aleatorio» | Carga un módulo de Python (matemáticas, aleatorio, tiempo...) |
+| `from programa import *` | importa… (el archivo / el programa / el fichero / archivo / programa / fichero) ‹m› | «usa el archivo utilidades.es» · «incluye el archivo mis funciones.es» | Usa otro programa escrito en español (un archivo .es): sus funciones, clases y variables quedan a mano. Así un programa grande se reparte en varios archivos |
+| `from ... import *` | importa… (todo lo de / todo lo del / todo lo que hay en / todo lo que tiene / todas las funciones de / todas las funciones del / las funciones de / las funciones del / lo de / lo del / lo que hay en / lo que tiene) [el módulo…] ‹m› | «usa todo lo de matemáticas» · «trae las funciones de utilidades.es» | Carga todo lo que hay en un módulo (o en otro programa en español) |
+| `from ... import` | (de / desde) [el módulo…] ‹m› importa… ‹nombres›<br>importa… ‹nombres› (de / desde) [el módulo…] ‹m› | «de matemáticas importa sqrt y pi» · «importa doble y triple de utilidades.es» | Carga algunas cosas de un módulo (o de otro programa en español) |
 | `try` | intenta… [hacer / esto / lo siguiente / que] | «intenta muestra 10 entre x si falla muestra no se puede» | Intenta hacer algo que puede fallar |
 | `except` | si (falla / fallo / falla algo / algo falla / da error / sale mal / hay un problema / hay problema / hay un error / hay error / hay algún error / ocurre un error / pasa algo) [(por / de tipo / del tipo / con) ‹error›] [(como / guardando en / llamado / y lo llamamos) ‹nombre›]<br>si hay [un / una / algún / alguna] ‹error› [(como / guardando en / llamado) ‹nombre›]<br>(en caso de / excepto si hay / excepto / except / si ocurre) [un / una] ‹error› [(como / guardando en / llamado) ‹nombre›]<br>(en caso de error / si no funciona / si no sale / si no se puede / si no ha funcionado / excepto / except)<br>(y 3 formas más) | «intenta muestra 10 entre x si falla muestra el error» | Lo que se hace si lo que se intentó falla |
 | `(el error que se atiende)` | (el / ese / este) (error / fallo)<br>(el / ese) (mensaje / motivo / texto / aviso) (de / del) (error / fallo)<br>lo que (ha fallado / fallo / ha salido mal / salió mal)<br>(que / por que) (ha fallado / fallo / ha salido mal / salió mal) | «intenta muestra 1 entre 0 si falla muestra qué ha fallado» | Dentro de «si falla»: qué ha fallado, explicado en español |
@@ -1052,6 +1054,7 @@ Donde una forma pone «palabra…», vale cualquiera de estas:
 | sigue… | sigue, seguir, continua, continuar, salta, saltar, salta a la siguiente, pasa a la siguiente, siguiente vuelta, pasa a la siguiente vuelta, salta esta vuelta, continue |
 | devuelve… | devuelve, devolver, retorna, retornar, regresa, regresar, responde, da como resultado, el resultado es, resultado, return |
 | distinto de… | distinto de, distinta de, distinto a, distinta a, diferente de, diferente a, !=, <>, no es igual a, no es igual que, no coincide con |
+| el módulo… | el módulo, la librería, la biblioteca, el archivo, el programa, el fichero, módulo, librería, biblioteca, archivo, programa, fichero |
 | espera… | espera, esperar, pausa, pausar, duerme, dormir, aguarda, aguardar, para durante |
 | función… | función, define, definir, define la función, definir la función, crea la función, crea una función, nueva función, procedimiento, acción, rutina, subprograma, método, def |
 | de mayor a menor… | de mayor a menor, de más a menos, al revés, del revés, al contrario, en orden inverso, en orden descendente, descendente, de más largo a más corto, de más larga a más corta, de la más larga a la más corta, de más largos a más cortos, de los más largos a los más cortos, de más largas a más cortas, de las más largas a las más cortas |

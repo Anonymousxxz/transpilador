@@ -57,6 +57,11 @@ def tipo_de_valor(valor: Any) -> str:
     return "objeto"
 
 
+def _es_constante(palabra: str) -> bool:
+    """«IVA», «PI», «ANCHO_MAXIMO»: escrito todo en mayúsculas (y con dos letras por lo menos)."""
+    return palabra.isupper() and sum(1 for letra in palabra if letra.isalpha()) >= 2
+
+
 def _minuscula_y_mayuscula(palabra: str, real: str) -> bool:
     """«perro» y «Perro»: la palabra empieza en minúscula y el nombre real, en mayúscula."""
     return palabra[:1].islower() and real[:1].isupper()
@@ -136,6 +141,16 @@ class Simbolos:
         if self.ambito == "modulo" and tipo not in ("func", "modulo"):
             self.del_modulo[clave] = real
 
+    def definidos(self) -> Dict[str, Optional[str]]:
+        """Los nombres creados aquí (no los que ya estaban en el espacio): nombre real → tipo."""
+        resultado: Dict[str, Optional[str]] = {
+            real: tipo for real, tipo in self._locales.values() if not real.startswith("_")
+        }
+        for real in self._clases.values():
+            if not real.startswith("_"):
+                resultado[real] = "clase"
+        return resultado
+
     def olvidar(self, real: str) -> None:
         """Quita un nombre que solo valía dentro de un bloque (la variable de un «según»)."""
         self._locales.pop(normalizar(real), None)
@@ -213,6 +228,8 @@ class Simbolos:
         if encontrado is not None and encontrado[1] not in ("clase", "modulo"):
             return encontrado[0]
         nombre = nombre_python(palabra)
+        if _es_constante(palabra):
+            return nombre.upper()  # «IVA vale 21»: lo que se escribe todo en mayúsculas se queda así
         if nombre in _PROTEGIDOS or (hasattr(builtins, nombre) and not nombre.startswith("_") and nombre.islower()):
             nombre += "_"
         return nombre

@@ -49,6 +49,16 @@ def test_el_programa_para_ir_mas_lejos_da_lo_que_dice():
     assert len(ejecutar(programa + "muestra fibonacci de 300\n").splitlines()[-1]) > 60
 
 
+def test_el_programa_en_varios_archivos_da_lo_que_dice(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    bloque = _readme().split("<!-- varios")[1].split("<!-- /varios -->")[0]
+    utilidades, principal = [trozo.split("```")[0] for trozo in bloque.split("```text\n")[1:]]
+    (tmp_path / "utilidades.es").write_text(utilidades, encoding="utf-8")
+    assert ejecutar(principal) == "42\n21\n"
+    assert ejecutar("usa utilidades\nmuestra doble de 4") == "8\n"
+    assert ejecutar("importa doble de utilidades\nmuestra doble de 5") == "10\n"
+
+
 def test_las_frases_del_dia_a_dia_funcionan(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "juego.es").write_text("muestra jugando\n", encoding="utf-8")

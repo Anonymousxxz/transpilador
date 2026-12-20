@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 from ..normalizar import infinitivos, normalizar, orden_de, preparar
+from . import modulos_es
 from .diccionario import Diccionario, cargar
 from .errores import ErrorEspanol, sugerir
 from .lexico import PALABRA, ErrorLexico, tokenizar
@@ -87,6 +88,7 @@ class Traduccion:
     :param abiertos: bloques que se quedaron sin cerrar al final.
     :param pendiente: True si el último bloque abierto no tiene nada dentro
         todavía (la consola tiene que pedir más líneas).
+    :param nombres: lo que crea el programa fuera de funciones (nombre → tipo).
     """
 
     codigo: str
@@ -95,6 +97,11 @@ class Traduccion:
     abiertos: int = 0
     pendiente: bool = False
     avisos: List[str] = field(default_factory=list)
+    #: Lo que crea el programa fuera de funciones (nombre → tipo): es lo que
+    #: ve otro programa que lo importe.
+    nombres: Dict[str, Optional[str]] = field(default_factory=dict)
+    #: Lo que se sabe de sus clases y métodos (para entender «rex ladra» en quien lo importe).
+    metodos: Dict[str, str] = field(default_factory=dict)
 
     def linea_espanol(self, linea_python: int) -> int:
         return self.origen.get(linea_python, 0)
@@ -650,6 +657,8 @@ class _Estado:
             abiertos=abiertos,
             pendiente=pendiente,
             avisos=list(self.avisos),
+            nombres=self.sim_modulo.definidos(),
+            metodos=dict(self.sim_modulo.metodos),
         )
 
 
@@ -748,6 +757,7 @@ class _Python:
                     texto = texto.rstrip() + "()"  # «saludar» a secas llama a la función
             return Analisis([Sentencia(texto, clase="expresion", define=[], asigna=[])])
         define, asigna = _nombres_asignados(self.arbol)
+        _aprender_de_los_programas(self.arbol, self.sim)
         return Analisis([Sentencia(texto, clase="sentencia", define=define, asigna=asigna)])
 
     def _continuacion(self, texto: str) -> Sentencia:
@@ -803,6 +813,21 @@ class _Python:
         return s
 
 
+def _aprender_de_los_programas(arbol: ast.AST, sim: Simbolos) -> None:
+    """``from utilidades import Perro``: lo que se sabe de las clases de otro programa en español."""
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Import):
+            modulos = [alias.name for alias in nodo.names]
+        elif isinstance(nodo, ast.ImportFrom) and nodo.module and not nodo.level:
+            modulos = [nodo.module]
+        else:
+            continue
+        for modulo in modulos:
+            for clave, valor in modulos_es.lo_que_trae(modulo).metodos.items():
+                if clave != " metodo actual":
+                    sim.metodos.setdefault(clave, valor)
+
+
 def _nombres_asignados(arbol: ast.AST) -> Tuple[List[Tuple[str, Optional[str]]], List[str]]:
     define: List[Tuple[str, Optional[str]]] = []
     asigna: List[str] = []
@@ -811,11 +836,17 @@ def _nombres_asignados(arbol: ast.AST) -> Tuple[List[Tuple[str, Optional[str]]],
             if nodo.id not in asigna:
                 asigna.append(nodo.id)
                 define.append((nodo.id, None))
-        elif isinstance(nodo, (ast.Import, ast.ImportFrom)):
+        elif isinstance(nodo, ast.Import):
             for alias in nodo.names:
-                nombre = (alias.asname or alias.name).split(".")[0]
-                if nombre != "*":
-                    define.append((nombre, "modulo" if isinstance(nodo, ast.Import) else None))
+                define.append(((alias.asname or alias.name).split(".")[0], "modulo"))
+        elif isinstance(nodo, ast.ImportFrom):
+            # Para entender luego «doble de 4» hay que saber que «doble» es una función.
+            tipos = modulos_es.lo_que_trae(nodo.module).nombres if nodo.module and not nodo.level else {}
+            for alias in nodo.names:
+                if alias.name == "*":
+                    define.extend(sorted(tipos.items()))
+                else:
+                    define.append((alias.asname or alias.name, tipos.get(alias.name)))
         elif isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
             define.append((nodo.name, "func"))
         elif isinstance(nodo, ast.ClassDef):
