@@ -1,0 +1,2155 @@
+"""Listas, tuplas, diccionarios y conjuntos.
+
+El elemento 2, el primero, los 3 últimos, del 2 al 4; añadir, quitar,
+cambiar, contar, quitar repetidos; claves y valores; uniones y comunes...
+Las posiciones se cuentan como las personas: el primero es el 1.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+from ..formas import RELLENO, definir_macros_py
+from ..lexico import NUMERO, PALABRA, TEXTO, nombre_python
+from ...normalizar import normalizar
+from ..nodos import Destino, Nodo, Resultado
+from . import COMPARACION, POSTFIJO, Entrada
+
+CATEGORIA = "Listas y colecciones"
+DICCIONARIOS = "Diccionarios"
+CONJUNTOS = "Conjuntos"
+
+Valores = Dict[str, Any]
+_NO_COLECCION = ("int", "float", "bool", "none", "func", "modulo")
+#: Tipos a los que se les puede sacar un trozo («los 2 primeros»).
+_SECUENCIAS = (None, "list", "str", "tuple", "range")
+#: Palabras que, en «cuántos ... hay en», piden el largo y no contar algo.
+_CANTIDADES = frozenset(
+    "elementos elemento cosas cosa valores valor datos dato letras letra caracteres caracter palabras numeros "
+    "veces claves lineas items".split()
+)
+
+definir_macros_py(
+    {
+        # Como <quitar>, pero sin «saca» (que además devuelve lo que saca).
+        "colecciones_borrar": [
+            "quita", "quitar", "quitale", "elimina", "eliminar", "eliminale", "borra", "borrar", "borrale",
+            "suprime", "suprimir",
+        ],
+        "colecciones_insertar": ["inserta", "insertar", "intercala", "intercalar", "coloca", "colocar"],
+        "colecciones_juntar": [
+            "junta", "juntar", "une", "unir", "concatena", "concatenar", "encadena", "encadenar", "combina",
+            "combinar", "mezcla", "mezclar", "fusiona", "fusionar",
+        ],
+        "colecciones_convertir": ["convierte", "convertir", "pasa", "pasar", "transforma", "transformar"],
+        "colecciones_cambiar": ["cambia", "cambiar", "sustituye", "sustituir", "reemplaza", "reemplazar"],
+    }
+)
+
+#: Posiciones con nombre (contando desde 1, como las personas).
+ORDINALES = {
+    "primero": 1, "primera": 1, "primer": 1, "segundo": 2, "segunda": 2, "tercero": 3, "tercera": 3,
+    "tercer": 3, "cuarto": 4, "cuarta": 4, "quinto": 5, "quinta": 5, "sexto": 6, "sexta": 6, "septimo": 7,
+    "septima": 7, "octavo": 8, "octava": 8, "noveno": 9, "novena": 9, "decimo": 10, "decima": 10,
+    "ultimo": -1, "ultima": -1, "penultimo": -2, "penultima": -2, "antepenultimo": -3, "antepenultima": -3,
+}
+#: Lo que puede ir detrás de un ordinal: «el primer elemento», «la última letra».
+_TRAS_ORDINAL = "[elemento|valor|numero|dato|lugar|letra|caracter]"
+_OTROS_ORDINALES = (
+    "cuarto|cuarta|quinto|quinta|sexto|sexta|septimo|septima|octavo|octava|noveno|novena|decimo|decima|"
+    "antepenultimo|antepenultima"
+)
+
+
+# ---------------------------------------------------------------------------
+# Utilidades
+# ---------------------------------------------------------------------------
+
+
+def _limpio(n: Nodo) -> bool:
+    """Un valor de verdad: no es un texto suelto ni una comparación."""
+    return not n.desconocido and not n.comparacion
+
+
+def _secuencia(x: Nodo) -> bool:
+    """Algo con posiciones: una lista, un texto, una tupla..."""
+    return _limpio(x) and x.tipo in _SECUENCIAS
+
+
+def _coleccion(x: Nodo) -> bool:
+    return _limpio(x) and x.tipo not in _NO_COLECCION
+
+
+def _entero(n: Nodo) -> bool:
+    """Un número entero (escrito tal cual o una variable que puede serlo)."""
+    if not _limpio(n):
+        return False
+    if n.es_literal:
+        return isinstance(n.valor, int) and not isinstance(n.valor, bool)
+    return n.tipo in (None, "int")
+
+
+def _posicion_valida(n: Nodo, p: Any) -> bool:
+    valor = p.entero(n)
+    return _entero(n) and (valor is None or valor > 0)
+
+
+def _indice(n: Nodo, p: Any) -> str:
+    """Posición de persona (desde 1) → índice de Python (desde 0)."""
+    valor = p.entero(n)
+    if valor is not None:
+        return repr(valor - 1 if valor > 0 else valor)
+    return p.desplazar(n, -1)
+
+
+def _inicio_trozo(n: Nodo, p: Any) -> str:
+    """Dónde empieza un trozo que empieza en la posición ``n`` («desde el 2» → 1)."""
+    valor = p.entero(n)
+    if valor == 1:
+        return ""
+    return _indice(n, p)
+
+
+def _trozo(x: Nodo, p: Any, desde: str, hasta: str, de: Sequence[Nodo] = (), paso: str = "") -> Nodo:
+    partes = "%s:%s" % (desde, hasta)
+    if paso:
+        partes += ":" + paso
+    tipo = x.tipo if x.tipo in ("list", "str", "tuple", "range") else None
+    return p.nodo("%s[%s]" % (p.envolver(x), partes), tipo, [x] + list(de))
+
+
+def _sin_articulos(texto: str) -> str:
+    palabras = texto.split()
+    while len(palabras) > 1 and normalizar(palabras[0]) in RELLENO:
+        palabras.pop(0)
+    return " ".join(palabras)
+
+
+def _palabra(n: Nodo, p: Any) -> str:
+    """Cómo se escribió un nombre de variable («la edad» → «edad»)."""
+    return _sin_articulos(p.texto_original(n.inicio, n.fin))
+
+
+def _clave_dicha(k: Nodo, p: Any) -> Optional[str]:
+    """Código de una clave de diccionario dicha con palabras: «la edad» → ``'edad'``.
+
+    Una variable que se sabe qué guarda (un número, una lista...) se toma por
+    su nombre, como en «la edad de persona». Una variable sin tipo conocido
+    (la de un bucle, un parámetro, algo pedido al usuario) se usa tal cual.
+    """
+    if k.comparacion:
+        return None
+    if k.desconocido:
+        return repr(_sin_articulos(str(k.valor))) if isinstance(k.valor, str) else None
+    if k.es_literal:
+        return k.codigo
+    if k.nombre_simple and k.codigo == k.nombre_simple:
+        if k.tipo is None or k.nombre_simple in p.sim.bucles:
+            return k.codigo
+        return repr(_palabra(k, p))
+    return k.codigo
+
+
+def _objetivo(x: Union[Destino, Nodo], p: Any) -> Tuple[str, Optional[str], Tuple[str, ...], bool]:
+    """(código, tipo, nombres simples, ¿no sirve?) de lo que se va a cambiar."""
+    if isinstance(x, Destino):
+        return x.codigo, x.tipo, tuple(x.nombres), bool(x.nuevos)
+    simples = (x.nombre_simple,) if x.nombre_simple and x.codigo == x.nombre_simple else ()
+    return p.envolver(x), x.tipo, simples, not _limpio(x)
+
+
+def _valor_en(p: Any, i: int, j: int) -> Optional[Nodo]:
+    """El valor escrito entre las piezas ``i`` y ``j`` (una expresión o un texto)."""
+    if i >= j:
+        return None
+    n = p.expresion_completa(i, j)
+    if n is not None and not n.dudoso and not n.desconocido:
+        return n
+    return p.plantilla(i, j)
+
+
+def _pares_limpios(pares: Sequence[Tuple[Nodo, Nodo]], p: Any) -> Optional[List[Tuple[str, Nodo]]]:
+    """Pares (código de la clave, valor); «la ciudad Madrid» → ('ciudad', 'Madrid')."""
+    resultado: List[Tuple[str, Nodo]] = []
+    for clave, valor in pares:
+        if clave.es_literal and isinstance(clave.valor, str) and normalizar(clave.valor) in RELLENO:
+            i, j = valor.inicio, valor.fin
+            if not (0 <= i < j <= p.n) or j - i < 2:
+                return None
+            t = p.t[i]
+            if t.tipo == PALABRA:
+                codigo_clave = repr(t.original)
+            elif t.tipo in (TEXTO, NUMERO):
+                nodo_clave = p.expresion_completa(i, i + 1)
+                if nodo_clave is None:
+                    return None
+                codigo_clave = nodo_clave.codigo
+            else:
+                return None
+            nuevo = _valor_en(p, i + 1, j)
+            if nuevo is None:
+                return None
+            resultado.append((codigo_clave, nuevo))
+            continue
+        resultado.append((clave.codigo, valor))
+    return resultado
+
+
+def _asignar(destino: str, nombres: Sequence[str], codigo: str, tipo: Optional[str] = None) -> Resultado:
+    """Una asignación que vuelve a guardar en una variable que ya existía."""
+    define = [(nombres[0], tipo)] if len(nombres) == 1 and destino == nombres[0] else []
+    return Resultado(codigo, define=define, asigna=list(nombres))
+
+
+def _como_conjunto(x: Nodo, p: Any) -> str:
+    return p.envolver(x) if x.tipo == "set" else "set(%s)" % x.codigo
+
+
+# ---------------------------------------------------------------------------
+# Posiciones
+# ---------------------------------------------------------------------------
+
+
+def _elemento(v: Valores, p: Any) -> Optional[Nodo]:
+    lista: Nodo = v["l"]
+    n: Nodo = v["n"]
+    if lista.tipo in _NO_COLECCION + ("dict", "set") or lista.desconocido or n.desconocido:
+        return None
+    if n.tipo in ("str", "list", "dict", "set", "tuple", "float", "bool") or n.comparacion:
+        return None
+    if p.entero(n) == 0:
+        return None
+    return p.nodo("%s[%s]" % (p.envolver(lista), _indice(n, p)), None, [lista, n])
+
+
+def _ordinal(posicion: int):
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        lista: Nodo = v["l"]
+        if lista.tipo in _NO_COLECCION + ("dict", "set") or lista.desconocido:
+            return None
+        indice = posicion - 1 if posicion > 0 else posicion
+        return p.nodo("%s[%d]" % (p.envolver(lista), indice), None, [lista])
+
+    return codigo
+
+
+def _ordinal_escrito(p: Any) -> Optional[int]:
+    """La posición del ordinal escrito en la orden actual («el quinto» → 5)."""
+    inicio, fin = p.actual
+    for k in range(inicio, min(fin, p.n)):
+        if p.t[k].tipo == PALABRA and p.t[k].clave in ORDINALES:
+            return ORDINALES[p.t[k].clave]
+    return None
+
+
+def _ordinal_dicho(v: Valores, p: Any) -> Optional[Nodo]:
+    posicion = _ordinal_escrito(p)
+    if posicion is None:
+        return None
+    return _ordinal(posicion)(v, p)
+
+
+# ---------------------------------------------------------------------------
+# Añadir
+# ---------------------------------------------------------------------------
+
+
+def _anadir(v: Valores, p: Any) -> Optional[Resultado]:
+    """«añade 3 a lista» → ``lista.append(3)`` (o ``.add`` en un conjunto)."""
+    codigo, tipo, nombres, no_sirve = _objetivo(v["l"], p)
+    x: Nodo = v["x"]
+    if no_sirve:
+        return None
+    if tipo in ("int", "float"):
+        return Resultado("%s += %s" % (codigo, x.codigo), asigna=list(nombres))
+    if tipo == "str":
+        return Resultado("%s += %s" % (codigo, p.texto_de(x)), asigna=list(nombres))
+    if tipo == "dict":
+        if x.tipo == "dict" and _limpio(x):
+            return Resultado("%s.update(%s)" % (codigo, x.codigo))  # «añade d a persona»
+        return None
+    if tipo in ("bool", "none", "func", "modulo", "tuple", "range"):
+        return None
+    if x.suelta:
+        return None  # «añade 4, 5 y 6 a lista» son varios: lo hace «extend»
+    if tipo == "set":
+        if x.tipo in ("set", "list") and _limpio(x):
+            return Resultado("%s.update(%s)" % (codigo, x.codigo))
+        return Resultado("%s.add(%s)" % (codigo, x.codigo))
+    return Resultado("%s.append(%s)" % (codigo, x.codigo))
+
+
+def _anadir_varios(v: Valores, p: Any) -> Optional[Resultado]:
+    destino: Destino = v["l"]
+    elementos = list(v["xs"])
+    if destino.tipo not in (None, "list", "set") or destino.nuevos or len(elementos) < 2:
+        return None
+    metodo = "update" if destino.tipo == "set" else "extend"
+    return Resultado("%s.%s([%s])" % (destino.codigo, metodo, ", ".join(e.codigo for e in elementos)))
+
+
+def _anadir_todo(v: Valores, p: Any) -> Optional[Resultado]:
+    """«añade a lista los de numeros» → ``lista.extend(numeros)``; en un diccionario, ``update``."""
+    codigo, tipo, _, no_sirve = _objetivo(v["l"], p)
+    otro: Nodo = v["o"]
+    if no_sirve or not _coleccion(otro):
+        return None
+    if tipo == "list":
+        return Resultado("%s.extend(%s)" % (codigo, otro.codigo))
+    if tipo in ("dict", "set") and otro.tipo in (None, "dict", "set", "list", "tuple"):
+        if tipo == "dict" and otro.tipo in ("set", "list", "tuple"):
+            return None
+        return Resultado("%s.update(%s)" % (codigo, otro.codigo))
+    return None
+
+
+def _anadir_si_falta(v: Valores, p: Any) -> Optional[Resultado]:
+    """«añade 3 a lista si no está» → solo si todavía no está."""
+    codigo, tipo, _, no_sirve = _objetivo(v["l"], p)
+    x: Nodo = v["x"]
+    if no_sirve or x.suelta or tipo not in (None, "list", "set"):
+        return None
+    if tipo == "set":
+        return Resultado("%s.add(%s)" % (codigo, x.codigo))
+    return Resultado("if %s not in %s: %s.append(%s)" % (p.envolver(x), codigo, codigo, x.codigo))
+
+
+def _insertar(posicion: Optional[int]):
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        destino: Destino = v["l"]
+        x: Nodo = v["x"]
+        if destino.tipo not in (None, "list") or destino.nuevos:
+            return None
+        if posicion is None:
+            n: Nodo = v["n"]
+            if not _posicion_valida(n, p):
+                return None
+            indice = _indice(n, p)
+        else:
+            indice = str(posicion)
+        return Resultado("%s.insert(%s, %s)" % (destino.codigo, indice, x.codigo))
+
+    return codigo
+
+
+# ---------------------------------------------------------------------------
+# Quitar
+# ---------------------------------------------------------------------------
+
+
+def _quitar(v: Valores, p: Any) -> Optional[Resultado]:
+    """«quita 3 de lista» → ``lista.remove(3)``; en un diccionario, borra la clave."""
+    destino: Destino = v["l"]
+    x: Nodo = v["x"]
+    if destino.tipo in ("int", "float"):
+        return Resultado("%s -= %s" % (destino.codigo, x.codigo), asigna=list(destino.nombres))
+    if destino.tipo == "dict":
+        clave = _clave_dicha(x, p)
+        if clave is None:
+            return None
+        return Resultado("%s.pop(%s, None)" % (destino.codigo, clave))
+    if destino.tipo == "set":
+        return Resultado("%s.discard(%s)" % (destino.codigo, x.codigo))
+    if destino.tipo == "str":
+        return Resultado(
+            "%s = %s.replace(%s, '')" % (destino.codigo, destino.codigo, x.codigo), asigna=list(destino.nombres)
+        )
+    if destino.nuevos or destino.tipo in ("bool", "none", "func", "modulo", "tuple", "range"):
+        return None
+    return Resultado("%s.remove(%s)" % (destino.codigo, x.codigo))
+
+
+def _quitar_clave(v: Valores, p: Any) -> Optional[Resultado]:
+    destino: Destino = v["d"]
+    if destino.nuevos or destino.tipo not in (None, "dict"):
+        return None
+    clave = _clave_dicha(v["k"], p)
+    if clave is None:
+        return None
+    return Resultado("%s.pop(%s, None)" % (destino.codigo, clave))
+
+
+def _sacar(indice: str):
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        lista: Nodo = v["l"]
+        if lista.tipo not in (None, "list") or lista.desconocido:
+            return None
+        return p.nodo("%s.pop(%s)" % (p.envolver(lista), indice), None, [lista])
+
+    return codigo
+
+
+def _sacar_posicion(v: Valores, p: Any) -> Optional[Nodo]:
+    lista: Nodo = v["l"]
+    n: Nodo = v["n"]
+    if lista.tipo not in (None, "list") or not _limpio(lista) or not _posicion_valida(n, p):
+        return None
+    return p.nodo("%s.pop(%s)" % (p.envolver(lista), _indice(n, p)), None, [lista, n])
+
+
+def _borrar_en(indice: Optional[str]):
+    """«quita el último de lista» (sin enseñarlo): ``lista.pop()``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        destino: Destino = v["l"]
+        if destino.nuevos or destino.tipo not in (None, "list"):
+            return None
+        if indice is None:
+            n: Nodo = v["n"]
+            if not _posicion_valida(n, p):
+                return None
+            donde = _indice(n, p)
+        else:
+            donde = indice
+        return Resultado("%s.pop(%s)" % (destino.codigo, donde))
+
+    return codigo
+
+
+def _borrar_ordinal(v: Valores, p: Any) -> Optional[Resultado]:
+    posicion = _ordinal_escrito(p)
+    if posicion is None:
+        return None
+    return _borrar_en(repr(posicion - 1 if posicion > 0 else posicion))(v, p)
+
+
+def _borrar_trozo(cual: str):
+    """«quita los 2 primeros de lista» → ``del lista[:2]`` (en un texto, se guarda el resto)."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        destino: Destino = v["l"]
+        if destino.nuevos or destino.tipo not in (None, "list", "str"):
+            return None
+        if cual == "entre":
+            a: Nodo = v["a"]
+            b: Nodo = v["b"]
+            if not (_posicion_valida(a, p) and _posicion_valida(b, p)):
+                return None
+            trozo, resto = "%s:%s" % (_inicio_trozo(a, p), b.codigo), None
+            if destino.tipo == "str":
+                resto = "%s[:%s] + %s[%s:]" % (
+                    destino.codigo, _indice(a, p), destino.codigo, b.codigo,
+                )
+        else:
+            n: Nodo = v["n"]
+            if not _entero(n):
+                return None
+            if cual == "primeros":
+                trozo = ":%s" % n.codigo
+                resto = "%s[%s:]" % (destino.codigo, n.codigo)
+            else:
+                trozo = "-%s:" % p.envolver(n)
+                resto = "%s[:-%s]" % (destino.codigo, p.envolver(n))
+        if destino.tipo == "str":
+            return _asignar(destino.codigo, destino.nombres, "%s = %s" % (destino.codigo, resto), "str")
+        return Resultado("del %s[%s]" % (destino.codigo, trozo))
+
+    return codigo
+
+
+def _quitar_repetidos(v: Valores, p: Any) -> Optional[Resultado]:
+    destino: Destino = v["l"]
+    if destino.nuevos or destino.tipo not in (None, "list", "str"):
+        return None
+    if destino.tipo == "str":
+        codigo = "%s = ''.join(dict.fromkeys(%s))" % (destino.codigo, destino.codigo)
+        return _asignar(destino.codigo, destino.nombres, codigo, "str")
+    return Resultado("%s[:] = list(dict.fromkeys(%s))" % (destino.codigo, destino.codigo))
+
+
+def _quitar_todos(v: Valores, p: Any) -> Optional[Resultado]:
+    """«quita todos los 2 de lista»; «quita todos los elementos de lista» la vacía."""
+    destino: Destino = v["l"]
+    x: Nodo = v["x"]
+    if destino.nuevos or destino.tipo not in (None, "list", "set", "str", "dict"):
+        return None
+    if x.desconocido and isinstance(x.valor, str) and normalizar(x.valor) in _CANTIDADES:
+        return Resultado("%s.clear()" % destino.codigo) if destino.tipo != "str" else None
+    if not _limpio(x) and not x.desconocido:
+        return None
+    if destino.tipo == "dict":
+        return None
+    if destino.tipo == "set":
+        return Resultado("%s.discard(%s)" % (destino.codigo, x.codigo))
+    if destino.tipo == "str":
+        codigo = "%s = %s.replace(%s, '')" % (destino.codigo, destino.codigo, x.codigo)
+        return _asignar(destino.codigo, destino.nombres, codigo, "str")
+    return Resultado("%s[:] = [_x for _x in %s if _x != %s]" % (destino.codigo, destino.codigo, p.envolver(x)))
+
+
+def _metodo_lista(metodo: str, argumentos: str = ""):
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        destino: Destino = v["l"]
+        if destino.nuevos or destino.tipo not in (None, "list", "dict", "set"):
+            return None
+        if metodo in ("sort", "reverse") and destino.tipo not in (None, "list"):
+            return None
+        return Resultado("%s.%s(%s)" % (destino.codigo, metodo, argumentos))
+
+    return codigo
+
+
+def _invertir(v: Valores, p: Any) -> Optional[Resultado]:
+    destino: Destino = v["l"]
+    if destino.nuevos:
+        return None
+    if destino.tipo == "str":
+        return Resultado("%s = %s[::-1]" % (destino.codigo, destino.codigo), asigna=list(destino.nombres))
+    if destino.tipo not in (None, "list"):
+        return None
+    return Resultado("%s.reverse()" % destino.codigo)
+
+
+# ---------------------------------------------------------------------------
+# Cambiar
+# ---------------------------------------------------------------------------
+
+
+def _cambiar_por(v: Valores, p: Any) -> Optional[Resultado]:
+    """«cambia el elemento 2 de lista por 7» → ``lista[1] = 7``."""
+    destino: Destino = v["d"]
+    x: Nodo = v["x"]
+    if destino.nuevos or not destino.codigo or "," in destino.codigo and destino.tipo == "tuple":
+        return None
+    if destino.tipo in ("func", "modulo", "clase"):
+        return None
+    codigo = "%s = %s" % (destino.codigo, x.codigo)
+    return _asignar(destino.codigo, destino.nombres, codigo, x.tipo)
+
+
+def _cambiar_en_lista(v: Valores, p: Any) -> Optional[Resultado]:
+    """«cambia 2 por 7 en lista» → todos los 2 pasan a ser 7."""
+    destino: Destino = v["l"]
+    a: Nodo = v["a"]
+    b: Nodo = v["b"]
+    if destino.nuevos or destino.tipo != "list":
+        return None
+    return Resultado(
+        "%s[:] = [%s if _x == %s else _x for _x in %s]" % (destino.codigo, b.codigo, p.envolver(a), destino.codigo)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Contar y buscar
+# ---------------------------------------------------------------------------
+
+
+def _contar(v: Valores, p: Any) -> Optional[Nodo]:
+    """«cuántas veces está 2 en lista» → ``lista.count(2)``."""
+    x: Nodo = v["x"]
+    y: Nodo = v["y"]
+    if not _limpio(x) or x.tipo not in (None, "list", "str", "tuple"):
+        return None
+    if y.tipo == "range" or y.comparacion:
+        return None
+    if y.desconocido and isinstance(y.valor, str) and normalizar(y.valor) in _CANTIDADES:
+        return None  # «cuántos elementos hay en lista» es el largo, no contar
+    elemento = y.codigo
+    hijos = [x, y]
+    if x.tipo == "str" and y.nombre_simple and y.codigo == y.nombre_simple and y.tipo not in (None, "str"):
+        # «cuántas a hay en texto» con una variable «a» que es un número: la letra.
+        elemento = repr(_palabra(y, p))
+        hijos = [x]
+    return p.nodo("%s.count(%s)" % (p.envolver(x), elemento), "int", hijos)
+
+
+def _posicion(v: Valores, p: Any) -> Optional[Nodo]:
+    x: Nodo = v["x"]
+    lista: Nodo = v["l"]
+    if lista.tipo in _NO_COLECCION + ("dict", "set") or lista.desconocido:
+        return None
+    return p.nodo("_es.posicion(%s, %s)" % (lista.codigo, x.codigo), "int", [x, lista])
+
+
+def _posiciones(v: Valores, p: Any) -> Optional[Nodo]:
+    """Todas las posiciones (desde 1) donde aparece algo."""
+    x: Nodo = v["x"]
+    lista: Nodo = v["l"]
+    if not _secuencia(lista):
+        return None
+    return p.nodo(
+        "[_i + 1 for _i, _x in enumerate(%s) if _x == %s]" % (lista.codigo, p.envolver(x)), "list", [x, lista]
+    )
+
+
+def _mas_repetido(funcion: str):
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        lista: Nodo = v["l"]
+        if not _limpio(lista) or lista.tipo not in (None, "list", "tuple", "str"):
+            return None
+        return p.nodo("%s(%s, key=%s.count)" % (funcion, lista.codigo, p.envolver(lista)), None, [lista])
+
+    return codigo
+
+
+def _cuantos_distintos(v: Valores, p: Any) -> Optional[Nodo]:
+    lista: Nodo = v["l"]
+    if not _coleccion(lista):
+        return None
+    return p.nodo("len(set(%s))" % lista.codigo, "int", [lista])
+
+
+def _tiene_repetidos(negado: bool):
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        lista: Nodo = v["l"]
+        if not _limpio(lista) or lista.tipo not in (None, "list", "tuple", "str"):
+            return None
+        operador = "==" if negado else "!="
+        texto = "len(%s) %s len(set(%s))" % (lista.codigo, operador, lista.codigo)
+        return p.nodo(texto, "bool", [lista], sujeto=lista, comparacion="repetidos")
+
+    return codigo
+
+
+# ---------------------------------------------------------------------------
+# Trozos (contando desde 1)
+# ---------------------------------------------------------------------------
+
+
+def _primeros(v: Valores, p: Any) -> Optional[Nodo]:
+    """«los 2 primeros de lista» → ``lista[:2]``."""
+    x: Nodo = v["x"]
+    n: Nodo = v["n"]
+    if not _secuencia(x) or not _entero(n):
+        return None
+    return _trozo(x, p, "", n.codigo, [n])
+
+
+def _ultimos(v: Valores, p: Any) -> Optional[Nodo]:
+    """«los 2 últimos de lista» → ``lista[-2:]``."""
+    x: Nodo = v["x"]
+    n: Nodo = v["n"]
+    if not _secuencia(x) or not _entero(n):
+        return None
+    return _trozo(x, p, "-" + p.envolver(n), "", [n])
+
+
+def _entre_posiciones(v: Valores, p: Any) -> Optional[Nodo]:
+    """«del 2 al 4 de lista» → ``lista[1:4]`` (los dos incluidos)."""
+    x: Nodo = v["x"]
+    a: Nodo = v["a"]
+    b: Nodo = v["b"]
+    if not _secuencia(x) or x.tipo == "range" or not _posicion_valida(a, p) or not _posicion_valida(b, p):
+        return None
+    return _trozo(x, p, _inicio_trozo(a, p), b.codigo, [a, b])
+
+
+def _desde_posicion(v: Valores, p: Any) -> Optional[Nodo]:
+    """«lista desde el 2» → ``lista[1:]``."""
+    x: Nodo = v["x"]
+    n: Nodo = v["n"]
+    if not _secuencia(x) or x.tipo == "range" or not _posicion_valida(n, p):
+        return None
+    return _trozo(x, p, _indice(n, p), "", [n])
+
+
+def _hasta_posicion(v: Valores, p: Any) -> Optional[Nodo]:
+    """«lista hasta el 3» → ``lista[:3]``."""
+    x: Nodo = v["x"]
+    n: Nodo = v["n"]
+    if not _secuencia(x) or x.tipo == "range" or not _posicion_valida(n, p):
+        return None
+    return _trozo(x, p, "", n.codigo, [n])
+
+
+def _sigue_de(p: Any) -> bool:
+    """¿Va un «de» justo detrás? («x menos el primero de lista» es una resta)."""
+    _, fin = p.actual
+    return fin < p.n and p.t[fin].tipo == PALABRA and p.t[fin].clave in ("de", "del")
+
+
+def _sin_primero(v: Valores, p: Any) -> Optional[Nodo]:
+    x: Nodo = v["x"]
+    if not _secuencia(x) or x.tipo == "range" or _sigue_de(p):
+        return None
+    return _trozo(x, p, "1", "")
+
+
+def _sin_ultimo(v: Valores, p: Any) -> Optional[Nodo]:
+    x: Nodo = v["x"]
+    if not _secuencia(x) or x.tipo == "range" or _sigue_de(p):
+        return None
+    return _trozo(x, p, "", "-1")
+
+
+def _de_n_en_n(v: Valores, p: Any) -> Optional[Nodo]:
+    """«lista de 2 en 2» → ``lista[::2]``."""
+    x: Nodo = v["x"]
+    n: Nodo = v["n"]
+    otro: Optional[Nodo] = v.get("n2")
+    if not _secuencia(x) or x.tipo == "range" or not _entero(n) or p.entero(n) == 0:
+        return None
+    if otro is not None and otro.codigo != n.codigo:
+        return None
+    return _trozo(x, p, "", "", [n], paso=n.codigo)
+
+
+# ---------------------------------------------------------------------------
+# Construir listas
+# ---------------------------------------------------------------------------
+
+
+def _lista_repetida(valor: Optional[str]):
+    """«una lista de 5 ceros» → ``[0] * 5``; «lista de 3 veces hola» → ``['hola'] * 3``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        n: Nodo = v["n"]
+        if not _entero(n):
+            return None
+        hijos = [n]
+        if valor is None:
+            x: Nodo = v["x"]
+            if x.comparacion:
+                return None
+            elemento = x.codigo
+            hijos.append(x)
+        else:
+            elemento = valor
+        return p.nodo("[%s] * %s" % (elemento, p.envolver(n)), "list", hijos)
+
+    return codigo
+
+
+def _listas_vacias(v: Valores, p: Any) -> Optional[Nodo]:
+    n: Nodo = v["n"]
+    if not _entero(n):
+        return None
+    return p.nodo("[[] for _ in range(%s)]" % n.codigo, "list", [n])
+
+
+def _codigo_rango(a: Nodo, b: Nodo, p: Any) -> str:
+    """Los números de ``a`` a ``b``, los dos incluidos (hacia atrás si hace falta)."""
+    ea, eb = p.entero(a), p.entero(b)
+    if ea is not None and eb is not None:
+        if ea <= eb:
+            return "range(%d, %d)" % (ea, eb + 1)
+        return "range(%d, %d, -1)" % (ea, eb - 1)
+    if ea is not None:
+        return "range(%d, %s)" % (ea, p.desplazar(b, 1))
+    return "_es.rango(%s, %s)" % (a.codigo, b.codigo)
+
+
+def _lista_numeros(v: Valores, p: Any) -> Optional[Nodo]:
+    """«una lista con los números del 1 al 10» → ``list(range(1, 11))``."""
+    a: Nodo = v["a"]
+    b: Nodo = v["b"]
+    if not (_entero(a) and _entero(b)):
+        return None
+    return p.nodo("list(%s)" % _codigo_rango(a, b, p), "list", [a, b])
+
+
+def _juntar(v: Valores, p: Any) -> Optional[Nodo]:
+    """«junta lista y numeros» → ``lista + numeros`` (en diccionarios y conjuntos, los une)."""
+    a: Nodo = v["a"]
+    b: Nodo = v["b"]
+    if not (_limpio(a) and _limpio(b)):
+        return None
+    if a.tipo == b.tipo == "dict":
+        return p.nodo("{**%s, **%s}" % (a.codigo, b.codigo), "dict", [a, b])
+    if a.tipo == b.tipo == "set":
+        return p.nodo("%s | %s" % (p.envolver(a), p.envolver(b)), "set", [a, b])
+    if a.tipo == b.tipo == "tuple":
+        return p.nodo("%s + %s" % (p.envolver(a), p.envolver(b)), "tuple", [a, b])
+    tipos = {a.tipo, b.tipo}
+    if "list" in tipos and tipos <= {"list", None}:
+        return p.nodo("%s + %s" % (p.envolver(a), p.envolver(b)), "list", [a, b])
+    if "list" in tipos and tipos <= {"list", "tuple", "set", "range"}:
+        return p.nodo("list(%s) + list(%s)" % (a.codigo, b.codigo), "list", [a, b])
+    return None
+
+
+def _sin_repetidos(v: Valores, p: Any) -> Optional[Nodo]:
+    """Sin repetidos y en el mismo orden: ``list(dict.fromkeys(lista))``."""
+    x: Nodo = v["x"]
+    if not _limpio(x) or x.tipo not in (None, "list", "tuple", "str", "range"):
+        return None
+    if x.tipo == "str":
+        return p.nodo("''.join(dict.fromkeys(%s))" % x.codigo, "str", [x])
+    return p.nodo("list(dict.fromkeys(%s))" % x.codigo, "list", [x])
+
+
+def _convertir(funcion: str, tipo: str):
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        if not _limpio(x) or x.tipo in ("int", "float", "bool", "none", "func", "modulo", "clase"):
+            return None
+        if funcion == "dict" and x.tipo in ("str", "set", "range"):
+            return None
+        return p.nodo("%s(%s)" % (funcion, x.codigo), tipo, [x])
+
+    return codigo
+
+
+# ---------------------------------------------------------------------------
+# Tablas (listas de listas)
+# ---------------------------------------------------------------------------
+
+#: Con qué se llena una tabla nueva: «de ceros», «de espacios»...
+_RELLENOS_TABLA = {
+    "ceros": "0", "cero": "0", "unos": "1", "uno": "1", "espacios": "' '", "espacio": "' '",
+    "huecos": "None", "vacios": "None", "vacias": "None", "nada": "None", "guiones": "'-'", "puntos": "'.'",
+}
+
+
+def _celda(v: Valores, p: Any) -> Optional[Nodo]:
+    t: Nodo = v["t"]
+    f: Nodo = v["f"]
+    c: Nodo = v["c"]
+    if not _secuencia(t) or t.tipo in ("str", "range") or not (_posicion_valida(f, p) and _posicion_valida(c, p)):
+        return None
+    return p.nodo("%s[%s][%s]" % (p.envolver(t), _indice(f, p), _indice(c, p)), None, [t, f, c])
+
+
+def _fila(v: Valores, p: Any) -> Optional[Nodo]:
+    t: Nodo = v["t"]
+    f: Nodo = v["f"]
+    if not _secuencia(t) or t.tipo in ("str", "range") or not _posicion_valida(f, p):
+        return None
+    return p.nodo("%s[%s]" % (p.envolver(t), _indice(f, p)), None, [t, f])
+
+
+def _columna(v: Valores, p: Any) -> Optional[Nodo]:
+    t: Nodo = v["t"]
+    c: Nodo = v["c"]
+    if not _secuencia(t) or t.tipo in ("str", "range") or not _posicion_valida(c, p):
+        return None
+    return p.nodo("[_fila[%s] for _fila in %s]" % (_indice(c, p), t.codigo), "list", [t, c])
+
+
+def _tabla(v: Valores, p: Any) -> Optional[Nodo]:
+    """«una tabla de 3 por 4» → 3 filas de 4 ceros (cada fila, una lista distinta)."""
+    f: Nodo = v["f"]
+    c: Nodo = v["c"]
+    x: Optional[Nodo] = v.get("x")
+    if not (_entero(f) and _entero(c)):
+        return None
+    hijos = [f, c]
+    relleno = "0"
+    if x is not None:
+        if x.desconocido and isinstance(x.valor, str):
+            relleno = _RELLENOS_TABLA.get(normalizar(_sin_articulos(x.valor)), x.codigo)
+        elif x.comparacion:
+            return None
+        else:
+            relleno = x.codigo
+            hijos.append(x)
+    return p.nodo("[[%s] * %s for _ in range(%s)]" % (relleno, p.envolver(c), f.codigo), "list", hijos)
+
+
+# ---------------------------------------------------------------------------
+# Tuplas
+# ---------------------------------------------------------------------------
+
+
+def _repartir(v: Valores, p: Any) -> Optional[Resultado]:
+    """«reparte punto en x e y» → ``x, y = punto``."""
+    t: Nodo = v["t"]
+    destino: Destino = v["ds"]
+    if not _coleccion(t) or len(destino.nombres) < 2 and "," not in destino.codigo:
+        return None
+    return Resultado(
+        "%s = %s" % (destino.codigo, t.codigo),
+        define=[(n, None) for n in destino.nuevos],
+        asigna=list(destino.nombres),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Diccionarios
+# ---------------------------------------------------------------------------
+
+
+def _es_diccionario(d: Nodo) -> bool:
+    return _limpio(d) and not d.es_literal and d.tipo in (None, "dict")
+
+
+def _dato(v: Valores, p: Any) -> Optional[Nodo]:
+    """«nombre de persona» → ``persona['nombre']`` (o ``persona.nombre`` en un objeto)."""
+    clave: Nodo = v["k"]
+    d: Nodo = v["d"]
+    if d.desconocido or d.es_literal or d.tipo in ("int", "float", "bool", "none", "str", "list", "tuple", "range", "set"):
+        return None
+    if clave.desconocido and len(clave.desconocidas) == 1:
+        texto = str(clave.valor)
+    elif clave.es_literal and isinstance(clave.valor, str) and not clave.desconocido:
+        texto = clave.valor
+    elif clave.nombre_simple and clave.codigo == clave.nombre_simple and d.tipo in ("dict", "objeto", "modulo", "clase"):
+        texto = p.texto_original(clave.inicio, clave.fin)
+    else:
+        return None
+    texto = _sin_articulos(texto)
+    if d.tipo == "dict":
+        codigo = "%s[%r]" % (p.envolver(d), texto)
+    elif d.tipo in ("objeto", "modulo", "clase") and texto.replace(" ", "_").isidentifier():
+        codigo = "%s.%s" % (p.envolver(d), nombre_python(texto.replace(" ", "_")))
+    elif d.tipo is None and d.nombre_simple:
+        codigo = "_es.dato(%s, %r)" % (d.codigo, texto)
+    else:
+        return None
+    return p.nodo(codigo, None, [d])
+
+
+def _dato_o(v: Valores, p: Any) -> Optional[Nodo]:
+    """«la edad de persona o 0 si no está» → ``persona.get('edad', 0)``."""
+    d: Nodo = v["d"]
+    x: Nodo = v["x"]
+    if not _es_diccionario(d) or x.comparacion:
+        return None
+    clave = _clave_dicha(v["k"], p)
+    if clave is None:
+        return None
+    return p.nodo("%s.get(%s, %s)" % (p.envolver(d), clave, x.codigo), None, [d, x])
+
+
+def _claves(v: Valores, p: Any) -> Optional[Nodo]:
+    d: Nodo = v["d"]
+    if d.tipo not in (None, "dict") or d.desconocido:
+        return None
+    return p.nodo("list(%s.keys())" % p.envolver(d), "list", [d])
+
+
+def _valores(v: Valores, p: Any) -> Optional[Nodo]:
+    d: Nodo = v["d"]
+    if d.tipo not in (None, "dict") or d.desconocido:
+        return None
+    return p.nodo("list(%s.values())" % p.envolver(d), "list", [d])
+
+
+def _parejas(v: Valores, p: Any) -> Optional[Nodo]:
+    d: Nodo = v["d"]
+    if not _es_diccionario(d):
+        return None
+    return p.nodo("list(%s.items())" % p.envolver(d), "list", [d])
+
+
+def _mostrar_parejas(v: Valores, p: Any) -> Optional[str]:
+    nodo = _parejas(v, p)
+    return None if nodo is None else "print(%s)" % nodo.codigo
+
+
+def _tiene_clave(negado: bool):
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        d: Nodo = v["d"]
+        if not _es_diccionario(d):
+            return None
+        clave = _clave_dicha(v["k"], p)
+        if clave is None:
+            return None
+        operador = "not in" if negado else "in"
+        return p.nodo("%s %s %s" % (clave, operador, p.envolver(d)), "bool", [d], sujeto=d, comparacion=operador)
+
+    return codigo
+
+
+def _poner_pares(v: Valores, p: Any) -> Optional[Resultado]:
+    """«añade a persona ciudad Madrid» → ``persona['ciudad'] = 'Madrid'``."""
+    codigo, tipo, _, no_sirve = _objetivo(v["d"], p)
+    if no_sirve or tipo != "dict":
+        return None
+    pares = _pares_limpios(v["ps"], p)
+    if not pares:
+        return None
+    if len(pares) == 1:
+        clave, valor = pares[0]
+        return Resultado("%s[%s] = %s" % (codigo, clave, valor.codigo))
+    return Resultado("%s.update({%s})" % (codigo, ", ".join("%s: %s" % (k, x.codigo) for k, x in pares)))
+
+
+def _poner_clave(v: Valores, p: Any) -> Optional[Resultado]:
+    """«añade a persona la clave ciudad con el valor Madrid»."""
+    codigo, tipo, _, no_sirve = _objetivo(v["d"], p)
+    x: Nodo = v["x"]
+    if no_sirve or tipo not in (None, "dict"):
+        return None
+    clave = _clave_dicha(v["k"], p)
+    if clave is None:
+        return None
+    return Resultado("%s[%s] = %s" % (codigo, clave, x.codigo))
+
+
+def _diccionario_de_listas(v: Valores, p: Any) -> Optional[Nodo]:
+    """Las claves de una lista y los valores de otra: ``dict(zip(claves, valores))``."""
+    k: Nodo = v["k"]
+    x: Nodo = v["x"]
+    if not (_coleccion(k) and _coleccion(x)) or "dict" in (k.tipo, x.tipo):
+        return None
+    return p.nodo("dict(zip(%s, %s))" % (k.codigo, x.codigo), "dict", [k, x])
+
+
+def _diccionario_con_valor(v: Valores, p: Any) -> Optional[Nodo]:
+    """Todas las claves con el mismo valor: ``dict.fromkeys(claves, 0)``."""
+    k: Nodo = v["k"]
+    x: Nodo = v["x"]
+    if not _coleccion(k) or x.comparacion:
+        return None
+    return p.nodo("dict.fromkeys(%s, %s)" % (k.codigo, x.codigo), "dict", [k, x])
+
+
+def _clave_de_valor(v: Valores, p: Any) -> Optional[Nodo]:
+    """La (primera) clave que tiene un valor; nada si ninguna lo tiene."""
+    d: Nodo = v["d"]
+    x: Nodo = v["x"]
+    if not _es_diccionario(d) or x.comparacion:
+        return None
+    return p.nodo(
+        "next((_k for _k, _v in %s.items() if _v == %s), None)" % (p.envolver(d), p.envolver(x)), None, [d, x]
+    )
+
+
+def _cuantas_claves(v: Valores, p: Any) -> Optional[Nodo]:
+    d: Nodo = v["d"]
+    if not _es_diccionario(d):
+        return None
+    return p.nodo("len(%s)" % d.codigo, "int", [d])
+
+
+# ---------------------------------------------------------------------------
+# Conjuntos
+# ---------------------------------------------------------------------------
+
+
+def _dos_colecciones(v: Valores) -> Optional[Tuple[Nodo, Nodo]]:
+    a: Nodo = v["a"]
+    b: Nodo = v["b"]
+    if not (_coleccion(a) and _coleccion(b)) or "str" in (a.tipo, b.tipo):
+        return None
+    return a, b
+
+
+def _union(v: Valores, p: Any) -> Optional[Nodo]:
+    par = _dos_colecciones(v)
+    if par is None:
+        return None
+    a, b = par
+    if a.tipo == b.tipo == "set":
+        return p.nodo("%s | %s" % (p.envolver(a), p.envolver(b)), "set", [a, b])
+    if a.tipo == b.tipo == "dict":
+        return p.nodo("{**%s, **%s}" % (a.codigo, b.codigo), "dict", [a, b])
+    if a.tipo == b.tipo == "list":
+        return p.nodo("list(dict.fromkeys(%s + %s))" % (p.envolver(a), p.envolver(b)), "list", [a, b])
+    return p.nodo("set(%s) | set(%s)" % (a.codigo, b.codigo), "set", [a, b])
+
+
+def _comunes(v: Valores, p: Any) -> Optional[Nodo]:
+    par = _dos_colecciones(v)
+    if par is None:
+        return None
+    a, b = par
+    if a.tipo == b.tipo == "set":
+        return p.nodo("%s & %s" % (p.envolver(a), p.envolver(b)), "set", [a, b])
+    if a.tipo in ("list", "tuple"):
+        return p.nodo("[_x for _x in dict.fromkeys(%s) if _x in %s]" % (a.codigo, p.envolver(b)), "list", [a, b])
+    return p.nodo("set(%s) & set(%s)" % (a.codigo, b.codigo), "set", [a, b])
+
+
+def _diferencia(v: Valores, p: Any) -> Optional[Nodo]:
+    par = _dos_colecciones(v)
+    if par is None:
+        return None
+    a, b = par
+    if a.tipo == b.tipo == "set":
+        return p.nodo("%s - %s" % (p.envolver(a), p.envolver(b)), "set", [a, b])
+    if a.tipo in ("list", "tuple"):
+        return p.nodo("[_x for _x in %s if _x not in %s]" % (a.codigo, p.envolver(b)), "list", [a, b])
+    if a.tipo == "set":
+        return p.nodo("%s - set(%s)" % (p.envolver(a), b.codigo), "set", [a, b])
+    return p.nodo("set(%s) - set(%s)" % (a.codigo, b.codigo), "set", [a, b])
+
+
+def _solo_en_uno(v: Valores, p: Any) -> Optional[Nodo]:
+    par = _dos_colecciones(v)
+    if par is None:
+        return None
+    a, b = par
+    if a.tipo == b.tipo == "set":
+        return p.nodo("%s ^ %s" % (p.envolver(a), p.envolver(b)), "set", [a, b])
+    if a.tipo == b.tipo == "list":
+        return p.nodo(
+            "[_x for _x in %s if _x not in %s] + [_x for _x in %s if _x not in %s]"
+            % (a.codigo, p.envolver(b), b.codigo, p.envolver(a)),
+            "list",
+            [a, b],
+        )
+    return p.nodo("set(%s) ^ set(%s)" % (a.codigo, b.codigo), "set", [a, b])
+
+
+def _incluido(operador: str):
+    """«colores es subconjunto de todos» → ``colores <= todos``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        par = _dos_colecciones(v)
+        if par is None:
+            return None
+        a, b = par
+        texto = "%s %s %s" % (_como_conjunto(a, p), operador, _como_conjunto(b, p))
+        return p.nodo(texto, "bool", [a, b], sujeto=a, comparacion="subconjunto")
+
+    return codigo
+
+
+def _parte_de(v: Valores, p: Any) -> Optional[Nodo]:
+    """«a es parte de b»: si «a» es un grupo, que todos estén; si no, que esté."""
+    a: Nodo = v["a"]
+    b: Nodo = v["b"]
+    if not _coleccion(b) or a.comparacion:
+        return None
+    if a.tipo in ("list", "set", "tuple"):
+        return _incluido("<=")(v, p)
+    nodo = p.nodo("%s in %s" % (p.envolver(a), p.envolver(b)), "bool", [a, b], sujeto=a, comparacion="in")
+    return nodo.con(dudoso=True) if a.desconocido and len(a.desconocidas) > 1 else nodo
+
+
+def _sin_nada_comun(negado: bool):
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        par = _dos_colecciones(v)
+        if par is None:
+            return None
+        a, b = par
+        texto = "%s.isdisjoint(%s)" % (_como_conjunto(a, p), b.codigo)
+        if negado:
+            texto = "not " + texto
+        return p.nodo(texto, "bool", [a, b], sujeto=a, comparacion="comun")
+
+    return codigo
+
+
+# ---------------------------------------------------------------------------
+# Otras
+# ---------------------------------------------------------------------------
+
+
+def _copia(v: Valores, p: Any) -> Optional[Nodo]:
+    x: Nodo = v["x"]
+    if x.tipo not in (None, "list", "dict", "set") or x.desconocido:
+        return None
+    return p.nodo("%s.copy()" % p.envolver(x), x.tipo, [x])
+
+
+def _mostrar_juntos(v: Valores, p: Any) -> Optional[str]:
+    nodo = _juntar(v, p)
+    return None if nodo is None else "print(%s)" % nodo.codigo
+
+
+# ---------------------------------------------------------------------------
+# Las entradas
+# ---------------------------------------------------------------------------
+
+_DE = "(de|del)"
+#: «elemento», «valor»... y lo que se puede decir delante de una posición.
+_ELEMENTO = "(elemento|posicion|valor|numero)"
+
+ENTRADAS: List[Entrada] = [
+    # --- Posiciones --------------------------------------------------------
+    Entrada(
+        python="lista[n - 1]",
+        formas=[
+            "(elemento|el elemento|posicion|la posicion|valor|el valor|numero|el numero) {n} de {l}",
+            "(elemento|valor|posicion) numero {n} %s {l}" % _DE,
+            "(elemento|valor) (en|de) (posicion|lugar|puesto) {n} %s {l}" % _DE,
+            "que hay en (posicion|lugar|puesto) {n} %s {l}" % _DE,
+        ],
+        codigo=_elemento,
+        descripcion="El elemento que está en una posición (el primero es el 1)",
+        nota="Se cuenta como las personas: el primero es el 1. Sirve también para listas dentro de listas.",
+        ejemplos=[
+            ("muestra elemento 2 de lista", "print(lista[1])"),
+            ("elemento 1 de lista vale 9", "lista[0] = 9"),
+            ("muestra el elemento número 3 de lista", "print(lista[2])"),
+            ("muestra lo que hay en la posición 2 de frutas", "print(frutas[1])"),
+            ("muestra el elemento 2 del elemento 1 de [[1, 2], [3, 4]]", "print([[1, 2], [3, 4]][0][1])"),
+        ],
+    ),
+    Entrada(
+        python="lista[0]",
+        formas=["(primero|primera|primer) %s %s {l}" % (_TRAS_ORDINAL, _DE)],
+        codigo=_ordinal(1),
+        id="primero",
+        descripcion="El primer elemento",
+        ejemplos=[("muestra el primero de lista", "print(lista[0])"), ("muestra la primera letra de nombre", "print(nombre[0])")],
+    ),
+    Entrada(
+        python="lista[1]",
+        formas=["(segundo|segunda) %s %s {l}" % (_TRAS_ORDINAL, _DE)],
+        codigo=_ordinal(2),
+        id="segundo",
+        descripcion="El segundo elemento",
+        ejemplos=[("muestra el segundo de frutas", "print(frutas[1])")],
+    ),
+    Entrada(
+        python="lista[2]",
+        formas=["(tercero|tercera|tercer) %s %s {l}" % (_TRAS_ORDINAL, _DE)],
+        codigo=_ordinal(3),
+        id="tercero",
+        descripcion="El tercer elemento",
+        ejemplos=[("muestra el tercer elemento de lista", "print(lista[2])")],
+    ),
+    Entrada(
+        python="lista[3] (cuarto, quinto...)",
+        formas=["(%s) %s %s {l}" % (_OTROS_ORDINALES, _TRAS_ORDINAL, _DE)],
+        codigo=_ordinal_dicho,
+        id="cuarto_y_siguientes",
+        descripcion="El cuarto, el quinto... hasta el décimo (y el antepenúltimo)",
+        ejemplos=[("muestra el quinto de numeros", "print(numeros[4])"), ("muestra el antepenúltimo de lista", "print(lista[-3])")],
+    ),
+    Entrada(
+        python="lista[-1]",
+        formas=["(ultimo|ultima) %s %s {l}" % (_TRAS_ORDINAL, _DE)],
+        codigo=_ordinal(-1),
+        id="ultimo",
+        descripcion="El último elemento",
+        ejemplos=[("muestra el último de lista", "print(lista[-1])"), ("muestra la última letra de nombre", "print(nombre[-1])")],
+    ),
+    Entrada(
+        python="lista[-2]",
+        formas=["(penultimo|penultima) %s %s {l}" % (_TRAS_ORDINAL, _DE)],
+        codigo=_ordinal(-2),
+        id="penultimo",
+        descripcion="El penúltimo elemento",
+        ejemplos=[("muestra el penúltimo de lista", "print(lista[-2])")],
+    ),
+    # --- Trozos --------------------------------------------------------------
+    Entrada(
+        python="lista[:n]",
+        formas=[
+            "{n} (primeros|primeras) [elementos|valores|numeros|letras|caracteres|datos] %s {x}" % _DE,
+        ],
+        codigo=_primeros,
+        precedencia=POSTFIJO,
+        descripcion="Los primeros elementos (los 2 primeros, las 3 primeras letras...)",
+        ejemplos=[
+            ("muestra los 2 primeros de lista", "print(lista[:2])"),
+            ("muestra las 3 primeras letras de nombre", "print(nombre[:3])"),
+            ("muestra los n primeros elementos de numeros", "print(numeros[:n])"),
+        ],
+    ),
+    Entrada(
+        python="lista[-n:]",
+        formas=["{n} (ultimos|ultimas) [elementos|valores|numeros|letras|caracteres|datos] %s {x}" % _DE],
+        codigo=_ultimos,
+        precedencia=POSTFIJO,
+        descripcion="Los últimos elementos (los 2 últimos, las 3 últimas letras...)",
+        ejemplos=[("muestra los 2 últimos de lista", "print(lista[-2:])"), ("muestra las 2 últimas letras de texto", "print(texto[-2:])")],
+    ),
+    Entrada(
+        python="lista[a - 1:b]",
+        formas=[
+            "(elementos|valores|numeros|letras|caracteres|posiciones|datos) (de|desde) {a} (a|hasta) {b} %s {x}" % _DE,
+            "(de|desde) {a} (a|hasta) {b} %s {x}" % _DE,
+            "(trozo|parte|tramo|pedazo) %s {x} (de|desde) {a} (a|hasta) {b}" % _DE,
+        ],
+        codigo=_entre_posiciones,
+        descripcion="Un trozo: los elementos de una posición a otra (las dos incluidas)",
+        nota="«del 2 al 4» incluye el 2 y el 4.",
+        ejemplos=[
+            ("muestra los elementos del 2 al 3 de lista", "print(lista[1:3])"),
+            ("muestra del 1 al 2 de frutas", "print(frutas[:2])"),
+            ("muestra las letras de la 2 a la 4 de texto", "print(texto[1:4])"),
+            ("muestra el trozo de numeros del 2 al 3", "print(numeros[1:3])"),
+        ],
+    ),
+    Entrada(
+        python="lista[a - 1:b] (detrás)",
+        formas=["{x} (desde|de) {a} (hasta|a) {b}"],
+        codigo=_entre_posiciones,
+        precedencia=POSTFIJO,
+        descripcion="Un trozo dicho detrás: «numeros del 2 al 3», «texto desde la 1 hasta la 4»",
+        ejemplos=[("muestra numeros del 2 al 3", "print(numeros[1:3])"), ("muestra texto desde la 1 hasta la 4", "print(texto[:4])")],
+    ),
+    Entrada(
+        python="lista[n - 1:]",
+        formas=["{x} (desde|a partir de) [elemento|posicion|valor] {n}"],
+        codigo=_desde_posicion,
+        precedencia=POSTFIJO,
+        descripcion="Desde una posición hasta el final",
+        ejemplos=[("muestra lista desde el 2", "print(lista[1:])"), ("muestra texto a partir de la 3", "print(texto[2:])")],
+    ),
+    Entrada(
+        python="lista[:n] (hasta)",
+        formas=["{x} hasta (elemento|posicion|valor) {n}", "{x} hasta [el|la] {n} incluido"],
+        codigo=_hasta_posicion,
+        precedencia=POSTFIJO,
+        descripcion="Desde el principio hasta una posición (incluida)",
+        ejemplos=[("muestra lista hasta el elemento 2", "print(lista[:2])")],
+    ),
+    Entrada(
+        python="lista[1:]",
+        formas=[
+            "(todos|todas|todo) (menos|salvo|quitando|sin) (primero|primera|primer elemento|primera letra) %s {x}" % _DE,
+            "(todos|todas|todo) (los|las|lo) [elementos|letras] de {x} (menos|salvo|quitando|sin) (primero|primera|primer elemento|primera letra)",
+            "{x} (sin|salvo|quitando|menos) (primero|primera|primer elemento|primera letra)",
+        ],
+        codigo=_sin_primero,
+        precedencia=POSTFIJO,
+        descripcion="Todos menos el primero",
+        ejemplos=[
+            ("muestra todos menos el primero de lista", "print(lista[1:])"),
+            ("muestra lista sin el primero", "print(lista[1:])"),
+            ("muestra nombre sin la primera letra", "print(nombre[1:])"),
+        ],
+    ),
+    Entrada(
+        python="lista[:-1]",
+        formas=[
+            "(todos|todas|todo) (menos|salvo|quitando|sin) (ultimo|ultima|ultimo elemento|ultima letra) %s {x}" % _DE,
+            "(todos|todas|todo) (los|las|lo) [elementos|letras] de {x} (menos|salvo|quitando|sin) (ultimo|ultima|ultimo elemento|ultima letra)",
+            "{x} (sin|salvo|quitando|menos) (ultimo|ultima|ultimo elemento|ultima letra)",
+        ],
+        codigo=_sin_ultimo,
+        precedencia=POSTFIJO,
+        descripcion="Todos menos el último",
+        ejemplos=[("muestra todos menos el último de lista", "print(lista[:-1])"), ("muestra numeros sin el último", "print(numeros[:-1])")],
+    ),
+    Entrada(
+        python="lista[::n]",
+        formas=["{x} de {n} en {n2}", "(uno|una) de cada {n} %s {x}" % _DE],
+        codigo=_de_n_en_n,
+        precedencia=POSTFIJO,
+        descripcion="Uno sí y otro no (o uno de cada tres...)",
+        ejemplos=[("muestra numeros de 2 en 2", "print(numeros[::2])"), ("muestra uno de cada 2 de lista", "print(lista[::2])")],
+    ),
+    # --- Añadir --------------------------------------------------------------
+    Entrada(
+        python="lista.append(x)",
+        formas=[
+            "<anadir> {x:valor} (a|en|al final de|dentro de) {l:destino}",
+            "<anadir> a {l} {x:valor}",
+            "(inserta|insertar) {x:valor} (en|al final de) {l:destino}",
+        ],
+        codigo=_anadir,
+        clase="sentencia",
+        texto_en=("x",),
+        descripcion="Añade algo al final de una lista (en un conjunto, lo mete si no estaba)",
+        ejemplos=[
+            ("añade 4 a lista", "lista.append(4)"),
+            ("mete manzana en lista", "lista.append('manzana')"),
+            ("añade a lista el 7", "lista.append(7)"),
+            ("añade rojo a colores", "colores.add('rojo')"),
+        ],
+    ),
+    Entrada(
+        python="lista.extend([...])",
+        formas=["<anadir> {xs:lista} (a|en|al final de) {l:destino}"],
+        codigo=_anadir_varios,
+        clase="sentencia",
+        descripcion="Añade varios elementos a una lista",
+        ejemplos=[("añade 4, 5 y 6 a lista", "lista.extend([4, 5, 6])")],
+    ),
+    Entrada(
+        python="lista.extend(otra)",
+        formas=[
+            "<anadir> a {l} [todo|todos|todas] (lo|los|las) [elementos|datos|valores|cosas] de {o}",
+            "<anadir> [todo|todos|todas] (lo|los|las) [elementos|datos|valores|cosas] de {o} (a|en|al final de) {l:destino}",
+            "(actualiza|actualizar|completa|completar) {l:destino} con [todo|todos|todas] [lo|los|las] [elementos|datos|valores] [de] {o}",
+        ],
+        codigo=_anadir_todo,
+        clase="sentencia",
+        descripcion="Añade todo lo de otra lista (o los datos de otro diccionario)",
+        ejemplos=[
+            ("añade todos los de numeros a lista", "lista.extend(numeros)"),
+            ("añade a d lo de persona", "d.update(persona)"),
+            ("actualiza persona con datos", "persona.update(datos)"),
+        ],
+    ),
+    Entrada(
+        python="if x not in lista: lista.append(x)",
+        formas=[
+            "<anadir> {x:valor} (a|en) {l:destino} (si no esta|si no estaba|si aun no esta|si todavia no esta|si no lo tiene|si no la tiene|si no existe|si falta|sin repetir)",
+        ],
+        codigo=_anadir_si_falta,
+        clase="sentencia",
+        texto_en=("x",),
+        descripcion="Añade algo a una lista solo si todavía no está",
+        ejemplos=[("añade 5 a lista si no está", "if 5 not in lista: lista.append(5)")],
+    ),
+    Entrada(
+        python="lista.insert(0, x)",
+        formas=[
+            "(<anadir>|<colecciones_insertar>) {x:valor} (al principio de|al inicio de|al comienzo de|delante de todo en|el primero en) {l:destino}",
+        ],
+        codigo=_insertar(0),
+        clase="sentencia",
+        texto_en=("x",),
+        descripcion="Añade algo al principio de una lista",
+        ejemplos=[("añade 0 al principio de lista", "lista.insert(0, 0)"), ("inserta kiwi al inicio de frutas", "frutas.insert(0, 'kiwi')")],
+    ),
+    Entrada(
+        python="lista.insert(n - 1, x)",
+        formas=["(<anadir>|<colecciones_insertar>) {x:valor} en (posicion|lugar|puesto) {n} %s {l:destino}" % _DE],
+        codigo=_insertar(None),
+        clase="sentencia",
+        texto_en=("x",),
+        descripcion="Añade algo en una posición (el primero es el 1)",
+        ejemplos=[("añade 7 en la posición 2 de lista", "lista.insert(1, 7)"), ("inserta 5 en el lugar 1 de numeros", "numeros.insert(0, 5)")],
+    ),
+    # --- Quitar --------------------------------------------------------------
+    Entrada(
+        python="lista.remove(x)",
+        formas=["<quitar> {x:valor} (de|del) {l:destino}"],
+        codigo=_quitar,
+        clase="sentencia",
+        texto_en=("x",),
+        descripcion="Quita un elemento de una lista (en un conjunto o un diccionario, también)",
+        ejemplos=[("quita 2 de lista", "lista.remove(2)"), ("quita rojo de colores", "colores.discard('rojo')")],
+    ),
+    Entrada(
+        python="lista.pop(n - 1)",
+        formas=[
+            "<colecciones_borrar> %s {n} %s {l:destino}" % (_ELEMENTO, _DE),
+            "<colecciones_borrar> (elemento|valor) (en|de) (posicion|lugar|puesto) {n} %s {l:destino}" % _DE,
+        ],
+        codigo=_borrar_en(None),
+        clase="sentencia",
+        descripcion="Quita el elemento que está en una posición (el primero es el 1)",
+        ejemplos=[("quita el elemento 2 de lista", "lista.pop(1)"), ("borra la posición 1 de frutas", "frutas.pop(0)")],
+    ),
+    Entrada(
+        python="lista.pop(0) (sin enseñarlo)",
+        formas=["<colecciones_borrar> (primero|primera|primer) [elemento|valor|numero|dato] %s {l:destino}" % _DE],
+        codigo=_borrar_en("0"),
+        clase="sentencia",
+        descripcion="Quita el primer elemento",
+        ejemplos=[("quita el primero de lista", "lista.pop(0)")],
+    ),
+    Entrada(
+        python="lista.pop() (sin enseñarlo)",
+        formas=["<colecciones_borrar> (ultimo|ultima) [elemento|valor|numero|dato] %s {l:destino}" % _DE],
+        codigo=_borrar_en(""),
+        clase="sentencia",
+        descripcion="Quita el último elemento",
+        ejemplos=[("borra el último de lista", "lista.pop()")],
+    ),
+    Entrada(
+        python="lista.pop(i) (segundo, tercero...)",
+        formas=[
+            "<colecciones_borrar> (segundo|segunda|tercero|tercera|tercer|%s|penultimo|penultima) [elemento|valor|numero|dato] %s {l:destino}"
+            % (_OTROS_ORDINALES, _DE),
+        ],
+        codigo=_borrar_ordinal,
+        clase="sentencia",
+        descripcion="Quita el segundo, el tercero... o el penúltimo",
+        ejemplos=[("quita el segundo de lista", "lista.pop(1)"), ("elimina el penúltimo de numeros", "numeros.pop(-2)")],
+    ),
+    Entrada(
+        python="lista.pop()",
+        formas=["(saca|quita|sacar|quitar|extrae|extraer) (el ultimo|la ultima|el ultimo elemento|ultimo|ultima) de {l}"],
+        codigo=_sacar(""),
+        descripcion="Saca el último elemento (y lo devuelve)",
+        ejemplos=[("muestra saca el último de lista", "print(lista.pop())")],
+    ),
+    Entrada(
+        python="lista.pop(0)",
+        formas=["(saca|quita|sacar|quitar|extrae|extraer) (el primero|la primera|el primer elemento|primero|primera) de {l}"],
+        codigo=_sacar("0"),
+        descripcion="Saca el primer elemento (y lo devuelve)",
+        ejemplos=[("x vale saca el primero de lista", "x = lista.pop(0)")],
+    ),
+    Entrada(
+        python="lista.pop(n - 1) (y lo devuelve)",
+        formas=["(saca|sacar|extrae|extraer) %s {n} %s {l}" % (_ELEMENTO, _DE)],
+        codigo=_sacar_posicion,
+        descripcion="Saca el elemento de una posición (y lo devuelve)",
+        ejemplos=[("x vale saca el elemento 2 de lista", "x = lista.pop(1)")],
+    ),
+    Entrada(
+        python="del lista[:n]",
+        formas=[
+            "<colecciones_borrar> {n} (primeros|primeras) [elementos|valores|numeros|letras|datos] %s {l:destino}" % _DE,
+            "<colecciones_borrar> (primeros|primeras) {n} [elementos|valores|numeros|letras|datos] %s {l:destino}" % _DE,
+        ],
+        codigo=_borrar_trozo("primeros"),
+        clase="sentencia",
+        descripcion="Quita los primeros elementos",
+        ejemplos=[("quita los 2 primeros de lista", "del lista[:2]")],
+    ),
+    Entrada(
+        python="del lista[-n:]",
+        formas=[
+            "<colecciones_borrar> {n} (ultimos|ultimas) [elementos|valores|numeros|letras|datos] %s {l:destino}" % _DE,
+            "<colecciones_borrar> (ultimos|ultimas) {n} [elementos|valores|numeros|letras|datos] %s {l:destino}" % _DE,
+        ],
+        codigo=_borrar_trozo("ultimos"),
+        clase="sentencia",
+        descripcion="Quita los últimos elementos",
+        ejemplos=[("borra los 2 últimos de numeros", "del numeros[-2:]")],
+    ),
+    Entrada(
+        python="del lista[a - 1:b]",
+        formas=[
+            "<colecciones_borrar> [elementos|valores|numeros|letras|posiciones|datos] (de|desde) {a} (a|hasta) {b} %s {l:destino}" % _DE,
+        ],
+        codigo=_borrar_trozo("entre"),
+        clase="sentencia",
+        descripcion="Quita los elementos de una posición a otra (las dos incluidas)",
+        ejemplos=[("quita del 2 al 3 de lista", "del lista[1:3]")],
+    ),
+    Entrada(
+        python="lista[:] = list(dict.fromkeys(lista))",
+        formas=[
+            "<colecciones_borrar> (repetidos|duplicados|repeticiones) (de|del|en) {l:destino}",
+            "<colecciones_borrar> (elementos|valores|numeros) (repetidos|duplicados) (de|del|en) {l:destino}",
+        ],
+        codigo=_quitar_repetidos,
+        clase="sentencia",
+        descripcion="Quita los repetidos de una lista (se queda con el primero de cada uno)",
+        ejemplos=[("quita los repetidos de lista", "lista[:] = list(dict.fromkeys(lista))")],
+    ),
+    Entrada(
+        python="lista[:] = [e for e in lista if e != x]",
+        formas=["<colecciones_borrar> (todos|todas|cada) (los|las|uno de los|una de las) {x:valor} %s {l:destino}" % _DE],
+        codigo=_quitar_todos,
+        clase="sentencia",
+        texto_en=("x",),
+        descripcion="Quita todas las veces que aparece algo (o todo, si se dice «todos los elementos»)",
+        ejemplos=[
+            ("quita todos los 2 de lista", "lista[:] = [_x for _x in lista if _x != 2]"),
+            ("quita todos los elementos de lista", "lista.clear()"),
+        ],
+    ),
+    Entrada(
+        python="lista.clear()",
+        formas=[
+            "(vacia|vaciar|limpia|limpiar|borra todo de|borra todo lo de|quita todo de|quita todo lo de|elimina todo de|elimina todo lo de) {l:destino}",
+        ],
+        codigo=_metodo_lista("clear"),
+        clase="sentencia",
+        descripcion="Deja una lista (o diccionario, o conjunto) vacía",
+        ejemplos=[("vacía lista", "lista.clear()"), ("borra todo lo de persona", "persona.clear()")],
+    ),
+    # --- Cambiar -------------------------------------------------------------
+    Entrada(
+        python="lista[n - 1] = x",
+        formas=["<colecciones_cambiar> {d:destino} por {x:valor}"],
+        codigo=_cambiar_por,
+        clase="sentencia",
+        texto_en=("x",),
+        descripcion="Cambia un elemento (o un dato) por otro valor",
+        ejemplos=[
+            ("cambia el elemento 2 de lista por 7", "lista[1] = 7"),
+            ("cambia el primero de frutas por kiwi", "frutas[0] = 'kiwi'"),
+            ("cambia la edad de persona por 21", "persona['edad'] = 21"),
+        ],
+    ),
+    Entrada(
+        python="lista[:] = [b if e == a else e for e in lista]",
+        formas=["<colecciones_cambiar> {a:valor} por {b:valor} en {l:destino}"],
+        codigo=_cambiar_en_lista,
+        clase="sentencia",
+        texto_en=("a", "b"),
+        descripcion="Cambia, dentro de una lista, cada vez que aparece un valor por otro",
+        ejemplos=[("cambia 2 por 20 en lista", "lista[:] = [20 if _x == 2 else _x for _x in lista]")],
+    ),
+    Entrada(
+        python="lista.sort()",
+        formas=["(ordena|ordenar) {l:destino} [de menor a mayor|alfabeticamente|por orden]"],
+        codigo=_metodo_lista("sort"),
+        clase="sentencia",
+        descripcion="Ordena una lista (de menor a mayor)",
+        ejemplos=[("ordena numeros", "numeros.sort()")],
+    ),
+    Entrada(
+        python="lista.sort(reverse=True)",
+        formas=["(ordena|ordenar) {l:destino} (de mayor a menor|al reves|al contrario)"],
+        codigo=_metodo_lista("sort", "reverse=True"),
+        clase="sentencia",
+        descripcion="Ordena una lista de mayor a menor",
+        ejemplos=[("ordena numeros de mayor a menor", "numeros.sort(reverse=True)")],
+    ),
+    Entrada(
+        python="lista.reverse()",
+        formas=["(invierte|invertir|da la vuelta a|dale la vuelta a|pon al reves) {l:destino}"],
+        codigo=_invertir,
+        clase="sentencia",
+        descripcion="Da la vuelta a una lista (el último pasa a ser el primero)",
+        ejemplos=[("invierte lista", "lista.reverse()")],
+    ),
+    # --- Contar y buscar ---------------------------------------------------------
+    Entrada(
+        python="lista.count(x)",
+        formas=[
+            "cuantas veces (se repite|aparecen|estan|salen|hay) {y} en {x}",
+            "(numero|cantidad) de veces que (aparece|esta|sale|se repite) {y} en {x}",
+            "(cuantos|cuantas) {y} hay en {x}",
+            "(cuenta|contar|cuentame) (cuantos|cuantas) {y} hay en {x}",
+            "(cuenta|contar|cuentame) [las] veces que (aparece|esta|sale|se repite) {y} en {x}",
+            "(cuenta|contar|cuentame) cuantas veces (aparece|esta|sale|se repite) {y} en {x}",
+        ],
+        codigo=_contar,
+        tipo="int",
+        descripcion="Cuántas veces está un elemento en una lista (o una letra en un texto)",
+        ejemplos=[
+            ("muestra cuántos 2 hay en lista", "print(lista.count(2))"),
+            ("muestra cuántas veces se repite pera en frutas", "print(frutas.count('pera'))"),
+            ("muestra cuenta las veces que sale 5 en numeros", "print(numeros.count(5))"),
+        ],
+    ),
+    Entrada(
+        python="lista.index(x) + 1",
+        formas=[
+            "(posicion|la posicion|lugar|el lugar|sitio|el sitio) de {x} (en|dentro de) {l}",
+            "donde esta {x} en {l}",
+            "que (posicion|lugar|puesto) (tiene|ocupa) {x} (en|dentro de) {l}",
+        ],
+        codigo=_posicion,
+        tipo="int",
+        descripcion="En qué posición está algo (la primera es la 1)",
+        ejemplos=[("muestra la posición de 3 en lista", "print(_es.posicion(lista, 3))")],
+    ),
+    Entrada(
+        python="[i + 1 for i, e in enumerate(lista) if e == x]",
+        formas=[
+            "[todas] (posiciones|lugares|sitios) (de|donde esta|donde aparece|en las que esta|en que esta) {x} (en|dentro de) {l}",
+        ],
+        codigo=_posiciones,
+        tipo="list",
+        descripcion="Todas las posiciones en las que aparece algo (desde la 1)",
+        ejemplos=[("muestra las posiciones de 2 en lista", "print([_i + 1 for _i, _x in enumerate(lista) if _x == 2])")],
+    ),
+    Entrada(
+        python="max(lista, key=lista.count)",
+        formas=[
+            "(mas repetido|mas repetida|que mas se repite|que mas sale|que mas aparece|mas frecuente|elemento mas repetido|valor mas repetido|numero mas repetido) (de|en|del) {l}",
+        ],
+        codigo=_mas_repetido("max"),
+        descripcion="El que más veces aparece en una lista",
+        ejemplos=[("muestra el más repetido de lista", "print(max(lista, key=lista.count))")],
+    ),
+    Entrada(
+        python="min(lista, key=lista.count)",
+        formas=[
+            "(menos repetido|menos repetida|que menos se repite|que menos sale|que menos aparece|menos frecuente) (de|en|del) {l}",
+        ],
+        codigo=_mas_repetido("min"),
+        descripcion="El que menos veces aparece en una lista",
+        ejemplos=[("muestra el menos repetido de numeros", "print(min(numeros, key=numeros.count))")],
+    ),
+    Entrada(
+        python="len(set(lista))",
+        formas=[
+            "(cuantos|cuantas) (elementos|valores|numeros|letras|palabras|cosas) (distintos|distintas|diferentes) (tiene|hay en) {l}",
+            "(cuantos|cuantas) (distintos|distintas|diferentes) (tiene|hay en) {l}",
+            "(numero|cantidad) de (elementos|valores) (distintos|diferentes) (de|en) {l}",
+        ],
+        codigo=_cuantos_distintos,
+        tipo="int",
+        descripcion="Cuántos elementos distintos hay (sin contar los repetidos)",
+        ejemplos=[("muestra cuántos elementos distintos tiene lista", "print(len(set(lista)))")],
+    ),
+    Entrada(
+        python="len(lista) != len(set(lista))",
+        formas=["{l} (tiene|tienen) (repetidos|duplicados|elementos repetidos|valores repetidos|algun repetido)"],
+        codigo=_tiene_repetidos(False),
+        precedencia=COMPARACION,
+        tipo="bool",
+        descripcion="Si hay algún elemento repetido",
+        ejemplos=[("si lista tiene repetidos", "if len(lista) != len(set(lista)):\n    pass")],
+    ),
+    Entrada(
+        python="len(lista) == len(set(lista))",
+        formas=[
+            "{l} no (tiene|tienen) (repetidos|duplicados|elementos repetidos|valores repetidos|ningun repetido)",
+            "{l} (no se repite nada|no repite nada|son todos distintos|son todos diferentes)",
+        ],
+        codigo=_tiene_repetidos(True),
+        precedencia=COMPARACION,
+        tipo="bool",
+        descripcion="Si no hay ningún elemento repetido",
+        ejemplos=[("si numeros no tiene repetidos", "if len(numeros) == len(set(numeros)):\n    pass")],
+    ),
+    # --- Construir listas --------------------------------------------------------
+    Entrada(
+        python="[0] * n",
+        formas=["lista (de|con) {n} (ceros|cero)"],
+        codigo=_lista_repetida("0"),
+        tipo="list",
+        descripcion="Una lista llena de ceros",
+        ejemplos=[("muestra una lista de 5 ceros", "print([0] * 5)")],
+    ),
+    Entrada(
+        python="[1] * n",
+        formas=["lista (de|con) {n} unos"],
+        codigo=_lista_repetida("1"),
+        tipo="list",
+        descripcion="Una lista llena de unos",
+        ejemplos=[("muestra una lista de 3 unos", "print([1] * 3)")],
+    ),
+    Entrada(
+        python="[None] * n",
+        formas=["lista (de|con) {n} (huecos|hueco|vacios|elementos vacios|casillas vacias|nadas)"],
+        codigo=_lista_repetida("None"),
+        tipo="list",
+        descripcion="Una lista con huecos vacíos (para rellenarlos después)",
+        ejemplos=[("casillas vale una lista de 9 huecos", "casillas = [None] * 9")],
+    ),
+    Entrada(
+        python="[x] * n",
+        formas=["lista (de|con) {n} (veces|copias de) {x:valor}"],
+        codigo=_lista_repetida(None),
+        tipo="list",
+        texto_en=("x",),
+        descripcion="Una lista con el mismo valor repetido varias veces",
+        ejemplos=[("muestra una lista con 3 veces hola", "print(['hola'] * 3)")],
+    ),
+    Entrada(
+        python="[[] for _ in range(n)]",
+        formas=["lista (de|con) {n} (listas vacias|listas)"],
+        codigo=_listas_vacias,
+        tipo="list",
+        descripcion="Una lista de listas vacías (cada una distinta)",
+        ejemplos=[("grupos vale una lista de 3 listas vacías", "grupos = [[] for _ in range(3)]")],
+    ),
+    Entrada(
+        python="list(range(a, b + 1))",
+        formas=[
+            "lista (con|de) (numeros|valores|enteros) (de|desde|entre) {a} (a|hasta|y) {b}",
+            "lista (con|de) todos los (numeros|valores|enteros) (de|desde|entre) {a} (a|hasta|y) {b}",
+        ],
+        codigo=_lista_numeros,
+        tipo="list",
+        descripcion="Una lista con los números de uno a otro (los dos incluidos)",
+        ejemplos=[("muestra una lista con los números del 1 al 10", "print(list(range(1, 11)))")],
+    ),
+    Entrada(
+        python="lista + otra",
+        formas=[
+            "<colecciones_juntar> {a} (y|e|con) {b}",
+            "{a} (seguida de|seguido de|seguidas de|seguidos de) {b}",
+        ],
+        codigo=_juntar,
+        descripcion="Junta dos listas en una (o dos diccionarios, o dos conjuntos)",
+        nota="Para enseñarlas juntas: «muestra junta lista con numeros».",
+        ejemplos=[
+            ("todo vale junta lista y numeros", "todo = lista + numeros"),
+            ("muestra junta lista con numeros", "print(lista + numeros)"),
+            ("muestra junta d y persona", "print({**d, **persona})"),
+        ],
+    ),
+    Entrada(
+        python="print(lista + otra)",
+        formas=["<mostrar> <colecciones_juntar> {a} (y|e) {b}"],
+        codigo=_mostrar_juntos,
+        clase="sentencia",
+        descripcion="Enseña dos listas juntas en una",
+        ejemplos=[("muestra junta lista y numeros", "print(lista + numeros)")],
+    ),
+    Entrada(
+        python="list(dict.fromkeys(lista))",
+        formas=[
+            "{x} sin (duplicados|repeticiones|repetir|elementos repetidos|valores repetidos)",
+            "{x} sin repetidos (en orden|manteniendo el orden|sin desordenar|sin cambiar el orden|en el mismo orden)",
+        ],
+        codigo=_sin_repetidos,
+        precedencia=POSTFIJO,
+        descripcion="Una lista sin repetidos, en el mismo orden",
+        ejemplos=[("muestra lista sin duplicados", "print(list(dict.fromkeys(lista)))")],
+    ),
+    Entrada(
+        python="list(x)",
+        formas=[
+            "<colecciones_convertir> {x} (a|en) lista",
+            "{x} (convertido en|convertida en|convertidos en|convertidas en|pasado a|pasada a) lista",
+        ],
+        codigo=_convertir("list", "list"),
+        tipo="list",
+        precedencia=POSTFIJO,
+        descripcion="Convierte en lista (un conjunto, una tupla, las letras de un texto...)",
+        ejemplos=[("muestra convierte colores en lista", "print(list(colores))")],
+    ),
+    Entrada(
+        python="tuple(x)",
+        formas=[
+            "<colecciones_convertir> {x} (a|en) tupla",
+            "{x} (como|convertido en|convertida en|convertidos en|convertidas en|pasado a|pasada a) tupla",
+        ],
+        codigo=_convertir("tuple", "tuple"),
+        tipo="tuple",
+        precedencia=POSTFIJO,
+        descripcion="Convierte en tupla (una lista que ya no se puede cambiar)",
+        ejemplos=[("muestra convierte lista en tupla", "print(tuple(lista))"), ("punto vale numeros como tupla", "punto = tuple(numeros)")],
+    ),
+    Entrada(
+        python="set(x)",
+        formas=[
+            "<colecciones_convertir> {x} (a|en) conjunto",
+            "{x} (como|convertido en|convertida en|convertidos en|convertidas en|pasado a|pasada a) conjunto",
+            "conjunto (de|con) (los elementos de|todo lo de|lo de|los de) {x}",
+        ],
+        codigo=_convertir("set", "set"),
+        tipo="set",
+        precedencia=POSTFIJO,
+        categoria=CONJUNTOS,
+        descripcion="Convierte en conjunto (sin repetidos y sin orden)",
+        ejemplos=[("vistos vale lista como conjunto", "vistos = set(lista)")],
+    ),
+    Entrada(
+        python="dict(x)",
+        formas=[
+            "<colecciones_convertir> {x} (a|en) diccionario",
+            "{x} (como|convertido en|convertida en|convertidos en|convertidas en|pasado a|pasada a) diccionario",
+        ],
+        codigo=_convertir("dict", "dict"),
+        tipo="dict",
+        precedencia=POSTFIJO,
+        categoria=DICCIONARIOS,
+        descripcion="Convierte en diccionario una lista de parejas (clave, valor)",
+        ejemplos=[("agenda vale convierte parejas en diccionario", "agenda = dict(parejas)")],
+    ),
+    # --- Tablas (listas de listas) -----------------------------------------------
+    Entrada(
+        python="tabla[f - 1][c - 1]",
+        formas=[
+            "fila {f} [y|,] columna {c} %s {t}" % _DE,
+            "(casilla|celda) {f} , {c} %s {t}" % _DE,
+            "(casilla|celda) [de] [la] fila {f} [y] [de] [la] columna {c} %s {t}" % _DE,
+        ],
+        codigo=_celda,
+        descripcion="Una casilla de una tabla (una lista de listas): fila y columna, desde la 1",
+        ejemplos=[("muestra fila 2 columna 1 de [[1, 2], [3, 4]]", "print([[1, 2], [3, 4]][1][0])")],
+    ),
+    Entrada(
+        python="tabla[f - 1]",
+        formas=["fila {f} %s {t}" % _DE],
+        codigo=_fila,
+        descripcion="Una fila de una tabla (una lista de listas)",
+        ejemplos=[("muestra la fila 1 de [[1, 2], [3, 4]]", "print([[1, 2], [3, 4]][0])")],
+    ),
+    Entrada(
+        python="[fila[c - 1] for fila in tabla]",
+        formas=["columna {c} %s {t}" % _DE],
+        codigo=_columna,
+        tipo="list",
+        descripcion="Una columna de una tabla: el elemento de esa posición de cada fila",
+        ejemplos=[("muestra la columna 2 de [[1, 2], [3, 4]]", "print([_fila[1] for _fila in [[1, 2], [3, 4]]])")],
+    ),
+    Entrada(
+        python="[[0] * c for _ in range(f)]",
+        formas=[
+            "(tabla|matriz|tablero|cuadricula|rejilla) (de|con) {f} (filas|fila) (y|por|x) {c} (columnas|columna) [(de|con|llena de|lleno de|llenas de) {x}]",
+            "(tabla|matriz|tablero|cuadricula|rejilla) (de|con) {f} (por|x) {c} [(de|con|llena de|lleno de) {x}]",
+        ],
+        codigo=_tabla,
+        tipo="list",
+        texto_en=("x",),
+        descripcion="Una tabla nueva (lista de listas) de tantas filas por tantas columnas, con ceros",
+        nota="Se puede decir con qué se llena: «de espacios», «de guiones», «de 1».",
+        ejemplos=[("tablero vale un tablero de 3 por 3", "tablero = [[0] * 3 for _ in range(3)]")],
+    ),
+    # --- Tuplas --------------------------------------------------------------------
+    Entrada(
+        python="a, b = tupla",
+        formas=["(reparte|repartir|desempaqueta|desempaquetar|desglosa|desglosar) {t} (en|entre) {ds:destino}"],
+        codigo=_repartir,
+        clase="sentencia",
+        descripcion="Reparte los elementos de una tupla (o lista) en varias variables",
+        ejemplos=[("reparte numeros en x, y y z", "x, y, z = numeros")],
+    ),
+    # --- Diccionarios -------------------------------------------------------------
+    Entrada(
+        python="d['clave']",
+        formas=["{k} (de|del) {d}"],
+        codigo=_dato,
+        precedencia=POSTFIJO,
+        categoria=DICCIONARIOS,
+        descripcion="Un dato de un diccionario o de un objeto: «nombre de persona»",
+        ejemplos=[("muestra nombre de persona", "print(persona['nombre'])"), ("edad de persona vale 30", "persona['edad'] = 30")],
+    ),
+    Entrada(
+        python="d.get('clave', otro)",
+        formas=[
+            "{k} (de|del) {d} o {x} si no (esta|existe|hay|aparece|la tiene|lo tiene|tiene|la hay|lo hay)",
+            "{k} (de|del) {d} (o|y) por defecto {x}",
+            "{k} (de|del) {d} (con|y) [el] valor por defecto {x}",
+        ],
+        codigo=_dato_o,
+        precedencia=POSTFIJO,
+        categoria=DICCIONARIOS,
+        texto_en=("x",),
+        descripcion="Un dato de un diccionario, o otro valor si no está",
+        ejemplos=[
+            ("muestra la edad de persona o 0 si no está", "print(persona.get('edad', 0))"),
+            ("muestra la ciudad de persona o desconocida si no está", "print(persona.get('ciudad', 'desconocida'))"),
+        ],
+    ),
+    Entrada(
+        python="list(d.keys())",
+        formas=["(claves|las claves|nombres de los datos|los nombres de los datos) de {d}"],
+        codigo=_claves,
+        tipo="list",
+        categoria=DICCIONARIOS,
+        descripcion="Las claves de un diccionario",
+        ejemplos=[("muestra las claves de persona", "print(list(persona.keys()))")],
+    ),
+    Entrada(
+        python="list(d.values())",
+        formas=["(valores|los valores|datos|los datos) de {d}"],
+        codigo=_valores,
+        tipo="list",
+        categoria=DICCIONARIOS,
+        descripcion="Los valores de un diccionario",
+        ejemplos=[("muestra los valores de persona", "print(list(persona.values()))")],
+    ),
+    Entrada(
+        python="list(d.items())",
+        formas=[
+            "claves y valores %s {d}" % _DE,
+            "(claves|datos) con (sus|su) valores %s {d}" % _DE,
+            "(parejas|pares|pares clave valor|parejas clave valor|pares de clave y valor|parejas de clave y valor) %s {d}" % _DE,
+        ],
+        codigo=_parejas,
+        tipo="list",
+        categoria=DICCIONARIOS,
+        descripcion="Las parejas (clave, valor) de un diccionario",
+        ejemplos=[
+            ("muestra las parejas de persona", "print(list(persona.items()))"),
+            ("todo vale claves y valores de persona", "todo = list(persona.items())"),
+        ],
+    ),
+    Entrada(
+        python="print(list(d.items()))",
+        formas=["<mostrar> claves y valores %s {d}" % _DE],
+        codigo=_mostrar_parejas,
+        clase="sentencia",
+        categoria=DICCIONARIOS,
+        descripcion="Enseña las parejas (clave, valor) de un diccionario",
+        ejemplos=[("muestra las claves y los valores de persona", "print(list(persona.items()))")],
+    ),
+    Entrada(
+        python="'clave' in d",
+        formas=[
+            "{d} (tiene|contiene|incluye|lleva) (clave|dato|campo) {k}",
+            "{k} (es|sea) [una] clave %s {d}" % "(de|del|en)",
+            "existe [la] (clave|dato) {k} en {d}",
+        ],
+        codigo=_tiene_clave(False),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria=DICCIONARIOS,
+        descripcion="Si un diccionario tiene una clave",
+        ejemplos=[("si persona tiene la clave edad", "if 'edad' in persona:\n    pass")],
+    ),
+    Entrada(
+        python="'clave' not in d",
+        formas=[
+            "{d} no (tiene|contiene|incluye|lleva) [ninguna] (clave|dato|campo) {k}",
+            "{k} no (es|sea) [una] clave %s {d}" % "(de|del|en)",
+            "no existe [la] (clave|dato) {k} en {d}",
+        ],
+        codigo=_tiene_clave(True),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria=DICCIONARIOS,
+        descripcion="Si a un diccionario le falta una clave",
+        ejemplos=[("si persona no tiene la clave ciudad", "if 'ciudad' not in persona:\n    pass")],
+    ),
+    Entrada(
+        python="d['clave'] = valor",
+        formas=["<anadir> a {d} {ps:pares}", "<anadir> {ps:pares} (a|en) {d:destino}"],
+        codigo=_poner_pares,
+        clase="sentencia",
+        categoria=DICCIONARIOS,
+        descripcion="Añade a un diccionario una clave con su valor (o varias)",
+        ejemplos=[
+            ("añade a persona ciudad Madrid", "persona['ciudad'] = 'Madrid'"),
+            ("añade la altura 170 a persona", "persona['altura'] = 170"),
+            ("añade a datos ciudad Lugo y edad 30", "datos.update({'ciudad': 'Lugo', 'edad': 30})"),
+        ],
+    ),
+    Entrada(
+        python="d['clave'] = valor (con «clave» y «valor»)",
+        formas=[
+            "<anadir> a {d} [la|una] clave {k} con [el] valor {x:valor}",
+            "<anadir> [la|una] clave {k} con [el] valor {x:valor} (a|en) {d:destino}",
+        ],
+        codigo=_poner_clave,
+        clase="sentencia",
+        categoria=DICCIONARIOS,
+        texto_en=("x",),
+        descripcion="Añade a un diccionario una clave con su valor, diciéndolo todo",
+        ejemplos=[("añade a persona la clave ciudad con el valor Madrid", "persona['ciudad'] = 'Madrid'")],
+    ),
+    Entrada(
+        python="d.pop('clave', None)",
+        formas=["<quitar> (clave|dato|campo|entrada) {k} %s {d:destino}" % _DE],
+        codigo=_quitar_clave,
+        clase="sentencia",
+        categoria=DICCIONARIOS,
+        descripcion="Quita una clave (y su valor) de un diccionario",
+        nota="También vale «quita la edad de persona». Si la clave no está, no pasa nada.",
+        ejemplos=[("quita la clave edad de persona", "persona.pop('edad', None)"), ("quita la edad de persona", "persona.pop('edad', None)")],
+    ),
+    Entrada(
+        python="dict(zip(claves, valores))",
+        formas=[
+            "diccionario (con|de) claves [de] {k} y valores [de] {x}",
+            "diccionario (con|de) {k} (como claves|de claves) y {x} (como valores|de valores)",
+            "<colecciones_juntar> {k} (y|con) {x} (en|como) diccionario",
+        ],
+        codigo=_diccionario_de_listas,
+        tipo="dict",
+        categoria=DICCIONARIOS,
+        descripcion="Un diccionario con las claves de una lista y los valores de otra",
+        ejemplos=[("muestra diccionario con las claves de palabras y los valores de lista", "print(dict(zip(palabras, lista)))")],
+    ),
+    Entrada(
+        python="dict.fromkeys(claves, valor)",
+        formas=[
+            "diccionario (con|de) claves [de] {k} (y|con) [el] valor {x}",
+            "diccionario (con|de) claves [de] {k} (todas a|todas con|a) {x}",
+        ],
+        codigo=_diccionario_con_valor,
+        tipo="dict",
+        categoria=DICCIONARIOS,
+        descripcion="Un diccionario con unas claves y el mismo valor para todas",
+        ejemplos=[("cuenta vale diccionario con las claves de palabras a 0", "cuenta = dict.fromkeys(palabras, 0)")],
+    ),
+    Entrada(
+        python="next(k for k, v in d.items() if v == x)",
+        formas=["clave (con el valor|que tiene el valor|cuyo valor es|del valor|que vale) {x} (en|de|del) {d}"],
+        codigo=_clave_de_valor,
+        categoria=DICCIONARIOS,
+        descripcion="La clave que tiene un valor (nada si ninguna lo tiene)",
+        ejemplos=[("muestra la clave con el valor 20 en persona", "print(next((_k for _k, _v in persona.items() if _v == 20), None))")],
+    ),
+    Entrada(
+        python="len(d)",
+        formas=[
+            "(cuantas claves|cuantos datos|cuantas parejas|cuantas entradas) (tiene|hay en) {d}",
+            "(numero de claves|cantidad de claves|numero de datos|cantidad de datos) (de|en|del) {d}",
+        ],
+        codigo=_cuantas_claves,
+        tipo="int",
+        categoria=DICCIONARIOS,
+        descripcion="Cuántas claves tiene un diccionario",
+        ejemplos=[("muestra cuántas claves tiene persona", "print(len(persona))")],
+    ),
+    # --- Conjuntos ------------------------------------------------------------------
+    Entrada(
+        python="a | b",
+        formas=[
+            "union (de|entre) {a} (y|e|con) {b}",
+            "los de {a} y los de {b} [juntos|juntas|todos|todas] sin (repetir|repetidos|repeticiones|duplicados)",
+            "todos los de {a} y {b} sin (repetir|repetidos|repeticiones|duplicados)",
+        ],
+        codigo=_union,
+        categoria=CONJUNTOS,
+        descripcion="Los que están en uno o en otro, sin repetir (la unión)",
+        ejemplos=[
+            ("muestra la unión de colores y {'azul'}", "print(colores | {'azul'})"),
+            ("muestra los de lista y los de numeros juntos sin repetir", "print(list(dict.fromkeys(lista + numeros)))"),
+        ],
+    ),
+    Entrada(
+        python="a & b",
+        formas=[
+            "comunes (a|de|entre|en) {a} (y|e|con) {b}",
+            "(elementos|valores|numeros|cosas) (comunes|en comun) (a|de|entre|en) {a} (y|e|con) {b}",
+            "interseccion (de|entre) {a} (y|e|con) {b}",
+            "que (estan|esten) en {a} y (en|tambien en) {b}",
+            "que tienen en comun {a} y {b}",
+        ],
+        codigo=_comunes,
+        categoria=CONJUNTOS,
+        descripcion="Los que están en los dos (los comunes)",
+        ejemplos=[
+            ("muestra los comunes a colores y {'rojo', 'azul'}", "print(colores & {'rojo', 'azul'})"),
+            ("muestra los que están en lista y en numeros", "print([_x for _x in dict.fromkeys(lista) if _x in numeros])"),
+        ],
+    ),
+    Entrada(
+        python="a - b",
+        formas=[
+            "los de {a} que no (estan|esten|aparecen|aparezcan) en {b}",
+            "que (estan|esten) en {a} (pero no|y no) [estan|esten] en {b}",
+            "diferencia (de|entre) {a} y {b}",
+            "{a} (sin|quitando|salvo|menos) (los de|lo de|los elementos de|los que estan en) {b}",
+        ],
+        codigo=_diferencia,
+        categoria=CONJUNTOS,
+        descripcion="Los que están en el primero pero no en el segundo (la diferencia)",
+        ejemplos=[
+            ("muestra los de colores que no están en {'rojo'}", "print(colores - {'rojo'})"),
+            ("muestra lista sin los de numeros", "print([_x for _x in lista if _x not in numeros])"),
+        ],
+    ),
+    Entrada(
+        python="a ^ b",
+        formas=[
+            "que (estan|esten) (en uno solo de|solo en uno de|en solo uno de) {a} y {b}",
+            "diferencia simetrica (de|entre) {a} y {b}",
+            "no comunes (a|de|entre) {a} y {b}",
+        ],
+        codigo=_solo_en_uno,
+        categoria=CONJUNTOS,
+        descripcion="Los que están solo en uno de los dos (no en los dos)",
+        ejemplos=[("muestra los que están solo en uno de colores y {'rojo', 'azul'}", "print(colores ^ {'rojo', 'azul'})")],
+    ),
+    Entrada(
+        python="a <= b",
+        formas=[
+            "{a} (es|sea|son|sean) [un] subconjunto %s {b}" % _DE,
+            "todos los de {a} (estan|esten) en {b}",
+        ],
+        codigo=_incluido("<="),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria=CONJUNTOS,
+        descripcion="Si todos los de un grupo están también en otro",
+        ejemplos=[("si colores es subconjunto de {'rojo', 'verde', 'azul'}", "if colores <= {'rojo', 'verde', 'azul'}:\n    pass")],
+    ),
+    Entrada(
+        python="a <= b (parte de)",
+        formas=["{a} (es|sea|son|sean|forma|forman) parte %s {b}" % _DE],
+        codigo=_parte_de,
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria=CONJUNTOS,
+        descripcion="Si algo es parte de un grupo (un elemento, o todos los de otro grupo)",
+        ejemplos=[("si {'rojo'} es parte de colores", "if {'rojo'} <= colores:\n    pass")],
+    ),
+    Entrada(
+        python="a >= b",
+        formas=[
+            "{a} (es|sea|son|sean) [un] superconjunto %s {b}" % _DE,
+            "{a} (contiene|incluye|tiene) (todos los de|a todos los de|todo lo de|todos los elementos de) {b}",
+        ],
+        codigo=_incluido(">="),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria=CONJUNTOS,
+        descripcion="Si un grupo tiene todos los de otro",
+        ejemplos=[("si colores contiene todos los de {'rojo'}", "if colores >= {'rojo'}:\n    pass")],
+    ),
+    Entrada(
+        python="a.isdisjoint(b)",
+        formas=[
+            "{a} y {b} no (tienen|tengan) nada en comun",
+            "{a} no (tiene|tenga) nada en comun con {b}",
+        ],
+        codigo=_sin_nada_comun(False),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria=CONJUNTOS,
+        descripcion="Si dos grupos no tienen ningún elemento en común",
+        ejemplos=[("si colores no tiene nada en común con {'azul'}", "if colores.isdisjoint({'azul'}):\n    pass")],
+    ),
+    Entrada(
+        python="not a.isdisjoint(b)",
+        formas=[
+            "{a} y {b} (tienen|tengan) (algo|alguno|algun elemento|elementos) en comun",
+            "{a} (tiene|tenga) (algo|alguno|algun elemento|elementos) en comun con {b}",
+        ],
+        codigo=_sin_nada_comun(True),
+        precedencia=COMPARACION,
+        tipo="bool",
+        categoria=CONJUNTOS,
+        descripcion="Si dos grupos tienen algún elemento en común",
+        ejemplos=[("si lista y numeros tienen algo en común", "if not set(lista).isdisjoint(numeros):\n    pass")],
+    ),
+    # --- Otras ------------------------------------------------------------------------
+    Entrada(
+        python="lista.copy()",
+        formas=["(copia|una copia|copia de|una copia de) {x}"],
+        codigo=_copia,
+        descripcion="Una copia (para cambiarla sin tocar la original)",
+        ejemplos=[("copia vale una copia de lista", "copia = lista.copy()")],
+    ),
+]
