@@ -479,7 +479,9 @@ class Consola:
         #: lo último que falló: lo que se dijo y lo que se contestó (para «¿por qué?»),
         self.ultimo_fallo: Optional[Tuple[str, List[str]]] = None
         #: lo que había guardado antes de cada cambio (para «deshaz»),
-        self._deshacer: List[Tuple[str, Optional[Dict[str, Any]], bool, int]] = []
+        # Cada orden que cambió algo: lo dicho, cómo estaba todo antes, si tocó cosas de fuera
+        # y dónde empiezan y acaban sus líneas en el programa que llevamos.
+        self._deshacer: List[List[Any]] = []
         self._copias: Dict[str, Tuple[Any, Any]] = {}
         self._pesadas: Dict[str, int] = {}
         #: y las órdenes que han salido bien, en orden y tal como se escribirían en un
@@ -969,10 +971,13 @@ class Consola:
         borrados = [n for n in antes if n not in despues]
         cambiados = [n for n in despues if n in antes and not _iguales(antes[n], despues[n])]
         fuera = bool(_RE_FUERA.search(traduccion.codigo))
+        apunte: Optional[List[Any]] = None
         if nuevos or borrados or cambiados:
-            self._deshacer.append((texto, antes, fuera, len(self.hechas)))
+            apunte = [texto, antes, fuera, len(self.hechas), len(self.hechas)]
         elif fuera and self.escrito == escrito and bien:
-            self._deshacer.append((texto, None, True, len(self.hechas)))
+            apunte = [texto, None, True, len(self.hechas), len(self.hechas)]
+        if apunte is not None:
+            self._deshacer.append(apunte)
         del self._deshacer[:-_MAX_DESHACER]
         if not bien:
             if traduccion.desconocidas and "no existe todavía" not in " ".join(fallos):
@@ -997,6 +1002,8 @@ class Consola:
                 ayudas.imprimir(eso_ahora)  # «súmale 2» a lo último que salió: se enseña cómo queda
                 ensenado_eso = True
         self._apuntar_en_el_programa(texto, traduccion, eso_antes, ensenado_eso)
+        if apunte is not None:
+            apunte[4] = len(self.hechas)  # hasta aquí llegan las líneas de esta orden
         ensenado = ayudas.ultimo_ensenado if ayudas is not None else SIN_ENSENAR
         self._apuntar_tema(texto, ensenado, despues, nuevos + cambiados)
         if self.conversa and not callado and self.escrito == escrito:
@@ -1442,12 +1449,12 @@ class Consola:
         if not self._deshacer:
             self.escribir("No hay nada que deshacer: todavía no has cambiado nada.")
             return 1
-        orden, foto, fuera, llevaba = self._deshacer.pop()
+        orden, foto, fuera, llevaba, hasta = self._deshacer[-1]
         if foto is None:
-            self._deshacer.append((orden, foto, fuera, llevaba))
             self.escribir("Lo último fue «%s», y eso no lo puedo deshacer:" % _primera_linea(orden))
             self.escribir("lo que se hace con archivos, carpetas o internet queda hecho.")
             return 1
+        self._deshacer.pop()
         ns = self.python.ns
         for nombre in list(self._propias()):
             if nombre not in foto:
@@ -1462,9 +1469,13 @@ class Consola:
             ns[nombre] = valor
         self.python.traductor.ns = ns
         self._copias.clear()
+        despues = len(self.hechas) - hasta
         del self.hechas[llevaba:]  # el programa también vuelve a donde estaba
         self.ultimo_fallo = None
         self.escribir("Deshecho: «%s». Lo que tenías guardado vuelve a estar como antes." % _primera_linea(orden))
+        if despues > 0:
+            # Lo que se preguntó después se contestó con ese cambio puesto: ya no vale.
+            self.nota("(Del programa que llevamos quito también lo que dijiste después de esa orden.)")
         if fuera:
             self.nota("(Lo que esa orden hiciera con archivos, carpetas o internet no se puede deshacer.)")
         return 0
@@ -1582,21 +1593,46 @@ class Consola:
         e("    o en varias: escribe lo de dentro y acaba con una línea vacía o con «fin».")
         e("  · Los programas largos se guardan en un archivo .es:  " + c.cian("ejecuta juego.es"))
         e("")
+        e(c.negrita("Se puede ir hablando:"))
+        self._tabla(
+            [
+                ("¿cuánto es 12 por 12?", "las preguntas se contestan"),
+                ("guarda eso en total", "«eso» es lo último que salió"),
+                ("ordénala · súmale 3 · el doble", "sigo con lo último que nombraste, y te digo cómo lo entiendo"),
+                ("otra vez", "repito lo último"),
+                ("deshaz", "lo guardado vuelve a estar como antes del último cambio"),
+                ("¿por qué?", "te explico el último fallo y qué se puede hacer"),
+                ("recuerda que el wifi es abc123", "me lo apunto, también para otro día"),
+                ("¿qué recuerdas?", "lo que me has pedido recordar (se borra con: olvida lo del wifi)"),
+                ("¿qué llevamos?", "las órdenes que han salido bien: el programa que llevas escrito"),
+                ("guarda esto como programa agenda", "lo guardo en agenda.es, para volver a ejecutarlo cuando quieras"),
+                ("empieza de cero", "borro lo guardado en esta conversación (antes pregunto)"),
+            ]
+        )
+        e("  Si no te entiendo, te lo digo y te propongo otra manera. No soy una persona ni una")
+        e("  inteligencia artificial: soy un programa, y funciono sin internet.")
+        e("")
         e(c.negrita("Órdenes de la consola:"))
-        filas = [
-            ("ayuda listas", "las frases de un tema, o las que tienen una palabra (ayuda ordenar)"),
-            ("cómo ordeno una lista", "te digo cómo se dice, sin hacerlo"),
-            ("variables", "lo que tienes guardado"),
-            ("tutorial", "aprende a programar paso a paso"),
-            ("historial", "lo que has escrito antes"),
-            ("salir", "cerrar el transpilador"),
-        ]
-        for orden, texto in filas:
-            e("  %s %s" % (c.cian(orden.ljust(24)), texto))
+        self._tabla(
+            [
+                ("ayuda listas", "las frases de un tema, o las que tienen una palabra (ayuda ordenar)"),
+                ("cómo ordeno una lista", "te digo cómo se dice, sin hacerlo"),
+                ("variables", "lo que tienes guardado"),
+                ("tutorial", "aprende a programar paso a paso"),
+                ("historial", "lo que has escrito antes"),
+                ("salir", "cerrar el transpilador"),
+            ]
+        )
         e("")
         e(c.negrita("Temas (escribe «ayuda» y una palabra del tema, por ejemplo: ayuda texto):"))
         for titulo, entradas in self.temas().items():
             e("  %s (%d)" % (c.cian(titulo), len(entradas)))
+
+    def _tabla(self, filas: List[Tuple[str, str]]) -> None:
+        """Lo que se puede decir, a la izquierda, y lo que pasa, a la derecha."""
+        ancho = max(len(frase) for frase, _ in filas)
+        for frase, texto in filas:
+            self.escribir("  %s  %s" % (self.c.cian(frase.ljust(ancho)), texto))
 
     def _listar(self, entradas: Iterable) -> None:
         """Las frases de ejemplo de cada entrada, con lo que hacen (nunca el código)."""
@@ -1614,7 +1650,10 @@ class Consola:
     # ------------------------------------------------------------------
     def _palabras_para_completar(self) -> List[str]:
         if self._palabras_inicio is None:
-            palabras = {"ayuda", "tutorial", "historial", "variables", "salir", "cómo", "repite", "deshaz", "recuerda"}
+            palabras = {
+                "ayuda", "tutorial", "historial", "variables", "salir", "cómo", "repite", "deshaz", "recuerda",
+                "olvida", "otra", "resumen", "empieza", "guarda", "qué", "cuánto", "por",
+            }
             palabras.update(p for p in self.diccionario.claves_sentencia if p.isalpha() and len(p) > 1)
             self._palabras_inicio = sorted(palabras)
         return self._palabras_inicio
@@ -1695,6 +1734,7 @@ class Consola:
         else:
             self.escribir(c.pintar("TRANSPILADOR v%s" % __version__, "verde", "negrita"))
         self.escribir("Escribe lo que quieres que haga, por ejemplo: " + c.cian("muestra hola"))
+        self.escribir("O pregúntame algo: " + c.cian("¿cuánto es 12 por 12?"))
         self.nota("'ayuda' para ver ejemplos · 'tutorial' para aprender · 'salir' para terminar")
 
     def bucle(self, banner: bool = True) -> int:

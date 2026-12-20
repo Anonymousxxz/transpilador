@@ -10,6 +10,7 @@ entiende y lo hace.
 (es) ~> muestra hola
 hola
 (es) ~> edad vale 20
+Guardado: edad vale 20.
 (es) ~> si edad es mayor que 17 muestra adulto si no muestra menor
 adulto
 (es) ~> para cada n de 1 a 4 muestra n al cuadrado
@@ -18,8 +19,11 @@ adulto
 9
 16
 (es) ~> función doble con n devuelve n por 2
+Aprendido: ya sé hacer «doble».
 (es) ~> muestra doble de 21
 42
+(es) ~> ¿cuánto es eso entre 2?
+21
 ```
 
 Por dentro, cada frase se convierte en **Python**, uno de los lenguajes más
@@ -40,11 +44,15 @@ concentras en lo importante, que es pensar cómo resolver el problema.
   decisiones, bucles, funciones, clases, archivos, fechas, azar, dibujos...
 - Cada cosa se puede decir de varias maneras: «de 1 a 10», «desde 1 hasta 10»
   o «entre 1 y 10» son lo mismo.
+- Se puede hablar con él: contesta siempre, sigue el hilo de lo que le vas
+  diciendo, recuerda lo que le cuentas y, cuando no entiende, te pregunta.
 - Si algo falla, te lo explica en español y te dice en qué línea.
 - Antes de borrar algo, te pregunta.
 - Da igual escribir con mayúsculas o sin ellas, con tildes o sin ellas.
 - Funciona en **Linux, macOS, WSL (Windows) y Termux (Android)**. Solo necesita
   Python 3.8 o más nuevo. Sin dependencias.
+- Todo es código propio: funciona sin internet y no depende de ninguna
+  inteligencia artificial ni de ningún servicio que alguien pueda quitar.
 
 ## Instalación
 
@@ -144,6 +152,98 @@ Algunos trucos:
 - También puedes contarlo como una historia, en primera persona y con
   educación: «creo la carpeta fotos y entro en fotos, por favor».
 - Si ya sabes Python, también puedes escribirlo tal cual: se entiende igual.
+
+### Hablar con él
+
+No hace falta ir dando órdenes sueltas: se puede ir hablando. Contesta siempre
+algo, sigue el hilo de lo que se está diciendo y, si no entiende, pregunta.
+
+<!-- conversacion: esta charla se comprueba en tests/test_readme.py -->
+```text
+(es) ~> hola
+¡Hola! Dime qué quieres que haga, por ejemplo: muestra hola
+Escribe «ayuda» para ver más ejemplos o «tutorial» para aprender paso a paso.
+(es) ~> me llamo Ana
+Encantado, Ana. Me acordaré de tu nombre.
+(es) ~> x vale 17
+Guardado: x vale 17.
+(es) ~> ¿es primo?
+(Entiendo: ¿x es primo?)
+Sí.
+(es) ~> el doble
+(Entiendo: el doble de x)
+34
+(es) ~> guarda eso en total
+Guardado: total vale 34.
+(es) ~> mustra total
+No entiendo «mustra».
+¿Querías decir «muestra total»?
+(Contesta «sí» y lo hago.)
+(es) ~> sí
+34
+(es) ~> lista vale [3, 1, 2]
+Guardado: lista vale [3, 1, 2].
+(es) ~> ordénala
+(Entiendo: ordena lista)
+Ahora lista vale [1, 2, 3].
+(es) ~> añádele 9
+(Entiendo: añade 9 a lista)
+Ahora lista vale [1, 2, 3, 9].
+(es) ~> deshaz
+Deshecho: «añade 9 a lista». Lo que tenías guardado vuelve a estar como antes.
+(es) ~> recuerda que la capital de Francia es París
+Apuntado: La capital de Francia es París.
+(es) ~> ¿cuál es la capital de Francia?
+La capital de Francia es París.
+(es) ~> ¿qué llevamos?
+Esto es lo que llevamos (7 órdenes):
+  1. x vale 17
+  2. ¿x es primo?
+  3. el doble de x
+  4. guarda 34 en total
+  5. muestra total
+  6. lista vale [3, 1, 2]
+  7. ordena lista
+(Es un programa. Para guardarlo y poder repetirlo: guarda esto como programa agenda)
+(es) ~> guarda esto como programa cuentas
+Guardado en cuentas.es: 7 órdenes.
+Para volver a hacerlo todo, cuando quieras: ejecuta cuentas.es
+```
+<!-- /conversacion -->
+
+| Dices | Qué pasa |
+|---|---|
+| «¿cuánto es 12 por 12?», «¿17 es primo?» | las preguntas se contestan |
+| «eso», «el resultado anterior» | es lo último que salió: «guarda eso en total» |
+| «ordénala», «súmale 3», «¿es primo?», «el doble» | sigue hablando de lo último que se nombró, y dice cómo lo ha entendido |
+| «otra vez» | repite lo último |
+| «deshaz» | lo guardado vuelve a estar como antes del último cambio |
+| «¿por qué?» | explica el último fallo y qué se puede hacer |
+| «me llamo Ana», «recuerda que el wifi es abc123» | se lo apunta, y se acuerda otro día |
+| «¿qué recuerdas?», «olvida lo del wifi» | enseña o borra lo que tiene apuntado |
+| «¿qué llevamos?» | enseña las órdenes que han salido bien: el programa que llevas escrito |
+| «guarda esto como programa agenda» | lo guarda en `agenda.es`, para volver a ejecutarlo cuando quieras |
+| «empieza de cero» | borra lo guardado en la conversación (antes pregunta) |
+
+Lo que le pides recordar se guarda en un archivo tuyo, en tu ordenador
+(`.transpilador_memoria.json`, en tu carpeta personal). Nadie más lo ve.
+
+**No es una inteligencia artificial**, y no finge serlo: no aprende sola ni
+sabe cosas del mundo. Es un programa con muchísimas reglas de español escritas
+a mano. Lo que no sabe, lo dice («Eso no lo sé: no tengo enciclopedia ni
+internet...»), y te propone que se lo enseñes.
+
+### Sin internet y sin depender de nadie
+
+Todo lo que hace el transpilador está escrito en su propio código. No llama a
+ninguna inteligencia artificial, ni a servicios de internet, ni necesita
+cuentas, claves ni permisos de nadie: solo usa Python y lo que Python trae de
+serie. Por eso nadie lo puede apagar desde fuera, y lo que entiende hoy lo
+entenderá igual mañana, con internet o sin él.
+
+Solo se conecta a internet si tú se lo pides con una orden que lo dice
+(«descarga https://...», «el contenido de la página https://...», «instala la
+librería...»). Para todo lo demás, incluido conversar, no hace falta conexión.
 
 ### Bloques: decidir y repetir
 
@@ -339,6 +439,10 @@ código.
 | «ayuda ordenar» | frases que tienen que ver con una palabra, o las de un tema («ayuda texto») |
 | «cómo ordeno una lista» | te dice cómo se dice, sin hacerlo |
 | «variables» | lo que tienes guardado |
+| «otra vez», «deshaz», «¿por qué?» | repite lo último, lo deshace o te explica el último fallo |
+| «¿qué llevamos?» | las órdenes que han salido bien, que son tu programa hasta ahora |
+| «guarda esto como programa agenda» | guarda ese programa para volver a ejecutarlo |
+| «empieza de cero» | borra lo guardado (antes pregunta) |
 | «tutorial» | aprende a programar paso a paso |
 | «historial» | lo que has escrito antes (también con las flechas ↑ ↓) |
 | «salir» | cierra el transpilador (también Ctrl+D) |

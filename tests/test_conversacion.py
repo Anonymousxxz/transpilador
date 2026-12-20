@@ -937,3 +937,79 @@ def test_empezar_de_cero_pregunta_y_borra_lo_guardado_pero_no_lo_recordado():
     assert "No hay nada que deshacer" in decir(consola, salida, "deshaz")
     assert decir(consola, salida, "¿cómo me llamo?") == "Te llamas Ana.\n"
     assert decir(consola, salida, "x vale 5") == "Guardado: x vale 5.\n"
+
+
+def test_al_deshacer_dice_si_tambien_quita_lo_que_vino_despues():
+    consola, salida = hablar()
+    for frase in ("x vale 5", "muestra x", "x más 1"):
+        consola.procesar(frase)
+    respuesta = decir(consola, salida, "deshaz")
+    assert respuesta.splitlines() == [
+        "Deshecho: «x vale 5». Lo que tenías guardado vuelve a estar como antes.",
+        "(Del programa que llevamos quito también lo que dijiste después de esa orden.)",
+    ]
+    assert consola.hechas == []
+    consola.procesar("x vale 5")
+    assert decir(consola, salida, "deshaz").splitlines() == [  # sin nada detrás, no hay nada más que contar
+        "Deshecho: «x vale 5». Lo que tenías guardado vuelve a estar como antes.",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# La ayuda cuenta que se puede hablar, y no miente
+# ---------------------------------------------------------------------------
+
+
+def _lo_que_la_ayuda_dice_que_se_puede_decir(ayuda: str) -> List[str]:
+    trozo = ayuda.split("Se puede ir hablando:\n")[1].split("  Si no te entiendo")[0]
+    frases: List[str] = []
+    for linea in trozo.splitlines():
+        if linea.strip():
+            frases += linea.strip().split("  ")[0].split(" · ")
+    return frases
+
+
+def test_lo_que_la_ayuda_dice_que_se_puede_decir_funciona(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    consola, salida = hablar(["sí"], memoria=str(tmp_path / "memoria.json"))
+    frases = _lo_que_la_ayuda_dice_que_se_puede_decir(decir(consola, salida, "ayuda"))
+    assert len(frases) >= 12
+    # Lo que hay que haber dicho antes para que cada frase tenga de qué hablar.
+    antes = {"ordénala": "numeros vale [3, 1, 2]", "súmale 3": "cuenta vale 10", "¿por qué?": "muestra 1 entre 0"}
+    contestado = {}
+    for frase in frases:
+        if frase in antes:
+            consola.procesar(antes[frase])
+        salida.seek(0)
+        salida.truncate()
+        assert consola.procesar(frase) == 0, "%s: %s" % (frase, salida.getvalue())
+        contestado[frase] = salida.getvalue()
+        assert "No entiendo" not in contestado[frase] and "No he entendido" not in contestado[frase], frase
+    assert contestado["¿cuánto es 12 por 12?"] == "144\n"
+    assert contestado["guarda eso en total"] == "Guardado: total vale 144.\n"
+    assert contestado["ordénala"] == "(Entiendo: ordena numeros)\nAhora numeros vale [1, 2, 3].\n"
+    assert contestado["súmale 3"] == "(Entiendo: suma 3 a cuenta)\nAhora cuenta vale 13.\n"
+    assert contestado["el doble"] == "(Entiendo: el doble de cuenta)\n26\n"
+    assert contestado["otra vez"] == "(Repito: el doble de cuenta)\n26\n"
+    assert contestado["deshaz"].startswith("Deshecho: «suma 3 a cuenta».")
+    assert "No se puede dividir entre cero" in contestado["¿por qué?"]
+    assert contestado["recuerda que el wifi es abc123"] == "Apuntado: El wifi es abc123.\n"
+    assert "El wifi es abc123." in contestado["¿qué recuerdas?"]
+    assert "Esto es lo que llevamos" in contestado["¿qué llevamos?"]
+    assert contestado["guarda esto como programa agenda"].startswith("Guardado en agenda.es:")
+    assert (tmp_path / "agenda.es").exists()
+    assert "Hecho: empezamos de cero." in contestado["empieza de cero"]
+    assert consola.python.variables() == {}
+
+
+def test_la_ayuda_dice_la_verdad_sobre_lo_que_es():
+    consola, salida = hablar()
+    ayuda = decir(consola, salida, "ayuda")
+    assert "No soy una persona ni una" in ayuda and "inteligencia artificial: soy un programa, y funciono sin internet." in ayuda
+
+
+def test_la_bienvenida_invita_a_preguntar():
+    consola, salida = hablar()
+    consola.bienvenida()
+    assert "O pregúntame algo: ¿cuánto es 12 por 12?" in salida.getvalue()
+    assert decir(consola, salida, "¿cuánto es 12 por 12?") == "144\n"
