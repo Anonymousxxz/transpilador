@@ -1093,12 +1093,16 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "(crea|crear|haz|hacer) [un|el] [nuevo] <archivos_fichero> [vacio|nuevo] [llamado|que se llame|de nombre] {r:texto}",
             "(crea|crear) [un|el] <archivos_fichero> {r:texto} vacio",
+            "(crea|crear) {r:texto} . {r_ext:texto}",
         ],
         codigo=_ruta_y_plantilla("pathlib.Path({r}).touch()", clase="sentencia"),
         clase="sentencia",
         importa=("pathlib",),
         descripcion="Crea un archivo vacío (si ya existía, no lo toca)",
-        ejemplos=[("crea el archivo notas.txt", "pathlib.Path('notas.txt').touch()")],
+        ejemplos=[
+            ("crea el archivo notas.txt", "pathlib.Path('notas.txt').touch()"),
+            ("crea index.html", "pathlib.Path('index.html').touch()"),
+        ],
     ),
     Entrada(
         python="open(r, 'w').close()",

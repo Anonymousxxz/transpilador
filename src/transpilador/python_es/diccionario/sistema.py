@@ -379,6 +379,19 @@ _CARPETA = "[la] [<archivos_carpeta>] [llamada|que se llama]"
 _ARCHIVO_JSON = "[el] [<archivos_fichero>] [json]"
 _ARCHIVO_CSV = "[el] [<archivos_fichero>] [csv]"
 
+_LIMPIAR = "print('\\x1b[2J\\x1b[H', end='')"
+
+
+def _limpiar_terminal(v: Valores, p: Any) -> Optional[str]:
+    inicio, fin = p.actual
+    claves = [x.clave for x in p.t[inicio:fin]]
+    if "terminal" not in claves and "consola" not in claves:
+        encontrado = p.sim.buscar("turtle")
+        if encontrado is not None and encontrado[1] == "modulo":
+            return None  # se está dibujando: «limpia la pantalla» borra el dibujo
+    return _LIMPIAR
+
+
 ENTRADAS: List[Entrada] = [
     # --- Carpetas -----------------------------------------------------------
     Entrada(
@@ -723,12 +736,16 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "(limpia|limpiar|borra|borrar|despeja|despejar) [la|el] (terminal|consola)",
             "(limpia|limpiar|borra|borrar|despeja|despejar) la pantalla de la (terminal|consola)",
+            "(limpia|limpiar|borra|borrar|despeja|despejar) [toda] la pantalla",
         ],
-        codigo="print('\\x1b[2J\\x1b[H', end='')",
+        codigo=_limpiar_terminal,
         clase="sentencia",
         descripcion="Deja la terminal en blanco (lo de antes se va hacia arriba)",
-        nota="«limpia la pantalla» es la del dibujo de la tortuga.",
-        ejemplos=[("limpia la terminal", "print('\\x1b[2J\\x1b[H', end='')")],
+        nota="Si se está dibujando con la tortuga, «limpia la pantalla» borra el dibujo.",
+        ejemplos=[
+            ("limpia la pantalla", "print('\\x1b[2J\\x1b[H', end='')"),
+            ("limpia la terminal", "print('\\x1b[2J\\x1b[H', end='')"),
+        ],
     ),
     # --- JSON -----------------------------------------------------------------
     Entrada(

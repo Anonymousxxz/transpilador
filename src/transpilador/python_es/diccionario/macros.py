@@ -17,6 +17,8 @@ MACROS = {
     "pedir": [
         "pide", "pedir", "pidele", "pregunta", "preguntar", "preguntale", "lee", "leer", "solicita",
         "solicitar", "pide al usuario", "pregunta al usuario", "pide que escriba", "pide que introduzca",
+        "pide por teclado", "pide por pantalla", "pide por consola", "lee del teclado", "lee por teclado",
+        "lee de teclado", "lee desde el teclado", "lee por consola", "pide al usuario por teclado",
     ],
     "devolver": [
         "devuelve", "devolver", "retorna", "retornar", "regresa", "regresar", "responde", "da como resultado",
@@ -30,6 +32,18 @@ MACROS = {
     "importar": [
         "importa", "importar", "usa", "usar", "carga", "cargar", "trae", "traer", "incluye", "incluir",
         "necesito", "import",
+    ],
+    "sube": [
+        "aumenta", "aumentan", "sube", "suben", "crece", "crecen", "se incrementa", "se incrementan",
+        "incrementa", "incrementan", "se aumenta", "se aumentan",
+    ],
+    "baja": [
+        "baja", "bajan", "disminuye", "disminuyen", "decrece", "decrecen", "desciende", "descienden",
+        "se reduce", "se reducen", "se decrementa", "se decrementan", "mengua", "menguan",
+    ],
+    "el_modulo": [
+        "el modulo", "la libreria", "la biblioteca", "el archivo", "el programa", "el fichero",
+        "modulo", "libreria", "biblioteca", "archivo", "programa", "fichero",
     ],
     "romper": [
         "rompe", "romper", "rompe el bucle", "para", "parar", "para el bucle", "sal del bucle", "salir del bucle",

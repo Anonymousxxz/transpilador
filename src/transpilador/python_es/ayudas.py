@@ -9,6 +9,7 @@ pedir un dato y quedarse con un número si se escribe un número...
 from __future__ import annotations
 
 import builtins
+import enum
 import math
 import re
 import sys
@@ -19,6 +20,36 @@ __all__ = ["Ayudas", "crear_espacio"]
 
 _RE_ENTERO = re.compile(r"^[-+]?\d+$")
 _RE_DECIMAL = re.compile(r"^[-+]?(?:\d+[.,]\d*|[.,]\d+)$")
+
+
+def _es_clave(valor: Any) -> bool:
+    """Un texto o un número (o varios juntos): sirve de clave, no tiene datos dentro."""
+    return valor is None or isinstance(valor, (str, int, float, complex, bytes, tuple, frozenset))
+
+
+class _Datos:
+    """Los datos de una ficha o de un objeto: ``_es.datos(persona)['edad'] = 30``."""
+
+    __slots__ = ("_ayudas", "_objeto", "_mapa")
+
+    def __init__(self, ayudas: Any, objeto: Any, mapa: Any = None) -> None:
+        self._ayudas = ayudas
+        self._objeto = objeto
+        self._mapa = mapa
+
+    def __getitem__(self, clave: Any) -> Any:
+        return self._ayudas.dato(self._objeto, clave, self._mapa)
+
+    def __setitem__(self, clave: Any, valor: Any) -> None:
+        self._ayudas.poner_dato(self._objeto, clave, valor, self._mapa)
+
+    def __delitem__(self, clave: Any) -> None:
+        if self._mapa is not None and _es_clave(self._objeto):
+            del self._mapa[self._objeto]
+        elif isinstance(self._objeto, dict):
+            del self._objeto[clave]
+        else:
+            delattr(self._objeto, clave)
 
 
 class ErrorEs(Exception):
@@ -57,6 +88,23 @@ def _tiene_decimales(valores: Iterable[Any]) -> bool:
     return False
 
 
+class _Pantalla:
+    """Hace de salida estándar para un programa de Python: escribe por donde la sesión."""
+
+    def __init__(self, ayudas: "Ayudas") -> None:
+        self._ayudas = ayudas
+
+    def write(self, texto: str) -> int:
+        self._ayudas.escribir(texto)
+        return len(texto)
+
+    def flush(self) -> None:
+        pass
+
+    def isatty(self) -> bool:
+        return False
+
+
 class Ayudas:
     """El objeto ``_es`` que ve el código traducido.
 
@@ -88,6 +136,8 @@ class Ayudas:
             return "nada"
         if isinstance(valor, float):
             return _decimal(valor)
+        if isinstance(valor, enum.Enum):
+            return valor.name  # una opción de una enumeración se enseña por su nombre
         if isinstance(valor, str):
             return repr(valor) if dentro else valor
         if isinstance(valor, range):
@@ -155,22 +205,31 @@ class Ayudas:
     # ------------------------------------------------------------------
     # Pedir datos
     # ------------------------------------------------------------------
-    def _input(self, mensaje: str) -> str:
+    def _input(self, mensaje: Any) -> str:
+        mensaje = "" if mensaje is None else str(mensaje)
         if self._leer is not None:
             return self._leer(mensaje)
         return builtins.input(mensaje)
 
-    def pedir(self, mensaje: str = "") -> Any:
-        """Pide un dato. Si la respuesta es un número, devuelve el número."""
-        return _numero_de_texto(self._input(mensaje))
-
-    def pedir_texto(self, mensaje: str = "") -> str:
+    def _preguntar(self, mensaje: Any) -> str:
+        """Hace la pregunta dejando un hueco para que lo tecleado no vaya pegado a ella."""
+        mensaje = "" if mensaje is None else str(mensaje)
+        if mensaje and not mensaje[-1].isspace():
+            mensaje += " "
         return self._input(mensaje)
 
-    def pedir_numero(self, mensaje: str = "") -> Any:
+    def pedir(self, mensaje: Any = "") -> Any:
+        """Pide un dato. Si la respuesta es un número, devuelve el número."""
+        return _numero_de_texto(self._preguntar(mensaje))
+
+    def pedir_texto(self, mensaje: Any = "") -> str:
+        """Lo que hace ``input``: escribe el mensaje tal cual y devuelve lo tecleado."""
+        return self._input(mensaje)
+
+    def pedir_numero(self, mensaje: Any = "") -> Any:
         """Pide un número y vuelve a preguntar hasta que lo sea."""
         while True:
-            respuesta = _numero_de_texto(self._input(mensaje))
+            respuesta = _numero_de_texto(self._preguntar(mensaje))
             if isinstance(respuesta, (int, float)):
                 return respuesta
             self.imprimir("Eso no es un número. Escribe un número, por favor.")
@@ -254,8 +313,15 @@ class Ayudas:
     # ------------------------------------------------------------------
     # Datos de diccionarios y objetos
     # ------------------------------------------------------------------
-    def dato(self, objeto: Any, clave: Any) -> Any:
-        """«nombre de persona»: ``persona['nombre']`` o ``persona.nombre``."""
+    def dato(self, objeto: Any, clave: Any, mapa: Any = None) -> Any:
+        """«nombre de persona»: ``persona['nombre']`` o ``persona.nombre``.
+
+        Con ``mapa`` («el precio de fruta», habiendo un diccionario «precios»):
+        si «fruta» es un texto o un número, es la clave con la que se busca
+        en el diccionario; si es una ficha o un objeto, se le pide su dato.
+        """
+        if mapa is not None and _es_clave(objeto):
+            return mapa[objeto]
         if isinstance(objeto, dict):
             if clave in objeto:
                 return objeto[clave]
@@ -268,11 +334,26 @@ class Ayudas:
             return getattr(objeto, clave)
         raise ErrorEs("%s no tiene ningún dato «%s»." % (self.texto(objeto, True), clave))
 
-    def poner_dato(self, objeto: Any, clave: Any, valor: Any) -> None:
-        if isinstance(objeto, dict):
+    def poner_dato(self, objeto: Any, clave: Any, valor: Any, mapa: Any = None) -> None:
+        if mapa is not None and _es_clave(objeto):
+            mapa[objeto] = valor
+        elif isinstance(objeto, dict):
             objeto[clave] = valor
         else:
             setattr(objeto, clave, valor)
+
+    def clave(self, diccionario: Any, palabra: Any, valor: Any) -> Any:
+        """«quita nombre de agenda»: la clave «nombre» si la hay; si no, lo que guarda «nombre»."""
+        try:
+            if palabra not in diccionario and valor in diccionario:
+                return valor
+        except TypeError:
+            pass
+        return palabra
+
+    def datos(self, objeto: Any, mapa: Any = None) -> "_Datos":
+        """Para guardar en «la edad de persona» sin saber si es una ficha o un objeto."""
+        return _Datos(self, objeto, mapa)
 
     # ------------------------------------------------------------------
     # Otros
@@ -639,6 +720,202 @@ class Ayudas:
                 return tuple(round(max(0.0, min(1.0, c / 255)), 4) for c in valor)
             return tuple(valor)
         return valor
+
+    # ------------------------------------------------------------------
+    # Programas
+    # ------------------------------------------------------------------
+    def ejecutar_programa(self, ruta: Any, *argumentos: Any) -> None:
+        """«ejecuta juego.es»: pone en marcha otro programa y vuelve cuando acaba.
+
+        Los programas ``.es`` están escritos en español; los ``.py``, en Python.
+        Cada uno empieza con sus propias variables.
+        """
+        import os
+
+        ruta = os.fspath(ruta)
+        if not os.path.isfile(ruta):
+            raise ErrorEs("No encuentro el programa «%s»." % ruta)
+        anteriores = sys.argv
+        sys.argv = [ruta] + [str(a) for a in argumentos]
+        try:
+            if ruta.lower().endswith(".py"):
+                import contextlib
+                import runpy
+
+                with contextlib.redirect_stdout(_Pantalla(self)):  # type: ignore[type-var]
+                    try:
+                        runpy.run_path(ruta, run_name="__main__")
+                    except SystemExit:
+                        pass
+                return
+            from . import modulos_es
+            from .sesion import SesionPython
+
+            with open(ruta, encoding="utf-8-sig") as archivo:
+                texto = archivo.read()
+            errores: List[str] = []
+            sesion = SesionPython(escribir=errores.append, leer=self._leer, salida=self.escribir)
+            with modulos_es.programa(ruta):  # lo que use se busca junto a él
+                bien = sesion.ejecutar(texto)
+            if not bien:
+                detalle = " ".join(linea.strip() for linea in errores if linea.strip())
+                raise ErrorEs("El programa «%s» se ha parado. %s" % (ruta, detalle))
+        finally:
+            sys.argv = anteriores
+
+    # ------------------------------------------------------------------
+    # El ordenador: buscar, comprimir, descargar, instalar
+    # ------------------------------------------------------------------
+    def buscar_en_archivo(self, ruta: Any, texto: Any) -> None:
+        """«busca hola en notas.txt»: enseña las líneas donde aparece, con su número."""
+        import os
+
+        ruta = os.fspath(ruta)
+        buscado = self.texto(texto)
+        if os.path.isdir(ruta):
+            raise ErrorEs("«%s» es una carpeta: dime en qué archivo busco." % ruta)
+        with open(ruta, encoding="utf-8", errors="replace") as archivo:
+            lineas = archivo.read().splitlines()
+        aparece = False
+        for numero, linea in enumerate(lineas, 1):
+            if buscado.lower() in linea.lower():
+                aparece = True
+                self.escribir("%d: %s\n" % (numero, linea))
+        if not aparece:
+            self.escribir("«%s» no aparece en %s.\n" % (buscado, ruta))
+
+    def comprimir(self, origen: Any, destino: Any = None) -> str:
+        """«comprime la carpeta fotos»: la guarda entera en un archivo zip."""
+        import os
+        import shutil
+        import zipfile
+
+        origen = os.fspath(origen).rstrip("/\\") or os.fspath(origen)
+        if not os.path.exists(origen):
+            raise ErrorEs("No encuentro «%s»." % origen)
+        if destino is None:
+            base = origen if os.path.isdir(origen) else os.path.splitext(origen)[0]
+            destino = base + ".zip"
+        destino = os.fspath(destino)
+        if not destino.lower().endswith(".zip"):
+            destino += ".zip"
+        if os.path.isdir(origen):
+            dentro = os.path.abspath(destino).startswith(os.path.abspath(origen) + os.sep)
+            if dentro:
+                raise ErrorEs("El archivo comprimido no puede quedar dentro de la carpeta que se comprime.")
+            shutil.make_archive(destino[:-4], "zip", os.path.dirname(os.path.abspath(origen)), os.path.basename(origen))
+        else:
+            with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as comprimido:
+                comprimido.write(origen, os.path.basename(origen))
+        return destino
+
+    def descomprimir(self, origen: Any, destino: Any = None) -> None:
+        """«descomprime fotos.zip»: saca lo que tiene dentro (aquí o en la carpeta que se diga)."""
+        import os
+        import shutil
+
+        origen = os.fspath(origen)
+        if not os.path.isfile(origen):
+            raise ErrorEs("No encuentro el archivo «%s»." % origen)
+        destino = os.fspath(destino) if destino is not None else "."
+        try:
+            try:
+                shutil.unpack_archive(origen, destino, filter="data")
+            except TypeError:  # las versiones antiguas de Python no tienen ese filtro
+                shutil.unpack_archive(origen, destino)
+        except (shutil.ReadError, ValueError):
+            raise ErrorEs("«%s» no es un archivo comprimido que yo sepa abrir." % origen) from None
+
+    def espacio_libre(self) -> str:
+        """«cuánto espacio queda»: lo que queda libre en el disco, dicho para leerlo."""
+        import shutil
+
+        libre = shutil.disk_usage(".").free
+        for unidad, tamano in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+            if libre >= tamano:
+                return "%s %s libres" % (self.texto(round(libre / tamano, 1)), unidad)
+        return "%d bytes libres" % libre
+
+    def descargar(self, direccion: Any, destino: Any = None) -> str:
+        """«descarga https://...»: guarda aquí lo que hay en esa dirección de internet."""
+        import os
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+
+        direccion = self.texto(direccion).strip()
+        if "://" not in direccion:
+            direccion = "https://" + direccion
+        if destino is None:
+            destino = os.path.basename(urllib.parse.urlparse(direccion).path) or "descarga"
+        destino = os.fspath(destino)
+        try:
+            with urllib.request.urlopen(direccion, timeout=60) as respuesta, open(destino, "wb") as archivo:
+                while True:
+                    trozo = respuesta.read(65536)
+                    if not trozo:
+                        break
+                    archivo.write(trozo)
+        except urllib.error.HTTPError as error:
+            raise ErrorEs("No he podido descargar «%s»: esa dirección no existe o no deja entrar (%d)." % (direccion, error.code)) from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise ErrorEs("No he podido descargar «%s». Mira que la dirección esté bien y que haya internet." % direccion) from None
+        return destino
+
+    def pagina(self, direccion: Any) -> str:
+        """«el contenido de la página https://...»: el texto que hay en esa dirección."""
+        import urllib.error
+        import urllib.request
+
+        direccion = self.texto(direccion).strip()
+        if "://" not in direccion:
+            direccion = "https://" + direccion
+        try:
+            with urllib.request.urlopen(direccion, timeout=60) as respuesta:
+                return respuesta.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            raise ErrorEs("No he podido leer «%s»: esa dirección no existe o no deja entrar (%d)." % (direccion, error.code)) from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise ErrorEs("No he podido leer «%s». Mira que la dirección esté bien y que haya internet." % direccion) from None
+
+    def instalar(self, *nombres: Any) -> None:
+        """«instala requests»: añade una librería de Python para poder usarla."""
+        import importlib
+        import subprocess
+
+        for nombre in nombres:
+            nombre = self.texto(nombre).strip()
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._\-]*(\[[A-Za-z0-9,._\-]+\])?", nombre):
+                raise ErrorEs("«%s» no parece el nombre de una librería." % nombre)
+            self.escribir("Instalando %s...\n" % nombre)
+            try:
+                hecho = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--quiet", nombre],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                )
+            except OSError:
+                raise ErrorEs("No he podido instalar «%s»: este ordenador no me deja instalar librerías." % nombre) from None
+            if hecho.returncode != 0:
+                salida = hecho.stdout.decode("utf-8", "replace")
+                if "No matching distribution" in salida or "Could not find a version" in salida:
+                    raise ErrorEs("No he podido instalar «%s»: no encuentro ninguna librería con ese nombre (o no hay internet)." % nombre)
+                if "No module named pip" in salida:
+                    raise ErrorEs("No he podido instalar «%s»: a este Python le falta el instalador de librerías." % nombre)
+                raise ErrorEs("No he podido instalar «%s». Mira que el nombre esté bien y que haya internet." % nombre)
+            importlib.invalidate_caches()
+            self.escribir("Instalada: %s. Ya puedes usarla con «importa %s».\n" % (nombre, nombre.split("[")[0]))
+
+    def borrar_carpeta_entera(self, ruta: Any) -> None:
+        """«borra la carpeta fotos con todo lo que tiene»."""
+        import os
+        import shutil
+
+        ruta = os.fspath(ruta)
+        if not os.path.isdir(ruta):
+            raise ErrorEs("No encuentro la carpeta «%s»." % ruta)
+        if os.path.abspath(ruta) in (os.path.abspath(os.sep), os.path.abspath(os.path.expanduser("~"))):
+            raise ErrorEs("Esa carpeta no la borro: es donde está todo lo tuyo.")
+        shutil.rmtree(ruta)
 
     def tortuga_relleno(self, tortuga: Any, color: Any = None) -> Any:
         """Para ``with``: lo que se dibuja dentro sale relleno (del color que se diga)."""

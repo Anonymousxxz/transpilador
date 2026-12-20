@@ -15,24 +15,39 @@ from __future__ import annotations
 
 import ast
 import builtins
+import contextlib
+import dataclasses
 import re
+import warnings
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
-from ..normalizar import normalizar
+from ..normalizar import infinitivos, normalizar, orden_de, preparar
+from . import modulos_es
 from .diccionario import Diccionario, cargar
 from .errores import ErrorEspanol, sugerir
 from .lexico import PALABRA, ErrorLexico, tokenizar
-from .parser import Analisis, Parser, Sentencia
-from .simbolos import Simbolos
+from .parser import CONECTORES, SEPARADORES_SUAVES, Analisis, Parser, Sentencia
+from .simbolos import Simbolos, campos_en
 
-__all__ = ["Traduccion", "Traductor", "es_comentario"]
+__all__ = ["Traduccion", "Traductor", "es_comentario", "sin_avisos"]
+
+#: Detrás de esto empieza otra orden («creo la carpeta fotos y entro en ella»).
+_ABREN_ORDEN = SEPARADORES_SUAVES | CONECTORES | frozenset([":"])
+#: Quien cuenta la historia: «yo creo una lista», «nosotros sumamos».
+_SUJETOS = frozenset(["yo", "nosotros", "nosotras"])
+#: «lo guardo», «la borro», «me muevo»: el verbo es la palabra siguiente.
+_PRONOMBRES = frozenset(["lo", "la", "los", "las", "le", "les", "se"])
+#: «me muevo», «nos vamos»: lo hace quien lo cuenta.
+_REFLEXIVOS = frozenset(["me", "nos"])
 
 #: Sangría de cada nivel en el código Python que sale.
 SANGRIA = "    "
 
 _RE_COMENTARIO = re.compile(r"^(?:#|//|--|nota\s*:|comentario\s*:|ojo\s*:)", re.IGNORECASE)
 _RE_CONTINUACION_PY = re.compile(r"^(else|elif\b.*|except\b.*|finally)\s*:\s*$")
+#: Lo que puede llevar un decorador delante: una función, una clase u otro decorador.
+_RE_DECORABLE = re.compile(r"^(@|def\b|async\s+def\b|class\b)")
 _CABECERAS_PY = {
     "if": "si",
     "for": "para",
@@ -73,6 +88,7 @@ class Traduccion:
     :param abiertos: bloques que se quedaron sin cerrar al final.
     :param pendiente: True si el último bloque abierto no tiene nada dentro
         todavía (la consola tiene que pedir más líneas).
+    :param nombres: lo que crea el programa fuera de funciones (nombre → tipo).
     """
 
     codigo: str
@@ -81,6 +97,11 @@ class Traduccion:
     abiertos: int = 0
     pendiente: bool = False
     avisos: List[str] = field(default_factory=list)
+    #: Lo que crea el programa fuera de funciones (nombre → tipo): es lo que
+    #: ve otro programa que lo importe.
+    nombres: Dict[str, Optional[str]] = field(default_factory=dict)
+    #: Lo que se sabe de sus clases y métodos (para entender «rex ladra» en quien lo importe).
+    metodos: Dict[str, str] = field(default_factory=dict)
 
     def linea_espanol(self, linea_python: int) -> int:
         return self.origen.get(linea_python, 0)
@@ -123,6 +144,36 @@ class _Bloque:
         self.bucle = ""
 
 
+def _sin_cortesia_final(tokens: List[Any]) -> List[Any]:
+    """Quita el «por favor» (o «, gracias») con el que acaba una orden: no es parte de ella."""
+    fin = len(tokens)
+    while fin > 1 and tokens[fin - 1].tipo != PALABRA and tokens[fin - 1].clave in (".", "!", "?"):
+        fin -= 1
+    claves = [t.clave if t.tipo == PALABRA else "" for t in tokens[:fin]]
+    quitar = 0
+    if claves[-2:] == ["por", "favor"]:
+        quitar = 2
+    elif claves[-1:] in (["porfa"], ["porfavor"], ["porfi"]):
+        quitar = 1
+    elif claves[-1:] == ["gracias"] and fin >= 2 and tokens[fin - 2].clave == ",":
+        quitar = 1
+    if not quitar or fin - quitar < 1:
+        return tokens
+    fin -= quitar
+    while fin > 1 and tokens[fin - 1].clave == ",":
+        fin -= 1
+    return tokens[:fin]
+
+
+@contextlib.contextmanager
+def sin_avisos() -> Iterator[None]:
+    """Calla los avisos que da Python al leer código (salen en inglés y con código)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        warnings.simplefilter("ignore", DeprecationWarning)
+        yield
+
+
 class Traductor:
     """Traduce programas en español telegráfico a Python.
 
@@ -138,12 +189,14 @@ class Traductor:
     def traducir(self, texto: str) -> Traduccion:
         """Traduce ``texto`` (una o varias líneas). Lanza :class:`ErrorEspanol`."""
         estado = _Estado(self, texto)
-        return estado.traducir()
+        with sin_avisos():
+            return estado.traducir()
 
     def traducir_linea(self, linea: str, sim: Optional[Simbolos] = None) -> Analisis:
         """Las órdenes de una sola línea (sin bloques de varias líneas)."""
         estado = _Estado(self, linea)
-        return estado.analizar(linea, 1, sim or Simbolos(self.ns), frozenset())
+        with sin_avisos():
+            return estado.analizar(linea, 1, sim or Simbolos(self.ns), frozenset())
 
 
 class _Estado:
@@ -163,6 +216,9 @@ class _Estado:
         #: Bloques que ha cerrado la sangría y a los que aún puede seguir su
         #: «fin» (se acepta aunque no haga falta).
         self.sin_fin = 0
+        #: True si lo último que se ha puesto es un decorador: tiene que
+        #: venir la función (o la clase) a la que se le pone.
+        self.decorador = False
 
     # ------------------------------------------------------------------
     # Bucle principal
@@ -180,7 +236,7 @@ class _Estado:
                     # En una sola línea no hace falta decir cuál ni repetirla.
                     raise error.con_linea(numero, linea) from None
                 raise
-        pendiente = bool(self.pila) and self.pila[-1].cuerpo == 0
+        pendiente = self.decorador or (bool(self.pila) and self.pila[-1].cuerpo == 0)
         abiertos = len(self.pila)
         while self.pila:
             self._cerrar(self.pila.pop())
@@ -241,6 +297,10 @@ class _Estado:
     def _cerrar(self, bloque: _Bloque) -> _Bloque:
         if bloque.bucle and bloque.sim.bucles and bloque.sim.bucles[-1] == bloque.bucle:
             bloque.sim.bucles.pop()
+        if bloque.tipo == "segun":
+            # La variable de un «según» solo vale dentro: fuera, «caso» ya no significa nada.
+            for nombre in bloque.locales:
+                bloque.sim.olvidar(nombre)
         if bloque.cuerpo == 0:
             self.salida.append(_LineaPy("pass", bloque.nivel + 1, bloque.linea))
         if bloque.globales:
@@ -255,6 +315,18 @@ class _Estado:
             self.salida.append(_LineaPy(trozo.strip(), nivel + extra // len(SANGRIA), origen))
         if self.pila:
             self.pila[-1].cuerpo += 1
+
+    def _de_la_funcion_de_fuera(self, nombres: str) -> None:
+        """«usa la variable de fuera total»: esa variable es de la función que envuelve a esta."""
+        funciones = [b for b in reversed(self.pila) if b.ambito == "funcion"]
+        if len(funciones) < 2:
+            raise ErrorEspanol("Eso solo vale en una función que está dentro de otra función.")
+        for nombre in (x.strip() for x in nombres.split(",")):
+            for bloque in funciones[:2]:
+                # Ni en la de dentro ni en la de fuera es una variable de todo el programa.
+                if nombre in bloque.globales:
+                    bloque.globales.remove(nombre)
+                bloque.locales.add(nombre)
 
     def _funcion_actual(self) -> Optional[_Bloque]:
         for bloque in reversed(self.pila):
@@ -289,6 +361,12 @@ class _Estado:
             sim.definir(nombre, tipo)
 
     def _poner(self, s: Sentencia, numero: int, sangria: int, cerrado_ahora: bool) -> None:
+        es_decorador = s.clase == "sentencia" and s.codigo.startswith("@") and "\n" not in s.codigo
+        if self.decorador and not es_decorador and not _RE_DECORABLE.match(s.codigo):
+            raise ErrorEspanol("Después de un decorador tiene que venir la función (o la clase) a la que se le pone.")
+        self.decorador = es_decorador
+        if s.clase == "sentencia" and s.codigo.startswith("nonlocal "):
+            self._de_la_funcion_de_fuera(s.codigo[len("nonlocal "):])
         self.importa |= set(s.importa)
         self.avisos.extend(a for a in s.avisos if a not in self.avisos)
         if s.clase == "cierre":
@@ -315,12 +393,14 @@ class _Estado:
         self._anotar_asignaciones(s)
         self._emitir(codigo, numero)
         self._definir(sim, s.define)
+        sim.apuntar_campos(campos_en(codigo))  # «mi energía vale 10»: el objeto tiene energía
         self.cerrado = None
 
     def _bloque(self, s: Sentencia, numero: int, sangria: int) -> None:
         fuera = self.pila[-1].sim if self.pila else self.sim_modulo
         self._emitir(s.codigo, numero)
         self._definir(fuera, s.define)
+        fuera.apuntar_funcion(s.codigo)
         if s.ambito:
             dentro = fuera.entrar(s.ambito, s.nombre if s.ambito == "clase" else None)
             if s.ambito == "funcion" and fuera.ambito == "clase" and s.nombre:
@@ -411,6 +491,7 @@ class _Estado:
             raise ErrorEspanol(str(error)) from None
         if not tokens:
             return Analisis([])
+        tokens = _sin_cortesia_final(tokens)
         try:
             parser = Parser(self.dic, sim, contenido, tokens, continuables)
             analisis = parser.sentencias(0, len(tokens))
@@ -423,9 +504,105 @@ class _Estado:
         self._continuacion_suelta(contenido, tokens, sim, continuables, analisis)
         if python.valido:
             return python.analisis()
-        if analisis is not None and analisis.lista:
+        entendido = analisis is not None and bool(analisis.lista)
+        contado = self._contado(contenido, sim, continuables)
+        if contado is not None and (not entendido or contado.penalizacion < analisis.penalizacion):
+            return contado  # «leo notas.txt y lo muestro»: contado se entiende mejor
+        if entendido:
             return analisis
         raise self._no_entiendo(contenido, tokens, sim)
+
+    # ------------------------------------------------------------------
+    # Contado como una historia: «por favor...», «creo la carpeta fotos»
+    # ------------------------------------------------------------------
+    def _contado(self, contenido: str, sim: Simbolos, continuables: frozenset) -> Optional[Analisis]:
+        """La línea, dicha como una orden, cuando tal cual no se entiende.
+
+        Se quitan las fórmulas de cortesía («por favor», «¿puedes...?») y lo
+        que se cuenta en primera persona («creo la carpeta fotos y entro en
+        ella», «voy a mostrar hola») se lee como la orden que es («crea la
+        carpeta fotos», «muestra hola»). None si así tampoco se entiende.
+        """
+        limpio = preparar(contenido).original
+        try:
+            tokens = tokenizar(limpio)
+        except ErrorLexico:
+            return None
+        if not tokens:
+            return Analisis([])  # solo había cortesía: «gracias»
+        probadas: List[List[Any]] = []
+        # Primero solo lo que no es una orden («creo»); luego también los
+        # infinitivos («hay que borrar el archivo» → «borra el archivo»).
+        for infinitivos_tambien in (False, True):
+            ordenes = self._como_ordenes(tokens, sim, infinitivos_tambien)
+            if ordenes in probadas or (limpio == contenido and ordenes == tokens):
+                continue  # no hay nada que leer de otra manera
+            probadas.append(ordenes)
+            try:
+                analisis = Parser(self.dic, sim, limpio, ordenes, continuables).sentencias(0, len(ordenes))
+            except ErrorEspanol:
+                continue
+            if analisis is not None and analisis.lista:
+                return analisis
+        return None
+
+    def _como_ordenes(self, tokens: Sequence[Any], sim: Simbolos, infinitivos_tambien: bool = False) -> List[Any]:
+        """Los verbos en primera persona con los que empieza cada orden, como órdenes."""
+        ordenes: List[Any] = []
+        empieza = True  # ¿estamos al principio de una orden?
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            if empieza and token.tipo == PALABRA:
+                if token.clave in _SUJETOS and i + 1 < len(tokens):
+                    i += 1  # «yo creo...»
+                    continue
+                if token.clave in ("voy", "vamos") and i + 2 < len(tokens) and tokens[i + 1].clave == "a":
+                    i += 2  # «voy a crear...» → «crear...»
+                    continue
+                if token.clave in CONECTORES:
+                    ordenes.append(token)  # «y luego entro...»: sigue empezando una orden
+                    i += 1
+                    continue
+                if token.clave in _REFLEXIVOS and i + 1 < len(tokens) and tokens[i + 1].tipo == PALABRA:
+                    # «me muevo a la carpeta» → «muévete a la carpeta» (o «mueve...»)
+                    verbo = self._como_orden(tokens[i + 1], True)
+                    contigo = dataclasses.replace(verbo, clave=verbo.clave + "te")
+                    ordenes.append(contigo if contigo.clave in self.dic.claves_sentencia else verbo)
+                    empieza = False
+                    i += 2
+                    continue
+                if token.clave in _PRONOMBRES and i + 1 < len(tokens) and tokens[i + 1].tipo == PALABRA:
+                    ordenes.append(token)  # «y lo guardo en n»: el verbo viene detrás
+                    i += 1
+                    continue
+                if sim.buscar(token.original) is None:
+                    token = self._como_orden(token, infinitivos_tambien)
+            ordenes.append(token)
+            empieza = token.clave in _ABREN_ORDEN and not (
+                token.clave == "." and i + 1 < len(tokens) and tokens[i + 1].pegado
+            )
+            i += 1
+        return ordenes
+
+    def _como_orden(self, token: Any, infinitivos_tambien: bool) -> Any:
+        """«creo» → «crea»; con ``infinitivos_tambien``, «borrar» → «borra»."""
+        claves = self.dic.claves_sentencia
+        if token.clave not in claves:
+            posibles = infinitivos(token.clave)
+            # «escribo»: como «escribir» es una orden, la suya es «escribe» (y no «escriba»).
+            formas = [orden_de(f) for f in posibles if f.endswith("r") and f in claves]
+            # Mejor la orden («crea») que el infinitivo («crear»).
+            formas += sorted(posibles, key=lambda f: f.endswith("r"))
+            formas.append(orden_de(token.clave))
+        elif infinitivos_tambien:
+            formas = [orden_de(token.clave)]
+        else:
+            return token
+        for forma in formas:
+            if forma and forma != token.clave and forma in claves:
+                return dataclasses.replace(token, clave=forma)
+        return token
 
     def _continuacion_suelta(
         self,
@@ -452,6 +629,10 @@ class _Estado:
         primera = next((t for t in tokens if t.tipo == PALABRA), None)
         sugerencias: List[str] = []
         pista = ""
+        claves = tuple(t.clave for t in tokens if t.tipo == PALABRA)
+        for principio, explicacion, viene_al_caso in self.dic.pistas:
+            if claves[:len(principio)] == tuple(principio) and viene_al_caso(sim):
+                return ErrorEspanol(explicacion)
         if primera is not None:
             if primera.clave in self.dic.claves_continuacion and primera.clave not in self.dic.claves_sentencia:
                 return ErrorEspanol("«%s» tiene que ir después de un bloque que lo admita." % primera.original)
@@ -478,6 +659,8 @@ class _Estado:
             abiertos=abiertos,
             pendiente=pendiente,
             avisos=list(self.avisos),
+            nombres=self.sim_modulo.definidos(),
+            metodos=dict(self.sim_modulo.metodos),
         )
 
 
@@ -513,6 +696,13 @@ class _Python:
                 return
             self.clase = "continuacion"
             return
+        if texto.startswith("@"):
+            try:
+                ast.parse(texto + "\ndef _f():\n    pass\n")
+            except SyntaxError:
+                return
+            self.clase = "decorador"
+            return
         try:
             self.arbol = ast.parse(texto)
             self.clase = "sentencia"
@@ -529,9 +719,20 @@ class _Python:
     @property
     def preferido(self) -> bool:
         """True si la línea es claramente Python (y no una frase en español)."""
-        if self.clase == "continuacion":
+        if self.clase in ("continuacion", "decorador"):
             return True
         if self.arbol is None:
+            return False
+        cuerpo = getattr(self.arbol, "body", [])
+        if len(cuerpo) == 1 and isinstance(cuerpo[0], ast.Expr):
+            # Palabras sueltas que aún no existen: quizá verbos suyos («saluda», «saluda, despídete»).
+            valor = cuerpo[0].value
+            sueltas = valor.elts if isinstance(valor, ast.Tuple) else [valor]
+            if all(isinstance(x, ast.Name) for x in sueltas) and any(
+                not hasattr(builtins, x.id) and self.sim.buscar(x.id) is None for x in sueltas
+            ):
+                return False
+        if self._punto_y_seguido():
             return False
         asignados: Set[str] = set()
         for nodo in ast.walk(self.arbol):
@@ -548,10 +749,27 @@ class _Python:
                     return False
         return True
 
+    def _punto_y_seguido(self) -> bool:
+        """«saluda. despídete»: un punto con un espacio detrás separa dos frases; no es el punto de Python."""
+        lineas = self.contenido.split("\n")
+        for nodo in ast.walk(self.arbol) if self.arbol is not None else ():
+            if not isinstance(nodo, ast.Attribute):
+                continue
+            fila = getattr(nodo.value, "end_lineno", None)
+            columna = getattr(nodo.value, "end_col_offset", None)
+            if fila is None or columna is None or not 1 <= fila <= len(lineas):
+                continue
+            resto = lineas[fila - 1].encode("utf-8")[columna:].decode("utf-8", "ignore")
+            if re.match(r"\s*\.\s", resto):
+                return True
+        return False
+
     def analisis(self) -> Analisis:
         texto = self.contenido
         if self.clase == "continuacion":
             return Analisis([self._continuacion(texto)])
+        if self.clase == "decorador":
+            return Analisis([Sentencia(texto, clase="sentencia", define=[], asigna=[])])
         assert self.arbol is not None
         cuerpo = getattr(self.arbol, "body", [])
         primero = cuerpo[0] if cuerpo else None
@@ -567,6 +785,7 @@ class _Python:
                     texto = texto.rstrip() + "()"  # «saludar» a secas llama a la función
             return Analisis([Sentencia(texto, clase="expresion", define=[], asigna=[])])
         define, asigna = _nombres_asignados(self.arbol)
+        _aprender_de_los_programas(self.arbol, self.sim)
         return Analisis([Sentencia(texto, clase="sentencia", define=define, asigna=asigna)])
 
     def _continuacion(self, texto: str) -> Sentencia:
@@ -622,6 +841,21 @@ class _Python:
         return s
 
 
+def _aprender_de_los_programas(arbol: ast.AST, sim: Simbolos) -> None:
+    """``from utilidades import Perro``: lo que se sabe de las clases de otro programa en español."""
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Import):
+            modulos = [alias.name for alias in nodo.names]
+        elif isinstance(nodo, ast.ImportFrom) and nodo.module and not nodo.level:
+            modulos = [nodo.module]
+        else:
+            continue
+        for modulo in modulos:
+            for clave, valor in modulos_es.lo_que_trae(modulo).metodos.items():
+                if clave != " metodo actual":
+                    sim.metodos.setdefault(clave, valor)
+
+
 def _nombres_asignados(arbol: ast.AST) -> Tuple[List[Tuple[str, Optional[str]]], List[str]]:
     define: List[Tuple[str, Optional[str]]] = []
     asigna: List[str] = []
@@ -630,11 +864,17 @@ def _nombres_asignados(arbol: ast.AST) -> Tuple[List[Tuple[str, Optional[str]]],
             if nodo.id not in asigna:
                 asigna.append(nodo.id)
                 define.append((nodo.id, None))
-        elif isinstance(nodo, (ast.Import, ast.ImportFrom)):
+        elif isinstance(nodo, ast.Import):
             for alias in nodo.names:
-                nombre = (alias.asname or alias.name).split(".")[0]
-                if nombre != "*":
-                    define.append((nombre, "modulo" if isinstance(nodo, ast.Import) else None))
+                define.append(((alias.asname or alias.name).split(".")[0], "modulo"))
+        elif isinstance(nodo, ast.ImportFrom):
+            # Para entender luego «doble de 4» hay que saber que «doble» es una función.
+            tipos = modulos_es.lo_que_trae(nodo.module).nombres if nodo.module and not nodo.level else {}
+            for alias in nodo.names:
+                if alias.name == "*":
+                    define.extend(sorted(tipos.items()))
+                else:
+                    define.append((alias.asname or alias.name, tipos.get(alias.name)))
         elif isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
             define.append((nodo.name, "func"))
         elif isinstance(nodo, ast.ClassDef):

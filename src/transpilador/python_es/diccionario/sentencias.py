@@ -8,8 +8,10 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from ...normalizar import normalizar
+from .. import modulos_es
+from ..errores import ErrorEspanol
 from ..formas import RELLENO, definir_macros_py
-from ..lexico import PALABRA, nombre_python
+from ..lexico import PALABRA, TEXTO, nombre_python
 from ..nodos import Destino, Nodo, Resultado, literal
 from . import COMPARACION, Entrada
 from . import macros  # noqa: F401  (define los sinónimos <mostrar>, <pedir>...)
@@ -78,6 +80,26 @@ definir_macros_py(
             "pide", "pidele", "pregunta", "preguntale", "solicita", "pide al usuario", "pregunta al usuario",
             "pidele al usuario",
         ],
+        # «pregunta cómo te llamas y guárdalo en nombre»
+        "sentencias_y_guardalo": [
+            "y guardalo", "y guardala", "y guardalos", "y guardalas", "y lo guardas", "y la guardas",
+            "y los guardas", "y las guardas", "y guarda", "y lo guarda", "y la guarda", "y guardarlo",
+            "y guardarla", "guardando", "guardandolo", "guardandola", "y metelo", "y lo metes", "y ponlo",
+            "y lo pones", "y apuntalo", "y lo apuntas",
+        ],
+        # «pide edad diciendo cuántos años tienes» (tras un «con» a secas, la pregunta va entre comillas)
+        "sentencias_diciendo": ["con el mensaje", "con el texto", "diciendo", "con la pregunta", "preguntando", "con"],
+        # «lee un número del teclado»: por dónde se pide no cambia lo que se pide
+        "sentencias_por_teclado": [
+            "del teclado", "por teclado", "por el teclado", "desde el teclado", "desde teclado", "de teclado",
+            "con el teclado", "por consola", "por la consola", "desde la consola", "de la consola", "por pantalla",
+        ],
+        # «un número que escriba el usuario»
+        "sentencias_que_escriba": [
+            "que escriba", "que escribe", "que diga", "que dice", "que responda", "que conteste", "que teclee",
+            "que introduzca", "que ponga", "que elija", "que indique", "que meta", "que de",
+        ],
+        "sentencias_el_usuario": ["el usuario", "la persona", "el jugador", "la jugadora", "quien juega", "alguien"],
         # Más maneras de salir del bucle o de pasar a la siguiente vuelta
         "sentencias_romper": [
             "deten el bucle", "detener el bucle", "interrumpe el bucle", "interrumpir el bucle", "acaba el bucle",
@@ -196,7 +218,8 @@ def _argumentos_mostrar(v: Valores, p: Any) -> str:
     if any(x.desconocidas or x.dudoso for x in valores):
         if not (len(valores) == 1 and _llamada_propia(valores[0], p)):
             valores = [p.plantilla(inicio, fin)]
-    return ", ".join(x.codigo for x in valores)
+    # «muestra tirada»: de una función que no pide datos se enseña lo que devuelve.
+    return ", ".join(p.valor_de(x).codigo for x in valores)
 
 
 def _mostrar(v: Valores, p: Any) -> str:
@@ -377,6 +400,7 @@ def _asignar(v: Valores, p: Any) -> Optional[Resultado]:
     multiple = _asignacion_multiple(destino, valor)
     if multiple is not None:
         return multiple
+    valor = p.valor_de(valor)  # «x vale tirada»: lo que devuelve la función, no la función
     return _resultado_asignacion(destino, "%s = %s" % (destino.codigo, valor.codigo), valor.tipo)
 
 
@@ -418,6 +442,43 @@ def _guardar_en(v: Valores, p: Any) -> Resultado:
     return _asignar(v, p)
 
 
+#: «guarda en el archivo...», «guarda en pantalla...»: eso no es guardar en una variable.
+_NO_SON_VARIABLES = {"archivo", "fichero", "documento", "carpeta", "pantalla", "consola"}
+
+
+def _guardar_en_destino(v: Valores, p: Any) -> Optional[Resultado]:
+    """«guarda en total 5»: primero se dice dónde y luego qué.
+
+    Dónde acaba el nombre y dónde empieza el valor no lo marca ninguna
+    palabra: se prueba primero con el nombre más corto y se elige el primer
+    corte en el que el valor se entiende entero.
+    """
+    resto: Nodo = v.pop("resto")
+    inicio, fin = resto.inicio, resto.fin
+    de_reserva = None
+    for corte in range(inicio + 1, fin):
+        if "." in (p.t[corte].clave, p.t[corte - 1].clave):
+            continue  # «notas.txt»: el nombre de un archivo
+        destino = p._hueco("destino", inicio, corte)
+        if destino is None:
+            continue
+        dicho = normalizar(destino.texto or destino.codigo).replace("_", " ").split()
+        if destino.nuevos and (set(dicho) & _NO_SON_VARIABLES or p.t[corte - 1].clave in RELLENO):
+            continue
+        valor = p._hueco("valor", corte, fin)
+        if valor is None:
+            continue
+        if not valor.desconocidas and not valor.dudoso:
+            de_reserva = (destino, valor)
+            break
+        if de_reserva is None and (not destino.nuevos or len(dicho) == 1):
+            de_reserva = (destino, valor)  # «guarda en nombre Ana»: el valor es un texto sin comillas
+    if de_reserva is None:
+        return None
+    v["destino"], v["valor"] = de_reserva
+    return _guardar_en(v, p)
+
+
 def _crear_variable(v: Valores, p: Any) -> Resultado:
     destino: Destino = v["destino"]
     valor = v.get("valor")
@@ -444,6 +505,46 @@ def _aumentar(operador: str, por_defecto: Optional[str] = None):
         return Resultado("%s %s %s" % (destino.codigo, operador, texto), asigna=list(destino.nombres))
 
     return codigo
+
+
+def _se_lo_piden(destino: Destino, p: Any) -> bool:
+    """«a sube» cuando «sube» es un método del programa y de «a» no se sabe nada.
+
+    Entonces no es una cuenta: a «a» se le pide que suba (``a.sube()``).
+    De un dato del propio objeto («piso sube») sí se hace la cuenta.
+    """
+    if destino.tipo is not None or destino.codigo.startswith("self."):
+        return False
+    return any(t.tipo == PALABRA and t.clave in p.sim.metodos for t in p.t)
+
+
+def _le_pasa(operador: str, por_defecto: Optional[str] = None):
+    """«contador aumenta en 1»: primero la variable y luego lo que le pasa.
+
+    Solo vale para una variable que ya existe y guarda un número (o no se
+    sabe qué): «lista crece» o «rex sube» son otras cosas.
+    """
+    cambiar = _aumentar(operador, por_defecto)
+
+    def codigo(v: Valores, p: Any) -> Optional[Resultado]:
+        destino: Destino = v["destino"]
+        valor = v.get("valor")
+        if destino.nuevos or destino.tipo not in (None, "int", "float") or _se_lo_piden(destino, p):
+            return None
+        if valor is not None and (valor.desconocido or valor.tipo in ("str", "list", "dict", "set", "tuple")):
+            return None
+        return cambiar(v, p)
+
+    return codigo
+
+
+def _pasa_a_valer(v: Valores, p: Any) -> Optional[Resultado]:
+    """«la temperatura sube a 30» → ``temperatura = 30``."""
+    destino: Destino = v["destino"]
+    valor: Nodo = v["valor"]
+    if destino.nuevos or destino.tipo not in (None, "int", "float") or valor.desconocido or _se_lo_piden(destino, p):
+        return None
+    return Resultado("%s = %s" % (destino.codigo, valor.codigo), asigna=list(destino.nombres))
 
 
 def _sumar_a(v: Valores, p: Any) -> Optional[Resultado]:
@@ -511,6 +612,8 @@ def _mensaje(nodo: Nodo, p: Any) -> str:
         if pregunta is not None:
             return repr(pregunta)  # «diciendo cómo te llamas» → «¿Cómo te llamas? »
         texto = nodo.valor
+        if texto and nodo.fin > nodo.inicio and not _es_un_texto_dicho(nodo, p):
+            texto = texto[:1].upper() + texto[1:]  # «pide una frase y guárdala» → «Una frase: »
         if texto and not texto.endswith((" ", ":", "?", ">")):
             texto += ": "
         elif texto and not texto.endswith(" "):
@@ -536,12 +639,53 @@ _COMO_ES_EL_NUMERO = {"entero", "decimal", "real", "cualquiera", "positivo", "na
 _NO_EN_DATO_PEDIDO = {"diciendo", "preguntando", "mensaje", "pregunta", "escribe", "escriba", "pon", "muestra", "si"}
 
 
+#: Lo que solo dice por dónde se pide el dato: «lee la edad del teclado».
+_POR_DONDE_SE_PIDE = {"teclado", "consola", "pantalla"}
+
+
+def _es_un_texto_dicho(nodo: Nodo, p: Any) -> bool:
+    """True si el valor es un texto entre comillas: «"¿Cómo te llamas?"»."""
+    return nodo.fin - nodo.inicio == 1 and p.t[nodo.inicio].tipo == TEXTO
+
+
+def _con_a_secas(mensaje: Nodo, p: Any) -> bool:
+    """«pide nombre con apellidos»: tras un «con» a secas solo vale una pregunta entre comillas."""
+    if mensaje.inicio < 1 or p.t[mensaje.inicio - 1].clave != "con":
+        return False
+    return not _es_un_texto_dicho(mensaje, p)
+
+
+def _como_se_dijo(p: Any, nombre: str) -> str:
+    """«teléfono» para ``telefono``: el nombre tal como lo escribió la persona."""
+    a, b = p.actual
+    partes = nombre.split("_")
+    for k in range(a, b - len(partes) + 1):
+        trozo = p.t[k:k + len(partes)]
+        if all(t.tipo == PALABRA and nombre_python(t.original) == parte for t, parte in zip(trozo, partes)):
+            return " ".join(t.original for t in trozo)
+    return nombre.replace("_", " ")
+
+
+def _pedir_varios(destino: Destino, funcion: str, p: Any) -> Resultado:
+    """«pide nombre y edad»: se hace una pregunta por cada dato."""
+    tipo = _TIPO_PEDIDO.get(funcion)
+    lineas = []
+    for nombre in destino.nombres:
+        dicho = _como_se_dijo(p, nombre)
+        lineas.append("%s = _es.%s(%r)" % (nombre, funcion, dicho[:1].upper() + dicho[1:] + ": "))
+    return Resultado("\n".join(lineas), define=[(n, tipo) for n in destino.nombres], asigna=list(destino.nombres))
+
+
 def _pedir(funcion: str):
     def codigo(v: Valores, p: Any) -> Optional[Resultado]:
         destino: Optional[Destino] = v.get("destino")
         if destino is None:
             # «pide un número entero»: se guarda en «numero».
-            codigo = "numero = _es.%s('Número: ')" % funcion
+            mensaje = v.get("mensaje")
+            if mensaje is not None and _con_a_secas(mensaje, p):
+                return None
+            texto = _mensaje(mensaje, p) if mensaje is not None else "'Número: '"
+            codigo = "numero = _es.%s(%s)" % (funcion, texto)
             return Resultado(codigo, define=[("numero", _TIPO_PEDIDO.get(funcion))], asigna=["numero"])
         palabras = normalizar(destino.texto or destino.codigo).replace("_", " ").split()
         if destino.nuevos and (len(palabras) > 4 or any(x in _NO_EN_DATO_PEDIDO for x in palabras)):
@@ -549,7 +693,13 @@ def _pedir(funcion: str):
         como_es = normalizar(destino.texto or destino.codigo) in _COMO_ES_EL_NUMERO
         if funcion != "pedir" and destino.nuevos and destino.simple and como_es:
             return None  # «pide un número entero»: «entero» no es el nombre
+        if destino.nuevos and palabras and palabras[-1] in _POR_DONDE_SE_PIDE:
+            return None  # «lee la edad del teclado»: el dato es la edad
         mensaje = v.get("mensaje")
+        if mensaje is not None and _con_a_secas(mensaje, p):
+            return None  # «pide nombre con apellidos»: tras un «con» a secas, la pregunta va entre comillas
+        if mensaje is None and len(destino.nombres) > 1 and destino.codigo == ", ".join(destino.nombres):
+            return _pedir_varios(destino, funcion, p)  # «pide nombre y edad»: una pregunta por cada dato
         texto = _mensaje(mensaje, p) if mensaje is not None else _mensaje_para(destino)
         nombre_funcion = funcion
         if funcion == "pedir" and destino.simple and destino.codigo in ("numero", "numeros"):
@@ -560,10 +710,12 @@ def _pedir(funcion: str):
     return codigo
 
 
-def _pedir_texto(v: Valores, p: Any) -> Resultado:
+def _pedir_texto(v: Valores, p: Any) -> Optional[Resultado]:
     """«pide código postal como texto»: se guarda tal cual, aunque sean cifras."""
     destino: Destino = v["destino"]
     mensaje = v.get("mensaje")
+    if mensaje is not None and _con_a_secas(mensaje, p):
+        return None
     texto = _mensaje(mensaje, p) if mensaje is not None else _mensaje_para(destino)
     return _resultado_asignacion(destino, "%s = input(%s)" % (destino.codigo, texto), "str")
 
@@ -588,9 +740,14 @@ def _pedir_dato(v: Valores, p: Any) -> Optional[Nodo]:
     return p.nodo("_es.pedir(%r)" % (texto[:1].upper() + texto[1:] + ": "), None)
 
 
-def _pedir_numero_expresion(v: Valores, p: Any) -> Nodo:
+def _pedir_numero_expresion(v: Valores, p: Any) -> Optional[Nodo]:
     """«n vale pide un número» → ``_es.pedir_numero('Número: ')``."""
-    return p.nodo("_es.pedir_numero('Número: ')", "float")
+    mensaje = v.get("mensaje")
+    if mensaje is None:
+        return p.nodo("_es.pedir_numero('Número: ')", "float")
+    if _con_a_secas(mensaje, p):
+        return None
+    return p.nodo("_es.pedir_numero(%s)" % _mensaje(mensaje, p), "float", [mensaje])
 
 
 #: Palabras con las que empieza una pregunta: «pregunta cómo te llamas».
@@ -644,28 +801,54 @@ def _texto_pregunta(p: Any, inicio: int, fin: int) -> Optional[str]:
     return "¿%s%s? " % (cuerpo[:1].upper(), cuerpo[1:])
 
 
+def _pregunta_dicha(p: Any, inicio: int, fin: int, solo_entre_comillas: bool = False) -> Optional[Nodo]:
+    """Lo que se pregunta: un texto entre comillas, tal cual, o la pregunta dicha sin comillas.
+
+    «pregunta "¿Cómo te llamas?"» y «pregunta cómo te llamas» preguntan lo mismo.
+    """
+    if fin - inicio == 1 and p.t[inicio].tipo == TEXTO:
+        dicho = p.expresion_completa(inicio, fin)  # con {variables} dentro, también
+        if dicho is None or dicho.desconocido:
+            return None
+        return p.nodo(_mensaje(dicho, p), "str", [dicho])
+    pregunta = None if solo_entre_comillas else _texto_pregunta(p, inicio, fin)
+    return None if pregunta is None else p.nodo(repr(pregunta), "str")
+
+
 def _preguntar_expresion(v: Valores, p: Any) -> Optional[Nodo]:
     """«nombre vale pregunta cómo te llamas» → ``_es.pedir('¿Cómo te llamas? ')``."""
     mensaje: Nodo = v["regla_pregunta"]
-    pregunta = _texto_pregunta(p, mensaje.inicio, mensaje.fin)
+    pregunta = _pregunta_dicha(p, mensaje.inicio, mensaje.fin)
     if pregunta is None:
         return None
-    return p.nodo("_es.pedir(%r)" % pregunta, None)
+    return p.nodo("_es.pedir(%s)" % pregunta.codigo, None, [pregunta])
 
 
 def _preguntar(v: Valores, p: Any) -> Optional[Resultado]:
     """«pregunta cómo te llamas» → ``respuesta = _es.pedir('¿Cómo te llamas? ')``."""
     mensaje: Nodo = v["mensaje"]
-    pregunta = _texto_pregunta(p, mensaje.inicio, mensaje.fin)
+    # «pide edad» pide la edad: con «pide», la pregunta va entre comillas.
+    pide = p._clave(p.actual[0]) in ("pide", "pidele", "solicita")
+    pregunta = _pregunta_dicha(p, mensaje.inicio, mensaje.fin, solo_entre_comillas=pide)
     if pregunta is None:
         return None
     nombre = p.sim.nombre_nuevo("respuesta")
-    return Resultado("%s = _es.pedir(%r)" % (nombre, pregunta), define=[(nombre, None)], asigna=[nombre])
+    return Resultado(
+        "%s = _es.pedir(%s)" % (nombre, pregunta.codigo),
+        define=[(nombre, None)],
+        asigna=[nombre],
+        importa=pregunta.importa,
+    )
 
 
-def _pedir_entero_expresion(v: Valores, p: Any) -> Nodo:
+def _pedir_entero_expresion(v: Valores, p: Any) -> Optional[Nodo]:
     """«n vale pide un número entero» → ``_es.sentencias_pedir_entero('Número: ')``."""
-    return p.nodo("_es.sentencias_pedir_entero('Número: ')", "int")
+    mensaje = v.get("mensaje")
+    if mensaje is None:
+        return p.nodo("_es.sentencias_pedir_entero('Número: ')", "int")
+    if _con_a_secas(mensaje, p):
+        return None
+    return p.nodo("_es.sentencias_pedir_entero(%s)" % _mensaje(mensaje, p), "int", [mensaje])
 
 
 # ---------------------------------------------------------------------------
@@ -937,8 +1120,18 @@ def _para_desde_hasta(v: Valores, p: Any) -> Optional[Resultado]:
     return _resultado_bucle([variable], rango, ["int"], variable)
 
 
-def _repetir(v: Valores, p: Any) -> Resultado:
+def _orden_a_un_objeto(n: Nodo, p: Any) -> bool:
+    """True si ``n`` es pedirle algo, con datos, a un objeto de la persona («rex ladra 2»)."""
+    from .clases import metodos_propios
+
+    pedido = re.match(r"([^\W\d]\w*)\.([^\W\d]\w*)\(.+\)$", n.codigo)
+    return bool(pedido) and n.tipo not in ("int", "float") and pedido.group(2) in metodos_propios(p, pedido.group(1))
+
+
+def _repetir(v: Valores, p: Any) -> Optional[Resultado]:
     n: Nodo = v["n"]
+    if p._clave(p.actual[0]) not in ("repite", "repetir", "haz", "hazlo") and _orden_a_un_objeto(n, p):
+        return None  # «rex ladra 2 veces»: es rex quien ladra dos veces, no una cuenta
     variable = (v.get("var") or ["vuelta"])[0]
     return Resultado(
         "for %s in range(1, %s):" % (variable, p.desplazar(n, 1)),
@@ -1166,12 +1359,72 @@ def _si_detras(cuerpo: Callable[[Valores, Any], Optional[str]]):
 # ---------------------------------------------------------------------------
 
 
+def _lo_que_trae(p: Any, modulo: str) -> Dict[str, Optional[str]]:
+    """Lo que hay en un módulo (nombre → tipo), para entender después «doble de 4».
+
+    Si es otro programa en español, de paso se aprende lo que se sabe de sus
+    clases («rex ladra» se entiende igual que si la clase estuviera aquí).
+    """
+    visto = modulos_es.lo_que_trae(modulo)
+    if visto.fallo:
+        raise ErrorEspanol("No puedo usar ese programa. " + visto.fallo)
+    for clave, valor in visto.metodos.items():
+        if clave != " metodo actual":
+            p.sim.metodos.setdefault(clave, valor)
+    return visto.nombres
+
+
+def _programa_en_espanol(p: Any, modulo: str) -> bool:
+    """True si ``modulo`` es otro programa en español (se pidió por su archivo o está en la carpeta)."""
+    if isinstance(modulo, modulos_es.Archivo):
+        if modulos_es.hay_modulo_de_python(modulo):
+            archivo = modulo.split(".")[-1]
+            raise ErrorEspanol(
+                "«%s.es» se llama igual que el módulo «%s» de Python y no se puede usar así. "
+                "Ponle otro nombre al archivo (por ejemplo «mi_%s.es»)." % (archivo, modulo, archivo)
+            )
+        return True
+    return modulos_es.es_programa(modulo) is not None
+
+
+def _todo_de(p: Any, modulo: str) -> Resultado:
+    """``from modulo import *``: todo lo que hay en un módulo queda a mano."""
+    if p.sim.ambito != "modulo":
+        raise ErrorEspanol("Eso va fuera de las funciones y de las clases (lo normal es al principio del programa).")
+    return Resultado("from %s import *" % modulo, define=sorted(_lo_que_trae(p, modulo).items()))
+
+
 def _importar(v: Valores, p: Any) -> Resultado:
     modulos = [v["m"]] + ([v["m2"]] if "m2" in v else [])
-    return Resultado(
-        "import %s" % ", ".join(modulos),
-        define=[(m.split(".")[0], "modulo") for m in modulos],
-    )
+    enteros: List[str] = []  # los que se cargan con su nombre («import math»)
+    lineas: List[str] = []
+    define: List[Tuple[str, Optional[str]]] = []
+    for m in modulos:
+        es_programa = _programa_en_espanol(p, m)
+        if not isinstance(m, modulos_es.Archivo):
+            enteros.append(m)
+            define.append((m.split(".")[0], "modulo"))
+        if es_programa:
+            # Otro programa en español: lo normal es querer usar lo que tiene sin más.
+            todo = _todo_de(p, m)
+            lineas.append(todo.codigo)
+            define.extend(todo.define)
+    if enteros:
+        lineas.insert(0, "import %s" % ", ".join(enteros))
+    return Resultado("\n".join(lineas), define=define)
+
+
+def _usar_archivo(v: Valores, p: Any) -> Optional[Resultado]:
+    """«usa el archivo utilidades.es»: solo para programas en español (lo demás sigue su camino)."""
+    if not isinstance(v["m"], modulos_es.Archivo):
+        return None
+    return _importar(v, p)
+
+
+def _importar_todo(v: Valores, p: Any) -> Resultado:
+    modulo: str = v["m"]
+    _programa_en_espanol(p, modulo)  # si se llama como un módulo de Python, se avisa
+    return _todo_de(p, modulo)
 
 
 def _importar_como(v: Valores, p: Any) -> Optional[Resultado]:
@@ -1179,18 +1432,29 @@ def _importar_como(v: Valores, p: Any) -> Optional[Resultado]:
     alias: str = v["alias"]
     if alias == modulo:
         return None
+    if _programa_en_espanol(p, modulo):
+        _lo_que_trae(p, modulo)
     return Resultado("import %s as %s" % (modulo, alias), define=[(alias, "modulo")])
 
 
 def _importar_de(v: Valores, p: Any) -> Optional[Resultado]:
     modulo: str = v["m"]
     texto: str = v["nombres"].valor
-    if normalizar(texto) in ("todo", "todo lo que tiene", "todos"):
-        return Resultado("from %s import *" % modulo)
+    if normalizar(texto) in ("todo", "todo lo que tiene", "todo lo que hay", "todos", "todas", "todas las funciones"):
+        return _importar_todo(v, p)
     nombres = [n for n in re.split(r"\s*(?:,|\by\b|\be\b)\s*", texto.strip()) if n]
     if not nombres or not all(n.isidentifier() for n in nombres):
         return None
-    return Resultado("from %s import %s" % (modulo, ", ".join(nombres)), define=[(n, None) for n in nombres])
+    _programa_en_espanol(p, modulo)
+    tipos = _lo_que_trae(p, modulo)
+    reales = []
+    for n in nombres:
+        # «importa Doble de utilidades»: vale aunque no se escriba igual de mayúsculas o tildes.
+        iguales = [real for real in tipos if normalizar(real) == normalizar(n)]
+        reales.append(n if n in tipos or not iguales else iguales[0])
+    return Resultado(
+        "from %s import %s" % (modulo, ", ".join(reales)), define=[(n, tipos.get(n)) for n in reales]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1442,6 +1706,19 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="x = valor",
+        formas=["(guarda|guardar|almacena|almacenar|apunta|anota) en {resto:texto}"],
+        codigo=_guardar_en_destino,
+        clase="sentencia",
+        texto_en=("valor",),
+        descripcion="Guarda un valor diciendo antes dónde: «guarda en total 5»",
+        ejemplos=[
+            ("guarda en total 5", "total = 5"),
+            ("guarda en lista 3", "lista.append(3)"),
+            ("guarda en nombre lo que escriba el usuario", "nombre = _es.pedir('')"),
+        ],
+    ),
+    Entrada(
+        python="x = valor",
         formas=[
             "(pon|cambia|asigna|establece|fija|deja) {destino:destino} (a|como|=|con valor|con el valor) {valor:valor}",
             "asigna {valor:valor} a {destino:destino}",
@@ -1627,6 +1904,85 @@ ENTRADAS: List[Entrada] = [
         descripcion="Multiplica una variable por tres",
         ejemplos=[("triplica puntos", "puntos *= 3")],
     ),
+    # --- Contado al revés: primero la variable y luego lo que le pasa -----
+    Entrada(
+        python="x += 1",
+        formas=[
+            "{destino:destino} <sube> en {valor:expr}",
+            "{destino:destino} <sube> {valor:expr}",
+            "{destino:destino} <sube>",
+            "{destino:destino} (gana|ganan|suma|suman) {valor:expr}",
+        ],
+        codigo=_le_pasa("+=", "1"),
+        clase="sentencia",
+        descripcion="Una variable sube (contado al revés: primero la variable y luego lo que le pasa)",
+        ejemplos=[
+            ("contador aumenta en 1", "contador += 1"),
+            ("los puntos suben en 10", "puntos += 10"),
+            ("puntos gana 5", "puntos += 5"),
+            ("contador aumenta", "contador += 1"),
+        ],
+    ),
+    Entrada(
+        python="x -= 1",
+        formas=[
+            "{destino:destino} <baja> en {valor:expr}",
+            "{destino:destino} <baja> {valor:expr}",
+            "{destino:destino} <baja>",
+            "{destino:destino} (pierde|pierden) {valor:expr}",
+        ],
+        codigo=_le_pasa("-=", "1"),
+        clase="sentencia",
+        descripcion="Una variable baja (contado al revés)",
+        ejemplos=[
+            ("las vidas bajan en 1", "vidas -= 1"),
+            ("vidas disminuye", "vidas -= 1"),
+            ("puntos pierde 3", "puntos -= 3"),
+        ],
+    ),
+    Entrada(
+        python="x = valor",
+        formas=["{destino:destino} (<sube>|<baja>) (a|hasta) {valor:expr}"],
+        codigo=_pasa_a_valer,
+        clase="sentencia",
+        descripcion="Una variable sube o baja hasta un valor",
+        ejemplos=[("nivel sube a 3", "nivel = 3"), ("precio baja hasta 10", "precio = 10")],
+    ),
+    Entrada(
+        python="x *= 2",
+        formas=["{destino:destino} (se duplica|se duplican|se dobla|se doblan)"],
+        codigo=_le_pasa("*=", "2"),
+        clase="sentencia",
+        descripcion="Una variable pasa a valer el doble",
+        ejemplos=[("puntos se duplica", "puntos *= 2")],
+    ),
+    Entrada(
+        python="x *= 3",
+        formas=["{destino:destino} (se triplica|se triplican)"],
+        codigo=_le_pasa("*=", "3"),
+        clase="sentencia",
+        descripcion="Una variable pasa a valer el triple",
+        ejemplos=[("puntos se triplica", "puntos *= 3")],
+    ),
+    Entrada(
+        python="x *= n",
+        formas=["{destino:destino} (se multiplica|se multiplican) por {valor:expr}"],
+        codigo=_le_pasa("*="),
+        clase="sentencia",
+        descripcion="Una variable se multiplica por un número",
+        ejemplos=[("precio se multiplica por 2", "precio *= 2")],
+    ),
+    Entrada(
+        python="x /= n",
+        formas=[
+            "{destino:destino} (se divide|se dividen) (entre|por) {valor:expr}",
+            "{destino:destino} (se reduce|se reducen|baja|bajan|queda|quedan) a la mitad",
+        ],
+        codigo=_le_pasa("/=", "2"),
+        clase="sentencia",
+        descripcion="Una variable se divide entre un número",
+        ejemplos=[("precio se divide entre 2", "precio /= 2"), ("precio se reduce a la mitad", "precio /= 2")],
+    ),
     Entrada(
         python="x = -x",
         formas=["(cambia|cambiar|invierte|invertir|dale la vuelta a) [el] signo (de|a) {destino:destino}"],
@@ -1659,27 +2015,46 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x = input() (número)",
         formas=[
-            "<pedir> un numero [(y lo guardas|y guardalo|y guarda) en] {destino:destino}",
+            "<pedir> un numero [<sentencias_por_teclado>] [<sentencias_y_guardalo> en] {destino:destino}",
             "<pedir> {destino:destino} como numero",
             "<pedir> el numero {destino:destino}",
-            "<pedir> un numero (decimal|real|cualquiera|con decimales) [(y lo guardas|y guardalo|y guarda|y lo guarda|guardando) en] {destino:destino}",
-            "<pedir> un numero (decimal|real|cualquiera|con decimales)",
+            "<pedir> un numero (decimal|real|cualquiera|con decimales) [<sentencias_por_teclado>] [<sentencias_y_guardalo> en] {destino:destino}",
+            "<pedir> un numero (decimal|real|cualquiera|con decimales) [<sentencias_por_teclado>]",
+            "<pedir> {destino:destino} como numero <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero [decimal|real|cualquiera|con decimales] {destino:destino} <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero (decimal|real|cualquiera|con decimales) <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero [decimal|real|cualquiera|con decimales] <sentencias_diciendo> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino}",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino} como numero",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> como numero en {destino:destino}",
         ],
         codigo=_pedir("pedir_numero"),
         clase="sentencia",
+        texto_en=("mensaje",),
         descripcion="Pide un número (vuelve a preguntar si no se escribe un número)",
-        ejemplos=[("pide un número n", "n = _es.pedir_numero('N: ')"), ("pide un número decimal", "numero = _es.pedir_numero('Número: ')")],
+        ejemplos=[
+            ("pide un número n", "n = _es.pedir_numero('N: ')"),
+            ("pide un número decimal", "numero = _es.pedir_numero('Número: ')"),
+            ('pide edad como número diciendo "¿Cuántos años tienes?"', "edad = _es.pedir_numero('¿Cuántos años tienes? ')"),
+            ('pregunta "¿Cuántos años tienes?" y guárdalo en edad como número', "edad = _es.pedir_numero('¿Cuántos años tienes? ')"),
+            ("lee un número del teclado y guárdalo en n", "n = _es.pedir_numero('N: ')"),
+        ],
     ),
     Entrada(
         python="x = int(input()) (número entero)",
         formas=[
-            "<pedir> un numero entero [(y lo guardas|y guardalo|y guarda|y lo guarda|guardando) en] {destino:destino}",
+            "<pedir> un numero entero [<sentencias_por_teclado>] [<sentencias_y_guardalo> en] {destino:destino}",
             "<pedir> {destino:destino} como numero entero",
             "<pedir> el numero entero {destino:destino}",
-            "<pedir> un numero entero",
+            "<pedir> un numero entero [<sentencias_por_teclado>]",
+            "<pedir> {destino:destino} como numero entero <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero entero {destino:destino} <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> un numero entero <sentencias_diciendo> {mensaje:valor} [<sentencias_y_guardalo> en {destino:destino}]",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino} como numero entero",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> como numero entero en {destino:destino}",
         ],
         codigo=_pedir("sentencias_pedir_entero"),
         clase="sentencia",
+        texto_en=("mensaje",),
         descripcion="Pide un número sin decimales (vuelve a preguntar si se escribe otra cosa)",
         ejemplos=[
             ("pide un número entero n", "n = _es.sentencias_pedir_entero('N: ')"),
@@ -1690,7 +2065,9 @@ ENTRADAS: List[Entrada] = [
         python="x = input() (texto)",
         formas=[
             "<pedir> {destino:destino} (como texto|en texto|como palabra|tal cual|sin convertir)",
-            "<pedir> {destino:destino} como texto (con el mensaje|diciendo|preguntando) {mensaje:valor}",
+            "<pedir> {destino:destino} como texto <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino} como texto",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> como texto en {destino:destino}",
         ],
         codigo=_pedir_texto,
         clase="sentencia",
@@ -1701,8 +2078,8 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x = input('mensaje')",
         formas=[
-            "<pedir> {destino:destino} (con el mensaje|con el texto|diciendo|con la pregunta|preguntando) {mensaje:valor}",
-            "<pedir> {mensaje:valor} (y guardalo|y lo guardas|y guarda|y lo guarda|y guardarlo|guardando) en {destino:destino}",
+            "<pedir> {destino:destino} <sentencias_diciendo> {mensaje:valor}",
+            "<pedir> {mensaje:valor} <sentencias_y_guardalo> en {destino:destino}",
         ],
         codigo=_pedir("pedir"),
         clase="sentencia",
@@ -1710,21 +2087,34 @@ ENTRADAS: List[Entrada] = [
         descripcion="Pide un dato con una pregunta",
         ejemplos=[
             ("pide nombre diciendo cómo te llamas", "nombre = _es.pedir('¿Cómo te llamas? ')"),
+            ('pregunta "¿Cómo te llamas?" y guárdalo en nombre', "nombre = _es.pedir('¿Cómo te llamas? ')"),
+            ('pide el nombre con "¿Cómo te llamas?"', "nombre = _es.pedir('¿Cómo te llamas? ')"),
         ],
     ),
     Entrada(
         python="x = input()",
-        formas=["<pedir> {destino:destino}"],
+        formas=[
+            "<pedir> {destino:destino} [<sentencias_por_teclado>]",
+            "(pregunta|preguntar|preguntale|pregunta al usuario|preguntale al usuario) por {destino:destino}",
+        ],
         codigo=_pedir("pedir"),
         clase="sentencia",
         descripcion="Pide un dato al usuario (si escribe un número, se guarda como número)",
-        ejemplos=[("pide edad", "edad = _es.pedir('Edad: ')"), ("pregunta el nombre", "nombre = _es.pedir('Nombre: ')")],
+        ejemplos=[
+            ("pide edad", "edad = _es.pedir('Edad: ')"),
+            ("pregunta el nombre", "nombre = _es.pedir('Nombre: ')"),
+            ("pide nombre y edad", "nombre = _es.pedir('Nombre: ')\nedad = _es.pedir('Edad: ')"),
+            ("pregunta por el nombre", "nombre = _es.pedir('Nombre: ')"),
+            ("lee la edad del teclado", "edad = _es.pedir('Edad: ')"),
+        ],
     ),
     Entrada(
         python="input('mensaje')",
         formas=[
             "lo que (escriba|escribe|diga|dice|responda|conteste|teclee|introduzca|ponga) [el usuario|la persona] [(a|tras|despues de) {mensaje:valor}]",
             "(la respuesta a|respuesta a) {mensaje:valor}",
+            "lo que <sentencias_el_usuario> (escriba|escribe|diga|dice|responda|conteste|teclee|introduzca|ponga)",
+            "(un|el|una|la) (texto|dato|valor|palabra|frase) <sentencias_que_escriba> [<sentencias_el_usuario>]",
         ],
         codigo=_pedir_expresion,
         texto_en=("mensaje",),
@@ -1733,15 +2123,32 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="_es.pedir_numero('Número: ')",
-        formas=["<sentencias_pedir_valor> un numero [decimal|real|cualquiera|con decimales]"],
+        formas=[
+            "<sentencias_pedir_valor> un numero [decimal|real|cualquiera|con decimales] [<sentencias_por_teclado>] [<sentencias_diciendo> {mensaje:valor}]",
+            "(lee|leer) un numero [decimal|real|cualquiera|con decimales] [<sentencias_por_teclado>]",
+            "(un|el) numero [decimal|real] <sentencias_que_escriba> [<sentencias_el_usuario>]",
+            "(un|el) numero (escrito|tecleado|introducido|dado|elegido|indicado|dicho) por <sentencias_el_usuario>",
+            "(un|el) numero (leido|pedido|escrito|tecleado) <sentencias_por_teclado>",
+            "(un|el) numero pedido (al usuario|a la persona|al jugador)",
+        ],
         codigo=_pedir_numero_expresion,
+        texto_en=("mensaje",),
         descripcion="Un número que escribe el usuario, dentro de otra orden (vuelve a preguntar si no es un número)",
-        ejemplos=[("n vale pide un número", "n = _es.pedir_numero('Número: ')")],
+        ejemplos=[
+            ("n vale pide un número", "n = _es.pedir_numero('Número: ')"),
+            ("n vale un número que escriba el usuario", "n = _es.pedir_numero('Número: ')"),
+            ('edad vale pide un número diciendo "¿Cuántos años tienes?"', "edad = _es.pedir_numero('¿Cuántos años tienes? ')"),
+        ],
     ),
     Entrada(
         python="int(input('Número: '))",
-        formas=["<sentencias_pedir_valor> un numero entero"],
+        formas=[
+            "<sentencias_pedir_valor> un numero entero [<sentencias_por_teclado>] [<sentencias_diciendo> {mensaje:valor}]",
+            "(lee|leer) un numero entero [<sentencias_por_teclado>]",
+            "(un|el) numero entero <sentencias_que_escriba> [<sentencias_el_usuario>]",
+        ],
         codigo=_pedir_entero_expresion,
+        texto_en=("mensaje",),
         descripcion="Un número sin decimales que escribe el usuario, dentro de otra orden",
         ejemplos=[("n vale pide un número entero", "n = _es.sentencias_pedir_entero('Número: ')")],
     ),
@@ -1758,15 +2165,24 @@ ENTRADAS: List[Entrada] = [
         formas=["<sentencias_pedir_valor> {regla_pregunta:texto}"],
         codigo=_preguntar_expresion,
         descripcion="Lo que contesta el usuario a una pregunta, dentro de otra orden",
-        ejemplos=[("nombre vale pregunta cómo te llamas", "nombre = _es.pedir('¿Cómo te llamas? ')")],
+        ejemplos=[
+            ("nombre vale pregunta cómo te llamas", "nombre = _es.pedir('¿Cómo te llamas? ')"),
+            ('nombre vale pregunta "¿Cómo te llamas?"', "nombre = _es.pedir('¿Cómo te llamas? ')"),
+        ],
     ),
     Entrada(
         python="respuesta = input('¿Pregunta? ')",
-        formas=["(pregunta|preguntale|pregunta al usuario|preguntale al usuario) {mensaje:texto}"],
+        formas=[
+            "(pregunta|preguntale|pregunta al usuario|preguntale al usuario) {mensaje:texto}",
+            "(pide|pidele|solicita|pide al usuario|pidele al usuario) {mensaje:texto}",
+        ],
         codigo=_preguntar,
         clase="sentencia",
         descripcion="Hace una pregunta al usuario; lo que conteste se guarda en «respuesta»",
-        ejemplos=[("pregunta cómo te llamas", "respuesta = _es.pedir('¿Cómo te llamas? ')")],
+        ejemplos=[
+            ("pregunta cómo te llamas", "respuesta = _es.pedir('¿Cómo te llamas? ')"),
+            ('pregunta "¿Cómo te llamas?"', "respuesta = _es.pedir('¿Cómo te llamas? ')"),
+        ],
     ),
     Entrada(
         python="input()",
@@ -2061,10 +2477,15 @@ ENTRADAS: List[Entrada] = [
         codigo=_repetir,
         clase="bloque",
         bloque="para",
-        descripcion="Repite algo un número de veces (la variable «vuelta» cuenta: 1, 2, 3...)",
+        descripcion=(
+            "Repite algo un número de veces (la variable «vuelta» cuenta: 1, 2, 3...). "
+            "También detrás de una orden: «suma 1 a contador 5 veces», «saluda 3 veces»"
+        ),
         ejemplos=[
             ("repite 3 veces", "for vuelta in range(1, 4):\n    pass"),
             ("repite 3 veces muestra hola", "for vuelta in range(1, 4):\n    print('hola')"),
+            ("suma 1 a contador 5 veces", "for vuelta in range(1, 6):\n    contador += 1"),
+            ("añade 0 a lista 3 veces", "for vuelta in range(1, 4):\n    lista.append(0)"),
         ],
     ),
     Entrada(
@@ -2310,17 +2731,20 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="def",
         formas=[
-            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
-            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} (sin parametros|sin datos|sin argumentos|sin nada|que no recibe nada|que no recibe datos|sin recibir nada)",
-            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:funcion} [(con|que recibe|recibe|de|a|al|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:funcion} (sin parametros|sin datos|sin argumentos|sin nada|que no recibe nada|que no recibe datos|sin recibir nada)",
+            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:funcion} [(con|que recibe|recibe|de|a|al|usando|que usa|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}]",
             # «función saludar que muestra hola»: lo que va tras «que» es lo que hace.
-            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
-            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:nombre} [(con|que recibe|recibe|de|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
+            "<funcion> [llamada|llamado|que se llama|de nombre] {nombre:funcion} [(con|que recibe|recibe|de|a|al|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
+            "(haz|escribe|programa|construye|define|crea) [una|la] [nueva] funcion [llamada|llamado|que se llama|de nombre] {nombre:funcion} [(con|que recibe|recibe|de|a|al|usando|con los datos|con el dato|con parametros|con los parametros|a partir de|segun) {params:parametros}] que",
         ],
         codigo=_funcion,
         clase="bloque",
         bloque="funcion",
-        descripcion="Crea una función (una receta con nombre que se puede usar luego)",
+        descripcion=(
+            "Crea una función (una receta con nombre que se puede usar luego). "
+            "El nombre puede tener varias palabras: «función mostrar el menú», «función saludar a alguien»"
+        ),
         nota=(
             "Un dato con valor por defecto: «con nombre que por defecto es Ana». "
             "Cualquier cantidad de datos: «con varios números»."
@@ -2332,6 +2756,9 @@ ENTRADAS: List[Entrada] = [
             ("función saludar que muestra hola", "def saludar():\n    print('hola')"),
             ("función saludar con nombre que por defecto es Ana", "def saludar(nombre='Ana'):\n    pass"),
             ("función sumar con varios números", "def sumar(*numeros):\n    pass"),
+            ("función mostrar el menú", "def mostrar_menu():\n    pass"),
+            ("función calcular media con notas", "def calcular_media(notas):\n    pass"),
+            ("función saludar a alguien", "def saludar(alguien):\n    pass"),
         ],
     ),
     Entrada(
@@ -2421,14 +2848,32 @@ ENTRADAS: List[Entrada] = [
             "(llama a|llama|ejecuta|usa la funcion|llamar a|invoca a|invoca) {f:expr} [(con|pasandole|pasando|usando) {args:lista}]",
         ],
         codigo=_llamar,
-        descripcion="Usa una función",
-        ejemplos=[("llama a saludar", "saludar()"), ("llama a saludar con Ana", "saludar('Ana')")],
+        descripcion=(
+            "Usa una función. Las tuyas también son órdenes, con su nombre o con su verbo: "
+            "«mostrar el menú», «muestra el menú», «saluda a Ana», «saluda a Ana y a Luis», «despídete»"
+        ),
+        ejemplos=[
+            ("llama a saludar", "saludar()"),
+            ("llama a saludar con Ana", "saludar('Ana')"),
+            (
+                "función saludar a alguien: muestra alguien\nsaluda a Ana",
+                "def saludar(alguien):\n    print(alguien)\n_es.ver(saludar('Ana'))",
+            ),
+            (
+                "función mostrar el menú: muestra hola\nmuestra el menú",
+                "def mostrar_menu():\n    print('hola')\n_es.ver(mostrar_menu())",
+            ),
+            (
+                "función despedirse: muestra adiós\ndespídete",
+                "def despedirse():\n    print('adiós')\n_es.ver(despedirse())",
+            ),
+        ],
     ),
     # --- Módulos ---------------------------------------------------------
     Entrada(
         python="import ... as ...",
         formas=[
-            "<importar> [el modulo|la libreria|la biblioteca] {m:modulo} (como|con el nombre|con el nombre de|llamandolo|llamandola|y llamalo|y llamala) {alias:nombre}",
+            "<importar> [<el_modulo>] {m:modulo} (como|con el nombre|con el nombre de|llamandolo|llamandola|y llamalo|y llamala) {alias:nombre}",
         ],
         codigo=_importar_como,
         clase="sentencia",
@@ -2437,22 +2882,52 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="import",
-        formas=["<importar> [el modulo|la libreria|la biblioteca] {m:modulo} [y {m2:modulo}]"],
+        formas=["<importar> [<el_modulo>] {m:modulo} [y [<el_modulo>] {m2:modulo}]"],
         codigo=_importar,
         clase="sentencia",
         descripcion="Carga un módulo de Python (matemáticas, aleatorio, tiempo...)",
         ejemplos=[("importa matemáticas", "import math"), ("usa aleatorio", "import random")],
     ),
     Entrada(
+        python="from programa import *",
+        formas=["<importar> (el archivo|el programa|el fichero|archivo|programa|fichero) {m:modulo}"],
+        codigo=_usar_archivo,
+        clase="sentencia",
+        descripcion="Usa otro programa escrito en español (un archivo .es): sus funciones, clases y variables quedan a mano. Así un programa grande se reparte en varios archivos",
+        ejemplos=[
+            ("usa el archivo utilidades.es", "from utilidades import *"),
+            ("incluye el archivo mis funciones.es", "from mis_funciones import *"),
+            ("necesito el programa herramientas/dibujos.es", "from herramientas.dibujos import *"),
+        ],
+        nota="El archivo tiene que estar en la misma carpeta que el programa (o en una carpeta de dentro). "
+        "Con «usa utilidades» (sin el .es) también vale si en la carpeta hay un «utilidades.es».",
+    ),
+    Entrada(
+        python="from ... import *",
+        formas=[
+            "<importar> (todo lo de|todo lo del|todo lo que hay en|todo lo que tiene|todas las funciones de|todas las funciones del|las funciones de|las funciones del|lo de|lo del|lo que hay en|lo que tiene) [<el_modulo>] {m:modulo}",
+        ],
+        codigo=_importar_todo,
+        clase="sentencia",
+        descripcion="Carga todo lo que hay en un módulo (o en otro programa en español)",
+        ejemplos=[
+            ("usa todo lo de matemáticas", "from math import *"),
+            ("trae las funciones de utilidades.es", "from utilidades import *"),
+        ],
+    ),
+    Entrada(
         python="from ... import",
         formas=[
-            "(de|desde) [el modulo] {m:modulo} <importar> {nombres:texto}",
-            "<importar> {nombres:texto} (de|desde) [el modulo] {m:modulo}",
+            "(de|desde) [<el_modulo>] {m:modulo} <importar> {nombres:texto}",
+            "<importar> {nombres:texto} (de|desde) [<el_modulo>] {m:modulo}",
         ],
         codigo=_importar_de,
         clase="sentencia",
-        descripcion="Carga algunas cosas de un módulo",
-        ejemplos=[("de matemáticas importa sqrt y pi", "from math import sqrt, pi")],
+        descripcion="Carga algunas cosas de un módulo (o de otro programa en español)",
+        ejemplos=[
+            ("de matemáticas importa sqrt y pi", "from math import sqrt, pi"),
+            ("importa doble y triple de utilidades.es", "from utilidades import doble, triple"),
+        ],
     ),
     # --- Errores ---------------------------------------------------------
     Entrada(

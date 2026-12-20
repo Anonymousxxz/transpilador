@@ -54,10 +54,12 @@ __all__ = [
 #: - ``clase``: el nombre de una clase.
 #: - ``texto``: lo escrito tal cual, como texto (sin buscar variables).
 #: - ``tipo``: un tipo de dato (``número`` → ``(int, float)``, ``texto`` → ``str``).
+#: - ``funcion``: el nombre de una función que se crea; puede llevar palabras
+#:   que en otro sitio son órdenes (``mostrar agenda``, ``calcular media``).
 TIPOS_HUECO = frozenset(
     [
         "expr", "cond", "valor", "nombre", "nombres", "parametros", "lista", "pares", "destino",
-        "modulo", "error", "clase", "texto", "tipo",
+        "modulo", "error", "clase", "texto", "tipo", "funcion",
     ]
 )
 

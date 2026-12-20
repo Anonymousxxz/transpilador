@@ -78,6 +78,8 @@ _SIMBOLOS = sorted(
 _RE_DECIMAL_COMA = re.compile(r"(?<![\d,])\d+,\d+(?![,\d])")
 _RE_NUMERO = re.compile(r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _RE_PALABRA = re.compile(r"[^\W\d]\w*")
+#: Una dirección de internet escrita tal cual: es un texto, aunque no lleve comillas.
+_RE_DIRECCION = re.compile(r"(?:https?|ftp|file)://[^\s'\"«»<>]+", re.IGNORECASE)
 
 
 def clave_palabra(palabra: str) -> str:
@@ -122,6 +124,10 @@ def tokenizar(texto: str) -> List[Token]:
             continue
         if c == "#":
             break
+        if c in "fF" and not pegado and i + 1 < n and texto[i + 1] in "'\"":
+            # «f'hola {nombre}'»: la f de Python sobra; las llaves ya se entienden solas.
+            i += 1
+            continue
         if c in _COMILLAS:
             cierre = _COMILLAS[c]
             j = texto.find(cierre, i + 1)
@@ -140,6 +146,14 @@ def tokenizar(texto: str) -> List[Token]:
                 bruto = m.group(0)
                 tokens.append(Token(NUMERO, bruto.replace(",", "."), bruto, i, m.end(), pegado))
                 i = m.end()
+                pegado = True
+                continue
+        if c in "hHfF" and not pegado:
+            m = _RE_DIRECCION.match(texto, i)
+            if m:
+                direccion = m.group(0).rstrip(".,;:!?)")
+                tokens.append(Token(TEXTO, direccion, direccion, i, i + len(direccion), pegado))
+                i += len(direccion)
                 pegado = True
                 continue
         m = _RE_PALABRA.match(texto, i)

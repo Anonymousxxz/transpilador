@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
 
+from ...normalizar import normalizar
 from ..nodos import Nodo, literal
-from . import COMPARACION, NO, O, POSTFIJO, POTENCIA, PRODUCTO, RANGO, SUMA, TERNARIO, UNARIO, Y, Entrada
+from . import COMPARACION, FUNCION, NO, O, POSTFIJO, POTENCIA, PRODUCTO, RANGO, SUMA, TERNARIO, UNARIO, Y, Entrada
 
 CATEGORIA = "Cuentas y comparaciones"
 
@@ -101,6 +102,36 @@ def _dividir_entre(divisor: int):
         return nodo.con(dudoso=True) if x.desconocido else nodo
 
     return codigo
+
+
+def _salvo_la_suya(palabra: str, codigo):
+    """Deja paso a la función de la persona: si ha creado una que se llama «doble»,
+    «el doble de 21» la usa en vez de multiplicar por 2."""
+
+    def envuelto(v: Valores, p: Any) -> Optional[Nodo]:
+        encontrado = p.sim.buscar(palabra)
+        if encontrado is not None and encontrado[1] == "func":
+            return None
+        return codigo(v, p)
+
+    return envuelto
+
+
+def _resultado_de(v: Valores, p: Any) -> Optional[Nodo]:
+    """«el resultado de 2 más 2»; con una función que no pide datos, lo que devuelve."""
+    x: Nodo = v["x"]
+    a, _ = p.actual
+    if normalizar(p.texto_original(a, a + 2)).startswith("lo que") and (x.desconocido or x.es_literal):
+        return None  # «lo que da pena»: eso no es ninguna cuenta
+    return p.valor_de(x)
+
+
+def _la_funcion(v: Valores, p: Any) -> Optional[Nodo]:
+    """«la función saludar»: la función misma (no se llama)."""
+    f: Nodo = v["f"]
+    if f.tipo != "func" or not f.nombre_simple or f.codigo != f.nombre_simple:
+        return None
+    return p.nodo(f.codigo, "func", [f])
 
 
 def _por_ciento(v: Valores, p: Any) -> Nodo:
@@ -554,35 +585,35 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x ** 2",
         formas=["(cuadrado|el cuadrado) de {a}"],
-        codigo=_potencia_fija(2),
+        codigo=_salvo_la_suya("cuadrado", _potencia_fija(2)),
         descripcion="El cuadrado de un número",
         ejemplos=[("muestra el cuadrado de 4", "print(4 ** 2)")],
     ),
     Entrada(
         python="x ** 3",
         formas=["(cubo|el cubo) de {a}"],
-        codigo=_potencia_fija(3),
+        codigo=_salvo_la_suya("cubo", _potencia_fija(3)),
         descripcion="El cubo de un número",
         ejemplos=[("muestra el cubo de 3", "print(3 ** 3)")],
     ),
     Entrada(
         python="x * 2",
         formas=["(doble|el doble) de {x}"],
-        codigo=_multiplicar_por(2),
+        codigo=_salvo_la_suya("doble", _multiplicar_por(2)),
         descripcion="El doble",
         ejemplos=[("muestra el doble de 21", "print(21 * 2)")],
     ),
     Entrada(
         python="x * 3",
         formas=["(triple|el triple) de {x}"],
-        codigo=_multiplicar_por(3),
+        codigo=_salvo_la_suya("triple", _multiplicar_por(3)),
         descripcion="El triple",
         ejemplos=[("muestra el triple de 5", "print(5 * 3)")],
     ),
     Entrada(
         python="x / 2",
         formas=["(mitad|la mitad) de {x}"],
-        codigo=_dividir_entre(2),
+        codigo=_salvo_la_suya("mitad", _dividir_entre(2)),
         descripcion="La mitad",
         ejemplos=[("muestra la mitad de 9", "print(9 / 2)")],
     ),
@@ -918,11 +949,22 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="(cuenta)",
-        formas=["(cuanto es|cuanto son|cuanto vale|cuanto da|cuanto hace|el resultado de|resultado de) {x:expr}"],
-        codigo="{x}",
+        formas=[
+            "(cuanto es|cuanto son|cuanto vale|cuanto da|cuanto hace|el resultado de|resultado de) {x:expr}",
+            "(lo que devuelve|lo que da|lo que responde) {x:expr}",
+        ],
+        codigo=_resultado_de,
         precedencia=TERNARIO,
-        descripcion="El resultado de una cuenta",
+        descripcion="El resultado de una cuenta (o lo que devuelve una función)",
         ejemplos=[("muestra cuánto es 2 más 2", "print(2 + 2)")],
+    ),
+    Entrada(
+        python="f (la función, sin llamarla)",
+        formas=["(la funcion|la propia funcion) {f:expr}"],
+        codigo=_la_funcion,
+        precedencia=FUNCION,
+        descripcion="La función misma, sin ponerla en marcha (para guardarla o pasársela a otra)",
+        ejemplos=[("función saludar: muestra hola\nf vale la función saludar", "def saludar():\n    print('hola')\nf = saludar")],
     ),
     # --- Rangos ----------------------------------------------------------
     Entrada(

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, Iterator, List, Optional, Sequence, Set, Tuple
 
 from ..normalizar import normalizar
+from . import modulos_es
 from .diccionario import COMPARACION, FUNCION, POSTFIJO, UNARIO, Y, Diccionario, Entrada
 from .errores import ErrorEspanol
 from .formas import RELLENO, Forma, Grupo, Hueco, Lit
@@ -75,6 +76,10 @@ _ENLACES_NOMBRE = frozenset("de del la el los las tu tus mi mis su sus".split())
 _LECTURAS_POR_FORMA = 4
 #: Palabras que no pueden ser el nombre de una variable nueva.
 _NO_VARIABLE = frozenset("no si ni sino pero y o e u que cuando como donde nada todo".split())
+#: Palabras que tampoco pueden ir en el nombre de una función.
+_NO_EN_FUNCION = frozenset(
+    "no si ni sino pero cuando como donde mientras fin funcion clase metodo llamada llamado recibe usando segun".split()
+)
 #: Palabras de pregunta: nunca forman parte del nombre de una variable nueva.
 PREGUNTAS = frozenset("cuanto cuanta cuantos cuantas que como donde cual cuales quien quienes cuando".split())
 _ABREN = "([{"
@@ -112,6 +117,11 @@ def parejas(tokens: Sequence[Token]) -> Dict[int, int]:
     if pila:
         raise ErrorEspanol("Falta cerrar un «%s»." % tokens[pila[-1]].clave)
     return resultado
+
+
+#: Lo que puede ir entre el verbo de un método y lo que se le da:
+#: «rex saluda a Ana», «rex corre hacia casa», «rex cuenta hasta 3».
+_A_QUIEN = ("con", "de", "a", "al", "hasta", "hacia", "sobre", "contra")
 
 
 def _verbos_mostrar() -> FrozenSet[str]:
@@ -205,6 +215,23 @@ def _asignable(codigo: str) -> bool:
     return isinstance(cuerpo, (ast.Name, ast.Attribute, ast.Subscript))
 
 
+def _donde_guardar_un_dato(codigo: str) -> Optional[str]:
+    """``_es.dato(persona, 'edad')`` → ``_es.datos(persona)['edad']``, en lo que sí se puede guardar."""
+    if not codigo.startswith("_es.dato("):
+        return None
+    try:
+        llamada = ast.parse(codigo, mode="eval").body
+    except SyntaxError:
+        return None
+    if not (isinstance(llamada, ast.Call) and not llamada.keywords and len(llamada.args) in (2, 3)):
+        return None
+    partes = [ast.get_source_segment(codigo, argumento) for argumento in llamada.args]
+    if any(parte is None for parte in partes):
+        return None
+    objeto, clave = partes[0], partes[1]
+    return "_es.datos(%s)[%s]" % (", ".join([str(objeto)] + [str(x) for x in partes[2:]]), clave)
+
+
 def _es_python(texto: str) -> bool:
     try:
         ast.parse(texto, mode="eval")
@@ -272,6 +299,9 @@ class Parser:
         self._memo_expr: Dict[Any, Any] = {}
         self._memo_hueco: Dict[Any, Any] = {}
         self._memo_sentencias: Dict[Any, Any] = {}
+        self._memo_propias: Dict[int, bool] = {}
+        self._propias: Optional[Tuple[str, ...]] = None
+        self._verbos_propios: Dict[Tuple[str, ...], str] = {}
         self._analizadores_tras: Dict[Tuple[Tuple[str, Optional[str]], ...], "Parser"] = {}
         #: Piezas de la orden que se está construyendo (para las funciones de código).
         self.actual: Tuple[int, int] = (0, self.n)
@@ -369,7 +399,7 @@ class Parser:
                 return True
             if self.t[k].tipo != PALABRA:
                 break
-        return False
+        return self._empieza_orden_propia(p)
 
     # ------------------------------------------------------------------
     # Ayudas para las funciones de código del diccionario
@@ -513,6 +543,8 @@ class Parser:
         return self._fstring(piezas, desconocidas, i, j)
 
     def _fstring(self, piezas: List[Tuple[bool, Any]], desconocidas: Sequence[str], inicio: int, fin: int) -> Nodo:
+        # «muestra te ha salido tirada»: de una función que no pide datos, lo que devuelve.
+        piezas = [(es, self.valor_de(p) if es else p) for es, p in piezas]
         expresiones = [p for es, p in piezas if es]
         if not expresiones:
             texto = "".join(p for _, p in piezas)
@@ -903,9 +935,27 @@ class Parser:
         """Una variable conocida (puede tener varias palabras: «precio total»)."""
         for k in range(min(4, limite - pos), 0, -1):
             piezas = self.t[pos:pos + k]
-            if any(p.tipo != PALABRA for p in piezas):
+            # «jugador 1», «nota 2»: un nombre puede llevar un número detrás.
+            if piezas[0].tipo != PALABRA or any(
+                p.tipo != PALABRA and not (p.tipo == NUMERO and p.clave.isdigit()) for p in piezas[1:]
+            ):
                 continue
-            escrito = "_".join(p.original for p in piezas)
+            escrito = "_".join(p.original if p.tipo == PALABRA else p.clave for p in piezas)
+            if k > 2 and any(p.clave in RELLENO for p in piezas[1:-1]):
+                # «pedir un número»: una función suya, dicha con su artículo.
+                sin_articulos = "_".join(
+                    p.original if p.tipo == PALABRA else p.clave
+                    for q, p in enumerate(piezas)
+                    if q == 0 or p.clave not in RELLENO
+                )
+                suya = self.sim.buscar(sin_articulos)
+                if suya is not None and suya[1] == "func" and self.sim.buscar(escrito) is None:
+                    escrito = sin_articulos
+            campo = self.sim.campo(escrito)
+            if campo is not None and not (pos + k < limite and self._clave(pos + k) in ("de", "del")):
+                # En un método, «nombre» a secas es el nombre del objeto («mi nombre»);
+                # «el nombre de otro» sigue siendo el de otro.
+                return Nodo("self." + campo, inicio=pos, fin=pos + k), pos + k
             encontrado = self.sim.buscar(escrito)
             if encontrado is None:
                 continue
@@ -940,25 +990,34 @@ class Parser:
             return False
         return True
 
-    def _llamada_telegrafica(self, funcion: Nodo, fin: int, limite: int) -> Optional[Tuple[Nodo, int]]:
-        """«saludar Ana», «doble de 5», «Perro con Rex»."""
+    def _argumentos_dichos(self, fin: int, limite: int, tras: Tuple[str, ...]) -> Optional[Tuple[ListaNodos, int]]:
+        """Lo que se le da a una función dicha sin paréntesis, desde ``fin``: (los datos, dónde acaban)."""
         if fin >= limite:
             return None
         t = self.t[fin]
         if t.tipo == SIMBOLO and t.clave == "(" and t.pegado:
             return None
         inicio = fin
-        if self._clave(fin) in ("con", "de") and fin + 1 < limite:
+        if self._clave(fin) in tras and fin + 1 < limite:
             inicio = fin + 1
         elif not self._puede_empezar_argumento(fin):
             return None
-        r = self._hueco_abierto("lista", inicio, limite, FUNCION)
+        return self._hueco_abierto("lista", inicio, limite, FUNCION)
+
+    def _llamada_telegrafica(
+        self, funcion: Nodo, fin: int, limite: int, tras: Tuple[str, ...] = ("con", "de")
+    ) -> Optional[Tuple[Nodo, int]]:
+        """«saludar Ana», «doble de 5», «Perro con Rex» (y «rex saluda a Ana», con ``tras``)."""
+        r = self._argumentos_dichos(fin, limite, tras)
         if r is None:
             return None
         argumentos, fin_args = r
+        return self._llamada_con(funcion, argumentos, fin_args), fin_args
+
+    def _llamada_con(self, funcion: Nodo, argumentos: Sequence[Nodo], fin: int) -> Nodo:
         codigo = "%s(%s)" % (funcion.codigo, ", ".join(a.codigo for a in argumentos))
         tipo = "objeto" if funcion.tipo == "clase" else None
-        return self.nodo(codigo, tipo, [funcion] + list(argumentos), inicio=funcion.inicio, fin=fin_args), fin_args
+        return self.nodo(codigo, tipo, [funcion] + list(argumentos), inicio=funcion.inicio, fin=fin)
 
     def _led_comparacion(self, sujeto: Nodo, pos: int, limite: int) -> Optional[Tuple[Nodo, int]]:
         """«y menor que 10» usando el sujeto de la comparación anterior."""
@@ -1108,6 +1167,12 @@ class Parser:
         if not self._es_palabra(pos):
             return None
         palabra = self.t[pos].original
+        if normalizar(palabra) == "se" and pos + 1 < limite and self._es_palabra(pos + 1):
+            # «rex se sienta», «rex se acerca al parque»: el método es «sentarse», «acercarse».
+            reflexivo = self._metodo(izq, pos + 1, limite)
+            if reflexivo is not None and re.search(r"\.[^\W\d]\w*se\(", reflexivo[0].codigo[len(izq.codigo):]):
+                return reflexivo
+            return None
         metodo = self.sim.metodos.get(normalizar(palabra))
         if metodo is None:
             objeto = self.sim.ns.get(izq.nombre_simple, None)
@@ -1119,9 +1184,18 @@ class Parser:
                 from .diccionario.clases import metodo_del_verbo
 
                 metodo = metodo_del_verbo(objeto, palabra, self.dic)
+        if metodo is None and izq.tipo == "objeto":
+            # «rex juega con luna»: «juega» es también otra orden, pero aquí
+            # va detrás de un objeto que sabe jugar.
+            from .diccionario.clases import metodo_que_sabe
+
+            metodo = metodo_que_sabe(self, izq.nombre_simple, palabra)
         if metodo is None:
             return None
-        llamada = self._llamada_telegrafica(Nodo("%s.%s" % (izq.codigo, metodo), inicio=izq.inicio), pos + 1, limite)
+        # «rex saluda a Ana», «el gato persigue al ratón»: a quién se lo hace.
+        llamada = self._llamada_telegrafica(
+            Nodo("%s.%s" % (izq.codigo, metodo), inicio=izq.inicio), pos + 1, limite, _A_QUIEN
+        )
         if llamada is not None:
             return llamada
         return self.nodo("%s.%s()" % (izq.codigo, metodo), None, [izq], inicio=izq.inicio, fin=pos + 1), pos + 1
@@ -1171,9 +1245,20 @@ class Parser:
                 self._sujetos.pop()
         return None
 
+    def valor_de(self, n: Nodo) -> Nodo:
+        """«muestra tirada», «tirada más 1»: de una función que no pide datos, lo que devuelve."""
+        if n.tipo != "func" or not n.nombre_simple or n.codigo != n.nombre_simple:
+            return n
+        if not self.sim.sin_datos(n.nombre_simple):
+            return n
+        return self.nodo("%s()" % n.codigo, None, [n], inicio=n.inicio, fin=n.fin)
+
     def _construir_expr(self, entrada: Entrada, forma: Forma, vals: Dict[str, Any], inicio: int, fin: int) -> Optional[Nodo]:
         codigo = entrada.codigo
         self.actual = (inicio, fin)
+        if forma.empieza_por_hueco and entrada.precedencia < UNARIO:
+            # En una cuenta o una comparación lo que cuenta es lo que devuelve la función.
+            vals = {k: self.valor_de(x) if isinstance(x, Nodo) else x for k, x in vals.items()}
         r = codigo(vals, self) if callable(codigo) else self.rellenar(codigo, vals)
         if r is None:
             return None
@@ -1426,6 +1511,8 @@ class Parser:
             return self._lista(i, j)
         if tipo == "nombre":
             return self._nombre(i, j)
+        if tipo == "funcion":
+            return self._nombre(i, j) or self._nombre_de_funcion(i, j)
         if tipo == "nombres":
             return self._nombres(i, j)
         if tipo == "parametros":
@@ -1577,9 +1664,45 @@ class Parser:
                 for c in claves[1:]
             ):
                 return None  # «nombre muestra hola»: ahí empieza otra orden
+            if claves[-1] in ("veces", "vez") and (
+                self.t[j - 2].tipo == NUMERO or self.sim.buscar(self.t[j - 2].original) is not None
+            ):
+                return None  # «suma 1 a contador 5 veces»: ahí se dice cuántas veces, no un nombre
         crudo = "_".join(palabras)
         nombre_real = self.sim.nombre_nuevo(crudo)
         return nombre_real if nombre_real.isidentifier() else None
+
+    def _nombre_de_funcion(self, i: int, j: int) -> Optional[str]:
+        """El nombre de una función que se está creando: «mostrar agenda», «borrar todo».
+
+        Quien le pone nombre a algo suyo puede usar palabras que en otro sitio
+        son órdenes («mostrar», «media», «lista»); no las que unen unas cosas
+        con otras («de», «con», «que»...), que es donde acaba el nombre.
+        """
+        if any(self.t[k].tipo != PALABRA for k in range(i, j)):
+            return None
+        # Los artículos no cuentan: «mostrar el menú» se llama «mostrar menú».
+        suyas = [k for k in range(i, j) if k == i or self.t[k].clave not in RELLENO]
+        if not 2 <= len(suyas) <= 3:
+            return None
+        claves = [self.t[k].clave for k in suyas]
+        if any(c in PALABRAS_FUNCION or c in PREGUNTAS or c in _NO_EN_FUNCION for c in claves):
+            return None
+        if self._clave(j) != ":":
+            # «función saludar muestra hola»: ahí «muestra hola» es lo que hace, no parte del nombre.
+            for k in range(i + 1, j):
+                if self.t[k].clave in self.dic.claves_sentencia and self._es_una_orden(k, j):
+                    return None
+        real = self.sim.nombre_nuevo("_".join(self.t[k].original for k in suyas))
+        return real if real.isidentifier() else None
+
+    def _es_una_orden(self, a: int, b: int) -> bool:
+        """True si ``a..b`` se entiende, sin dudas, como una orden (no como un valor suelto)."""
+        analisis = self.sentencia(a, b)
+        if analisis is None or all(orden.clase == "expresion" for orden in analisis.lista):
+            return False
+        # «muestra hola»: lo que se enseña puede ser un texto con palabras sueltas.
+        return analisis.penalizacion == 0 or self._clave(a) in VERBOS_MOSTRAR
 
     def _nombres(self, i: int, j: int) -> Optional[List[str]]:
         nombres: List[str] = []
@@ -1698,6 +1821,11 @@ class Parser:
         if n is not None and not n.desconocido and _asignable(n.codigo):
             simples = (n.nombre_simple,) if n.nombre_simple and n.codigo == n.nombre_simple else ()
             return Destino(n.codigo, simples, (), n.tipo, n.importa, escrito)
+        if n is not None and not n.desconocido:
+            # «la edad de persona vale 30» sin saber si «persona» es una ficha o un objeto.
+            dato = _donde_guardar_un_dato(n.codigo)
+            if dato is not None:
+                return Destino(dato, (), (), None, n.importa, escrito)
         if j - i > 1 and (
             self._clave(i) in VERBOS_MOSTRAR
             or self._clave(i) in self.dic.claves_bloque
@@ -1718,6 +1846,10 @@ class Parser:
                 palabras.append(t.clave)
             else:
                 return None
+        if j - i > 2 and self._clave(j - 1) in ("veces", "vez") and (
+            self.t[j - 2].tipo == NUMERO or self.sim.buscar(self.t[j - 2].original) is not None
+        ):
+            return None  # «suma 1 a contador 5 veces»: ahí se dice cuántas veces, no un nombre
         crudo = "_".join(palabras)
         # «x e y valen 1 y 2», «intercambia x e y»: tras «e» o una coma, «y» es la letra.
         letra_y = crudo == "y" and i > 0 and self._clave(i - 1) in (",", "e")
@@ -1736,7 +1868,15 @@ class Parser:
         if claves in self.dic.modulos:
             return self.dic.modulos[claves]
         texto = self.texto_original(i, j)
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", texto):
+        if len(texto) > 2 and texto[0] == texto[-1] and texto[0] in "\"'":
+            if not texto[1:-1].strip().lower().endswith(modulos_es.EXTENSION):
+                return None  # «carga "datos.json"»: eso es leer un archivo de datos
+            texto = texto[1:-1].strip()  # «usa el archivo "utilidades.es"»
+        if texto.lower().endswith(modulos_es.EXTENSION) and len(texto) > len(modulos_es.EXTENSION):
+            # «usa el archivo mis funciones.es»: otro programa en español (se usa por su nombre).
+            nombre = modulos_es.nombre_de_modulo(texto)
+            return modulos_es.Archivo(nombre) if nombre else None
+        if texto and all(parte.isidentifier() and not keyword.iskeyword(parte) for parte in texto.split(".")):
             return texto
         return None
 
@@ -1926,6 +2066,9 @@ class Parser:
             expresion = self._sentencia_expresion(a, b, True)
             if expresion is not None and expresion.penalizacion == 0:
                 return expresion
+        propia = self._orden_propia(a, b)
+        if propia is not None:
+            return propia
         formas_inicio: List[Tuple[Entrada, Forma]] = []
         for variante in _variantes(self._clave(a)):
             formas_inicio.extend(self.dic.sentencias.get(variante, ()))
@@ -1952,9 +2095,170 @@ class Parser:
         expresion = self._sentencia_expresion(a, b)
         if expresion is not None:
             anadir(expresion, 0)
-        if not candidatos:
+        mejor = min(candidatos, key=lambda c: c[0])[1] if candidatos else None
+        if mejor is None or mejor.penalizacion:
+            # Solo si así se entiende mejor que de las maneras de siempre.
+            repetida = self._varias_veces(a, b)
+            if repetida is not None and (mejor is None or repetida.penalizacion < mejor.penalizacion):
+                return repetida
+            # «avisa a Ana»: «avisa» ya es una palabra de otras órdenes, pero así
+            # no se entiende, y la persona tiene una función «avisar».
+            propia = self._orden_propia(a, b, aunque_sea_otra=True)
+            if propia is not None and (mejor is None or propia.penalizacion < mejor.penalizacion):
+                return propia
+        return mejor
+
+    def _orden_propia(self, a: int, b: int, aunque_sea_otra: bool = False) -> Optional[Analisis]:
+        """Una función de la persona dicha como una orden: «mostrar agenda», «borra todo», «saluda a Ana».
+
+        - Con su nombre de varias palabras, aunque empiece como otra orden
+          («mostrar agenda»): si ella le puso ese nombre, decirlo es usarla.
+        - Con su verbo conjugado («borra todo» para «borrar todo», «saluda»
+          para «saludar»), si lo que sigue no es una variable que ya existe
+          («muestra menú» enseña el menú, si hay un menú).
+        """
+        for fin, k, real, exacta in self._funciones_dichas(a, b, aunque_sea_otra):
+            if exacta and k == 1 and self._clave(fin) not in ("a", "al"):
+                return None  # «saludar Ana», «doble de 5»: lo de siempre
+            orden = self._llamada_a(real, a, fin, b)
+            if orden is not None:
+                return orden
+        return None
+
+    def _funciones_propias(self) -> Tuple[str, ...]:
+        """Las funciones que ha creado la persona (se miran una vez por línea)."""
+        if self._propias is None:
+            from .diccionario.clases import verbos_de
+
+            self._propias = tuple(self.sim.funciones())
+            self._verbos_propios = verbos_de(self._propias)
+        return self._propias
+
+    def _funciones_dichas(
+        self, a: int, b: int, aunque_sea_otra: bool = False
+    ) -> Iterator[Tuple[int, int, str, bool]]:
+        """Las funciones de la persona que pueden estar dichas en ``a``.
+
+        Da (dónde acaba el nombre, cuántas palabras tiene, cuál es, ¿dicha con
+        su nombre exacto?), primero los nombres más largos. Los artículos no
+        cuentan: «mostrar el menú» es «mostrar menú». Un verbo suelto que ya
+        es palabra de otras órdenes («avisa») solo vale con ``aunque_sea_otra``.
+        """
+        propias = self._funciones_propias()
+        if not propias:
+            return
+        from .diccionario.clases import funcion_del_verbo
+
+        palabras: List[str] = []
+        finales: List[int] = []
+        q = a
+        while q < b and len(palabras) < 3 and self.t[q].tipo == PALABRA:
+            if not (palabras and self.t[q].clave in RELLENO):
+                palabras.append(self.t[q].original)
+                finales.append(q + 1)
+            q += 1
+        for k in range(len(palabras), 0, -1):
+            dichas = palabras[:k]
+            encontrado = self.sim.buscar("_".join(dichas))
+            if encontrado is not None:
+                if encontrado[1] == "func" and encontrado[0] in propias:
+                    yield finales[k - 1], k, encontrado[0], True
+                continue
+            if any(self.sim.buscar(palabra) is not None for palabra in dichas[1:]):
+                continue  # «muestra menú», si hay un menú, enseña el menú
+            propia = funcion_del_verbo(self, dichas, self._verbos_propios, aunque_sea_otra)
+            if propia is not None:
+                yield finales[k - 1], k, propia, False
+
+    def _empieza_orden_propia(self, p: int) -> bool:
+        """¿Empieza en ``p`` una función de la persona dicha como una orden («saluda», «borrar todo»)?"""
+        if p not in self._memo_propias:
+            self._memo_propias[p] = next(self._funciones_dichas(p, self.n, True), None) is not None
+        return self._memo_propias[p]
+
+    def _varias_veces(self, a: int, b: int) -> Optional[Analisis]:
+        """«saluda 3 veces», «rex ladra 2 veces», «suma 1 a contador 5 veces»: la orden, repetida."""
+        if b - a < 3 or self._clave(b - 1) not in ("veces", "vez"):
             return None
-        return min(candidatos, key=lambda c: c[0])[1]
+        for i in range(b - 2, max(a, b - 6), -1):
+            n = self.expresion_completa(i, b - 1)
+            if n is None or n.desconocido or n.dudoso or n.tipo in ("str", "list", "dict", "set", "tuple", "bool", "func"):
+                continue
+            if n.es_literal and self.entero(n) is None:
+                continue
+            orden = self.sentencia(a, i)
+            if orden is None or not orden.lista:
+                continue
+            if any(
+                x.dudoso
+                or x.clase not in ("sentencia", "expresion")
+                # «2 más 2 3 veces»: eso no es una orden
+                or (x.clase == "expresion" and (x.tipo == "bool" or not x.codigo.rstrip().endswith(")")))
+                for x in orden.lista
+            ):
+                continue
+            # Si ya hay una «vuelta» (dentro de «repite 3 veces»), no se toca.
+            variable = "vuelta" if self.sim.buscar("vuelta") is None else "_"
+            cabecera = Sentencia(
+                codigo="for %s in range(1, %s):" % (variable, self.desplazar(n, 1)),
+                clase="bloque",
+                bloque="para",
+                define=[(variable, "int")] if variable != "_" else [],
+                asigna=[variable] if variable != "_" else [],
+                bucle=variable if variable != "_" else "",
+                importa=n.importa,
+                avisos=n.avisos,
+                cuerpo=list(orden.lista),
+                inicio=a,
+                fin=b,
+            )
+            return Analisis([cabecera])
+        return None
+
+    def _llamada_a(self, real: str, a: int, fin: int, b: int) -> Optional[Analisis]:
+        """La orden que pone en marcha la función ``real``, dicha en ``a..fin``, con lo que se le da hasta ``b``."""
+        funcion = nombre(real, tipo="func", inicio=a, fin=fin)
+        llamadas: List[Nodo] = []
+        if fin >= b:
+            llamadas = [self.nodo(real + "()", None, [funcion], inicio=a, fin=fin)]
+        else:
+            dichos = self._argumentos_dichos(fin, b, _A_QUIEN)
+            if dichos is not None and dichos[1] == b:
+                argumentos = list(dichos[0])
+                admite = self.sim.cuantos_datos(real)
+                if admite is None or len(argumentos) <= admite:
+                    llamadas = [self._llamada_con(funcion, argumentos, b)]
+                elif admite == 1 and not any(self._empieza_sentencia(x.inicio) for x in argumentos[1:]):
+                    # «saluda a Ana y Luis»: solo pide un dato, así que a cada uno, lo suyo.
+                    llamadas = [self._llamada_con(funcion, [x], x.fin) for x in argumentos]
+                else:
+                    return None  # «saluda a Ana y despídete»: lo segundo es otra orden
+            elif self._clave(fin) in ("a", "al"):
+                # «saluda a Ana y a Luis»: a cada uno, lo suyo.
+                partes = self._partir(fin, b, {",", "y", "e"})
+                if len(partes) > 1 and all(self._clave(i) in ("a", "al") and i + 1 < j for i, j in partes):
+                    for i, j in partes:
+                        llamada = self._llamada_telegrafica(funcion, i, j, _A_QUIEN)
+                        if llamada is None or llamada[1] != j:
+                            return None
+                        llamadas.append(llamada[0])
+        if not llamadas or any(n.desconocido or n.dudoso for n in llamadas):
+            return None
+        return Analisis(
+            [
+                Sentencia(
+                    codigo=n.codigo,
+                    clase="expresion",
+                    importa=n.importa,
+                    avisos=n.avisos,
+                    desconocidas=n.desconocidas,
+                    tipo=n.tipo,
+                    inicio=a,
+                    fin=b,
+                )
+                for n in llamadas
+            ]
+        )
 
     def _sentencia_expresion(self, a: int, b: int, condicion: bool = False) -> Optional[Analisis]:
         n = self.expresion_completa(a, b, condicion)

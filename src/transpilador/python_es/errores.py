@@ -276,8 +276,12 @@ def explicar_excepcion(error: BaseException) -> str:
     if isinstance(error, ModuleNotFoundError):
         m = re.search(r"No module named '([\w.]+)'", mensaje)
         modulo = m.group(1) if m else "?"
-        return "No está instalado el módulo «%s»." % modulo
+        archivo = modulo.replace(".", "/")
+        return "No encuentro el módulo «%s»: ni está instalado ni hay un programa «%s.es» aquí." % (modulo, archivo)
     if isinstance(error, ImportError):
+        m = re.search(r"cannot import name '(\w+)' from (?:partially initialized module )?'([\w.]+)'", mensaje)
+        if m:
+            return "En «%s» no hay nada que se llame «%s»." % (m.group(2), m.group(1))
         return "No se ha podido cargar: %s" % mensaje
     if isinstance(error, FileNotFoundError):
         return "No existe el archivo o carpeta «%s»." % (error.filename or "?")

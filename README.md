@@ -1,41 +1,50 @@
 # Transpilador
 
-**Habla con tu terminal en español.**
+**Programa en español.**
 
-Escribe lo que quieres hacer, con tus palabras, y la máquina lo entiende y lo
-hace. Sin aprender órdenes raras: solo español, en frases cortas, como si
-contaras una historia en un telegrama.
+Si sabes español, ya sabes programar: escribe lo que quieres que haga el
+ordenador, con frases cortas, como en un telegrama, y el transpilador lo
+entiende y lo hace.
 
 ```text
-(es) ana@portatil:~$ ver archivos
-Descargas  Documentos  proyecto
-(es) ana@portatil:~$ entra en proyecto
-(es) ana@portatil:~/proyecto$ ver archivos
-saludo.py
-(es) ana@portatil:~/proyecto$ ejecuta saludo.py
-¡Hola, mundo!
-(es) ana@portatil:~/proyecto$ crea la carpeta web, entra en ella y crea index.html
-(es) ana@portatil:~/proyecto/web$ dónde estoy
-/home/ana/proyecto/web
+(es) ~> muestra hola
+hola
+(es) ~> edad vale 20
+(es) ~> si edad es mayor que 17 muestra adulto si no muestra menor
+adulto
+(es) ~> para cada n de 1 a 4 muestra n al cuadrado
+1
+4
+9
+16
+(es) ~> función doble con n devuelve n por 2
+(es) ~> muestra doble de 21
+42
 ```
+
+Por dentro, cada frase se convierte en **Python**, uno de los lenguajes más
+usados del mundo, y se ejecuta al momento. Python es el único lenguaje al que
+se traduce: así todo lo que se puede hacer con Python se puede decir en
+español.
 
 ## ¿Para qué?
 
-Mucha gente se queda atascada en la terminal no por falta de ideas, sino por no
-saber «el idioma». Aquí el idioma deja de ser la barrera: dices **qué** quieres
-hacer y se hace. Así te puedes concentrar en lo importante: entender cómo
-funcionan las cosas y resolver problemas, que es lo que de verdad hace bueno a
-un *hacker* (en el sentido original de la palabra: alguien curioso que aprende
-cómo funcionan los sistemas y construye cosas con ellos).
+Lo difícil de programar no debería ser el idioma. Mucha gente con buenas ideas
+se queda atascada en palabras raras en inglés, símbolos y reglas de escritura.
+Aquí el idioma deja de ser la barrera: dices **qué** quieres que pase y te
+concentras en lo importante, que es pensar cómo resolver el problema.
 
 - Solo escribes en español. El transpilador traduce por dentro y nunca te
   enseña código.
-- Puedes contar varias cosas seguidas en una línea, como una historia.
-- Puedes programar en español telegráfico: «para cada n de 1 a 5 muestra n».
-- Antes de borrar o sobrescribir algo, te pregunta.
-- Da igual las mayúsculas, las tildes, los artículos o el «por favor».
+- Sirve para lo mismo que cualquier lenguaje: cuentas, textos, listas,
+  decisiones, bucles, funciones, clases, archivos, fechas, azar, dibujos...
+- Cada cosa se puede decir de varias maneras: «de 1 a 10», «desde 1 hasta 10»
+  o «entre 1 y 10» son lo mismo.
+- Si algo falla, te lo explica en español y te dice en qué línea.
+- Antes de borrar algo, te pregunta.
+- Da igual escribir con mayúsculas o sin ellas, con tildes o sin ellas.
 - Funciona en **Linux, macOS, WSL (Windows) y Termux (Android)**. Solo necesita
-  Python 3.8 o más nuevo y bash. Sin dependencias.
+  Python 3.8 o más nuevo. Sin dependencias.
 
 ## Instalación
 
@@ -78,77 +87,89 @@ pipx install git+https://github.com/anonymousxxz/transpilador
 ## Cómo se usa
 
 Abre el transpilador y escribe. Si no sabes por dónde empezar, escribe
-«tutorial»: te guía paso a paso en una carpeta de prácticas.
+«tutorial»: te enseña a programar paso a paso, desde cero.
 
 ### Frases
 
+Esto es lo que sale al escribir cada frase, una detrás de otra (lo que se
+guarda en una línea se recuerda en las siguientes):
+
 <!-- ejemplos: esta tabla se comprueba en tests/test_readme.py -->
-| Escribes | Qué pasa |
+| Escribes | Sale |
 |---|---|
-| `ver archivos` | ves lo que hay en la carpeta |
-| `entra en fotos` | entras en la carpeta fotos |
-| `vuelve atrás` | subes a la carpeta de arriba |
-| `dónde estoy` | te dice en qué carpeta estás |
-| `crea la carpeta proyectos` | crea una carpeta nueva |
-| `copia notas.txt a la carpeta copias` | hace una copia del archivo |
-| `busca la palabra hola en notas.txt` | te enseña las líneas donde sale «hola» |
-| `ejecuta hola.py` | pone en marcha el programa |
-| `comprime la carpeta fotos` | la mete en un archivo comprimido |
-| `cuánto espacio queda` | te dice cuánto sitio libre tiene el disco |
-| `crea la carpeta web, entra en ella y crea index.html` | tres cosas seguidas |
-| `python_muestra hola` | programa en español: escribe «hola» |
-| `python_para cada n de 1 a 5 muestra n` | cuenta del 1 al 5 |
+| `muestra hola` | `hola` |
+| `muestra 2 más 3 por 4` | `14` |
+| `edad vale 20` | (guarda el dato; no sale nada) |
+| `muestra edad más 1` | `21` |
+| `si edad es mayor que 17 muestra adulto si no muestra menor` | `adulto` |
+| `repite 2 veces muestra hola` | `hola` `hola` |
+| `para cada n de 1 a 4 muestra n al cuadrado` | `1` `4` `9` `16` |
+| `frutas vale lista con manzana, pera y uva` | |
+| `añade kiwi a frutas` | |
+| `muestra el largo de frutas` | `4` |
+| `muestra frutas ordenadas` | `['kiwi', 'manzana', 'pera', 'uva']` |
+| `nombre vale Ana` | |
+| `muestra nombre en mayúsculas` | `ANA` |
+| `función doble con n devuelve n por 2` | |
+| `muestra doble de 21` | `42` |
+| `a vale 2, b vale 3, muestra a por b` | `6` |
 <!-- /ejemplos -->
 
+También sirve para el día a día con el ordenador:
+
+<!-- frases: estas también se comprueban en tests/test_readme.py -->
+| Escribes | Qué pasa |
+|---|---|
+| `dónde estoy` | te dice en qué carpeta estás |
+| `ver archivos` | ves lo que hay en la carpeta |
+| `crea la carpeta proyectos` | crea una carpeta nueva |
+| `entra en la carpeta proyectos` | entras en ella |
+| `escribe hola en el archivo notas.txt` | crea el archivo con ese texto |
+| `muestra el contenido de notas.txt` | ves lo que pone |
+| `copia notas.txt a copia.txt` | hace una copia del archivo |
+| `vuelve atrás` | sales a la carpeta de arriba |
+| `ejecuta juego.es` | pone en marcha un programa guardado |
+<!-- /frases -->
+
 Hay cientos de formas de decir las cosas. Dentro del transpilador escribe
-«ayuda» para ver los temas, o «ayuda» y una palabra para buscar
-(«ayuda borrar»). Si no sabes cómo se dice algo, pregúntalo:
-«cómo borro una carpeta» te dice la frase sin hacer nada.
+«ayuda» para ver los temas, o «ayuda» y una palabra para buscar («ayuda
+ordenar»). Si no sabes cómo se dice algo, pregúntalo: «cómo ordeno una lista»
+te contesta con las frases, sin hacer nada.
 
 Algunos trucos:
 
-- Si un nombre tiene espacios, ponlo entre comillas: «entra en "mis fotos"».
-- Lo que va entre comillas se respeta tal cual.
-- Si te equivocas con las mayúsculas o las tildes al entrar en una carpeta
-  («entra en musica»), te lleva a «Música» y te avisa.
-- «ejecuta .py» pone en marcha el único programa de Python de la carpeta.
+- Varias órdenes en una línea se separan con comas, puntos, «y», «luego»...
+- Si un texto tiene palabras que podrían confundirse con una orden, ponlo
+  entre comillas: «muestra "si no"».
+- También puedes contarlo como una historia, en primera persona y con
+  educación: «creo la carpeta fotos y entro en fotos, por favor».
+- Si ya sabes Python, también puedes escribirlo tal cual: se entiende igual.
 
-### Historias: varias cosas en una línea
+### Bloques: decidir y repetir
 
-Separa los pasos con comas, puntos, «y», «luego», «después»... y usa
-pronombres, como al hablar:
+Las órdenes que llevan otras dentro («si», «repite», «para cada», «mientras»,
+«función», «clase»...) se pueden escribir en una sola línea o en varias. En
+varias, lo de dentro va más a la derecha, o a la misma altura y acabado con
+«fin»:
 
-- «crea la carpeta web, entra en ella y crea index.html»
-- «entra en fotos y luego mira qué hay»
-- «crea notas.txt, escribe hola dentro y muéstralo»
-- «entra en web, crea index.html, vuelve atrás y bórralo»
+```text
+(es) ~> para cada n de 1 a 3:
+...      muestra n
+...      muestra n por 10
+...
+1
+10
+2
+20
+3
+30
+```
 
-También vale contarlo en primera persona, como quien narra lo que hace:
-«entro en web, creo index.html y lo abro», o «voy a crear la carpeta fotos».
+### Programas
 
-Los pasos se hacen en orden. Si uno sale mal, o le dices que no a una pregunta,
-se para ahí y te dice qué se ha quedado sin hacer.
-
-Si un nombre parece una orden, ponlo entre comillas para que no se confunda con
-otro paso: «crea las carpetas 'lee' y 'escribe'».
-
-### Programar en español
-
-Empieza la línea con `python_` y escribe en español telegráfico (si te
-resulta más claro, también vale entre paréntesis: `python_(muestra hola)`):
-
-| Escribes | Qué pasa |
-|---|---|
-| `python_muestra hola` | escribe «hola» |
-| `python_edad vale 20` | guarda 20 en «edad» (se acuerda para las siguientes líneas) |
-| `python_si edad mayor que 17 muestra adulto si no muestra niño` | decide entre dos cosas |
-| `python_para cada n de 1 a 5 muestra n al cuadrado` | 1, 4, 9, 16, 25 |
-| `python_repite 3 veces: muestra hola. fin.` | repite una cosa |
-| `python_a vale 2, b vale 3, muestra a por b` | varias órdenes seguidas: 6 |
-| `python_` | entra en el **modo Python**: todas las líneas son de programar («salir» para volver) |
-
-Los programas largos se escriben en un archivo `.es`. Este es
-[ejemplos/adivina.es](ejemplos/adivina.es), un juego para adivinar un número:
+Los programas largos se escriben en un archivo que acabe en `.es`, con una
+orden en cada línea. Este es [ejemplos/adivina.es](ejemplos/adivina.es), un
+juego para adivinar un número:
 
 ```text
 secreto vale un número al azar entre 1 y 10
@@ -166,61 +187,187 @@ repite siempre:
         muestra Más bajo.
 ```
 
-Para jugar, escribe «ejecuta adivina.es» en el transpilador. Si algo falla, te
-lo explica en español y te dice en qué línea.
+Para jugar, escribe «ejecuta adivina.es» en el transpilador, o desde tu
+terminal de siempre:
 
-Cada palabra de programar tiene varias formas de decirse: «rango», «entre»,
-«de 1 a 10» o «desde 1 hasta 10» significan lo mismo. Están todas en el
-[diccionario de Python en español](docs/DICCIONARIO_PYTHON.md).
+```bash
+transpilador adivina.es
+```
 
-### Órdenes del transpilador
+Si algo falla, te lo explica en español y te dice en qué línea.
+
+### Contado como una historia
+
+Un programa se puede contar casi como se lo contarías a alguien. Las cosas
+tienen sus datos y saben hacer cosas, y luego se dice qué le pasa a cada una:
+
+<!-- historia: este programa se comprueba en tests/test_readme.py -->
+```text
+clase Mascota con nombre y energía:
+    método comer:
+        energía sube en 2
+    método jugar con amiga:
+        energía baja en 1
+        muestra "{nombre} juega con {el nombre de amiga}"
+    método saludar a alguien:
+        muestra "{nombre} saluda a {alguien}"
+
+rex es una Mascota con nombre "Rex" y energía 5
+luna es una Mascota llamada "Luna" con energía 3
+
+rex come
+rex juega con luna
+luna saluda a Ana
+muestra la energía de rex
+```
+<!-- /historia -->
+
+Enseña «Rex juega con Luna», «Luna saluda a Ana» y un 6. Dentro de la clase,
+«nombre» y «energía» son los de cada mascota; fuera, «rex come» le pide a Rex
+que coma.
+
+### Tus funciones son órdenes nuevas
+
+A una función se le pone el nombre que le pondrías tú («mostrar la agenda»,
+«apuntar contacto») y desde ese momento es una orden más: se dice con su
+verbo, como las de siempre. Y un diccionario sirve de agenda: guarda una cosa
+de cada quien.
+
+<!-- agenda: este programa se comprueba en tests/test_readme.py -->
+```text
+teléfonos es un diccionario vacío
+
+función apuntar contacto con nombre y número:
+    el teléfono de nombre vale número
+
+función mostrar la agenda:
+    para cada nombre y número de teléfonos:
+        muestra "{nombre}: {número}"
+
+función despedirse:
+    muestra "Hasta luego"
+
+apunta contacto con "Ana" y "600 11 22 33"
+apunta contacto con "Luis" y "600 44 55 66"
+muestra la agenda
+muestra el teléfono de Luis
+despídete 2 veces
+```
+<!-- /agenda -->
+
+Enseña los dos contactos, el teléfono de Luis y se despide dos veces:
+cualquier orden se repite diciendo cuántas veces («suma 1 a contador 5
+veces»). Varias órdenes caben en una frase: «muestra la agenda y despídete».
+
+### Programas grandes: varios archivos
+
+Cuando un programa crece, se reparte en varios archivos: lo que hay en uno
+(sus funciones, sus clases, sus variables) se usa desde otro. Si en
+`utilidades.es` pones:
+
+<!-- varios: estos dos archivos se comprueban en tests/test_readme.py -->
+```text
+función doble con n:
+    devuelve n por 2
+
+IVA vale 21
+```
+
+en cualquier otro programa de la misma carpeta puedes escribir:
+
+```text
+usa el archivo utilidades.es
+muestra doble de 21
+muestra IVA
+```
+<!-- /varios -->
+
+y salen 42 y 21. También vale «usa utilidades», traer solo una cosa («importa
+doble de utilidades») o usar un archivo de una carpeta de dentro («usa el
+archivo herramientas/dibujos.es»). Si algo falla en el otro archivo, el error
+dice en cuál y en qué línea.
+
+### Para ir más lejos
+
+Cuando los programas crecen, también se dice en español lo que usan los
+programadores con años de oficio: elegir entre muchos casos, funciones que
+recuerdan lo que ya han calculado, tareas que trabajan a la vez, patrones
+para buscar en textos...
+
+<!-- avanzado: este programa se comprueba en tests/test_readme.py -->
+```text
+recuerda los resultados
+función fibonacci con n:
+    si n menor que 2 devuelve n
+    devuelve fibonacci de (n menos 1) más fibonacci de (n menos 2)
+
+nota vale fibonacci de 6
+según nota:
+    caso menor que 5:
+        muestra suspenso
+    caso 5 o 6:
+        muestra aprobado
+    caso entre 7 y 8:
+        muestra notable
+    en otro caso:
+        muestra sobresaliente
+```
+<!-- /avanzado -->
+
+Sale «notable», porque el sexto número de Fibonacci es 8. Con «recuerda los
+resultados» la función no repite cuentas: «fibonacci de 300» sale al
+instante.
+
+Del mismo estilo hay decoradores, propiedades («propiedad área»),
+enumeraciones («enumeración Color con rojo, verde y azul»), tareas que esperan
+sin parar el programa («tarea», «espera a», «a la vez») y patrones de texto
+(«las coincidencias del patrón...»).
+
+### El diccionario
+
+Cada palabra de Python tiene su forma en español, y casi siempre varias. Están
+todas, con ejemplos, en el
+[diccionario de Python en español](docs/DICCIONARIO_PYTHON.md). Es solo una
+referencia para curiosos: mientras lo usas, el transpilador nunca enseña
+código.
+
+### Órdenes de la consola
 
 | Escribes | Para qué sirve |
 |---|---|
-| «ayuda» | qué puedes hacer y los temas disponibles |
-| «ayuda borrar» | frases que contienen una palabra, o las de un tema («ayuda archivos») |
-| «ayuda python» | cómo se programa en español |
-| «cómo borro una carpeta» | te dice cómo se dice, sin hacerlo |
-| «tutorial» | aprende lo básico paso a paso |
+| «ayuda» | cómo funciona y los temas que hay |
+| «ayuda ordenar» | frases que tienen que ver con una palabra, o las de un tema («ayuda texto») |
+| «cómo ordeno una lista» | te dice cómo se dice, sin hacerlo |
+| «variables» | lo que tienes guardado |
+| «tutorial» | aprende a programar paso a paso |
 | «historial» | lo que has escrito antes (también con las flechas ↑ ↓) |
 | «salir» | cierra el transpilador (también Ctrl+D) |
 
-La tecla Tab completa los nombres de archivos y carpetas.
+La tecla Tab completa las órdenes, tus variables y los nombres de archivos.
 
 ### Seguridad
 
-- Antes de borrar, sobrescribir, cerrar programas o desinstalar, te pregunta.
-  Si solo pulsas Enter, **no** se hace nada.
-- Lo que puede destrozar el sistema pide que escribas «si» entero.
+Antes de borrar o vaciar un archivo o una carpeta, la consola te pregunta. Si
+solo pulsas Enter, **no** se hace nada. (Dentro de un programa guardado no se
+pregunta: el programa hace lo que tiene escrito.)
 
 ### Desde tu terminal de siempre
 
 También puedes usarlo sin entrar en la consola:
 
 ```bash
-transpilador ver archivos
+transpilador muestra 2 más 2
 ```
 
 ```bash
-transpilador adivina.es
+transpilador juego.es
 ```
 
 ```bash
-transpilador -f pasos.txt
+transpilador -f programa.txt
 ```
 
-Con `-f` hace las frases de un archivo, una por línea (las líneas que empiezan
-por `#` son comentarios).
-
-## Diccionarios
-
-- [Python en español](docs/DICCIONARIO_PYTHON.md): cada palabra de Python y
-  todas las formas de decirla.
-- [La terminal en español](docs/DICCIONARIO_TERMINAL.md): todas las frases que
-  entiende la terminal.
-
-Son solo una referencia para curiosos: mientras lo usas, el transpilador nunca
-enseña código.
+Con `-f` se ejecuta un programa aunque su nombre no acabe en `.es`.
 
 ## Licencia
 

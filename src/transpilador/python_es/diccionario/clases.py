@@ -12,7 +12,9 @@ el verbo conjugado, como se habla).
 
 from __future__ import annotations
 
+import ast
 import builtins
+import functools
 import inspect
 import json
 import re
@@ -51,6 +53,7 @@ definir_macros_py(
         "clase_recibe": [
             "con", "a", "que recibe", "recibe", "con los datos", "con el dato", "usando", "segun", "de",
             "a partir de", "con parametros", "con los parametros", "pasandole", "dado", "dados",
+            "al", "hasta", "hacia", "sobre", "contra",
         ],
         # «haz lo mismo que el padre»: la clase de la que sale.
         "clase_super": [
@@ -448,6 +451,17 @@ def _metodos_de(p: Any, objeto: Optional[str]) -> List[str]:
     return nombres
 
 
+def metodos_propios(p: Any, objeto: Optional[str]) -> List[str]:
+    """Los métodos de las clases de la persona: los de esta traducción y los del objeto, si es de una clase suya."""
+    nombres = [v for k, v in p.sim.metodos.items() if not k.startswith(" ") and not v.startswith("_")]
+    vivo = p.sim.ns.get(objeto) if objeto else None
+    if vivo is not None:
+        clase = vivo if isinstance(vivo, type) else type(vivo)
+        if getattr(clase, "__module__", "") == "__main__":
+            nombres += [m for m in dir(clase) if not m.startswith("_") and callable(getattr(clase, m, None))]
+    return nombres
+
+
 def _buscar_metodo(p: Any, objeto: Optional[str], palabra: str) -> Optional[str]:
     palabra = normalizar(palabra)
     candidatos = _metodos_de(p, objeto)
@@ -458,6 +472,50 @@ def _buscar_metodo(p: Any, objeto: Optional[str], palabra: str) -> Optional[str]
         if _coincide(palabra, metodo):
             return metodo
     return None
+
+
+def metodo_que_sabe(p: Any, objeto: Optional[str], palabra: str) -> Optional[str]:
+    """El método al que se refiere un verbo dicho detrás de un objeto: «rex juega» → «jugar».
+
+    Vale aunque el verbo sea también otra orden («juega», «salta», «cuenta»):
+    detrás de un objeto que sabe hacerlo, es cosa suya.
+    """
+    if len(normalizar(palabra)) < 3:
+        return None
+    return _buscar_metodo(p, objeto, palabra)
+
+
+@functools.lru_cache(maxsize=128)
+def verbos_de(funciones: Tuple[str, ...]) -> Dict[Tuple[str, ...], str]:
+    """Cómo se dice cada función como una orden: («borra», «todo») → «borrar_todo»."""
+    indice: Dict[Tuple[str, ...], str] = {}
+    for real in funciones:
+        partes = normalizar(real).split("_")
+        formas = _conjugar(partes[0])
+        for forma in formas + [f + enclitico for f in formas for enclitico in _ENCLITICOS]:
+            if forma != partes[0]:  # también «despídete» para «despedirse»
+                indice.setdefault((forma,) + tuple(partes[1:]), real)
+    return indice
+
+
+def funcion_del_verbo(
+    p: Any,
+    palabras: Sequence[str],
+    verbos: Optional[Dict[Tuple[str, ...], str]] = None,
+    aunque_sea_otra: bool = False,
+) -> Optional[str]:
+    """«borra todo» → la función «borrar todo»; «saluda» → «saludar»: su verbo, conjugado.
+
+    Solo para funciones creadas por la persona. Un verbo suelto que ya es
+    palabra de otras órdenes («muestra», «avisa») no vale, salvo que se pida
+    con ``aunque_sea_otra`` (cuando la frase no se entiende de otra manera).
+    """
+    claves = tuple(normalizar(x) for x in palabras)
+    if not claves or (len(claves) == 1 and not aunque_sea_otra and not _palabra_libre(p.dic, claves[0])):
+        return None
+    if verbos is None:
+        verbos = verbos_de(tuple(p.sim.funciones()))
+    return verbos.get(claves)
 
 
 def _palabra_libre(dic: Any, palabra: str) -> bool:
@@ -790,6 +848,24 @@ def _objeto(p: Any, codigo: str, hijos: Sequence[Nodo]) -> Nodo:
     return p.nodo(codigo, "objeto", list(hijos)).con(desconocidas=())
 
 
+def un_solo_objeto(x: Nodo, p: Any) -> bool:
+    """«un Producto con pan, 1.5 y 10»: un objeto con sus datos, no tres cosas sueltas.
+
+    Solo si la clase pide (al menos) tantos datos como se le dan: en «un
+    Perro con Rex, 5 y 6», el 5 y el 6 son otras cosas.
+    """
+    if x.tipo != "objeto" or x.desconocido:
+        return False
+    try:
+        llamada = ast.parse(x.codigo, mode="eval").body
+    except SyntaxError:
+        return False
+    if not (isinstance(llamada, ast.Call) and isinstance(llamada.func, ast.Name)):
+        return False
+    datos = _datos_de_clase(p, llamada.func.id)
+    return datos is not None and len(llamada.args) + len(llamada.keywords) <= len(datos)
+
+
 def _crear(p: Any, clase: str, argumentos: Sequence[Nodo], hijos: Sequence[Nodo] = ()) -> Optional[Nodo]:
     """``Clase(datos)``. Si la clase no pide tantos datos y lo que sobra son otros
     objetos («nuevo Perro con Rex y nuevo Perro con Toby»), son varios objetos:
@@ -827,6 +903,27 @@ def _nuevo_con_nombres(v: Valores, p: Any) -> Optional[Nodo]:
     for clave, valor in v["kw"]:
         real = conocidos.get(normalizar(str(clave.valor)))
         if real is None or real in [x.split("=")[0] for x in partes]:
+            return None
+        partes.append("%s=%s" % (real, valor.codigo))
+        hijos.append(valor)
+    return _objeto(p, "%s(%s)" % (nombre, ", ".join(partes)), hijos)
+
+
+def _llamado_con_datos(v: Valores, p: Any) -> Optional[Nodo]:
+    """«un Perro llamado Rex con edad 3»: el nombre es el primer dato; los demás, por su nombre."""
+    nombre: str = v["c"]
+    if p.sim.buscar_clase(nombre) is None:
+        return None
+    datos = _datos_de_clase(p, nombre)
+    if not datos or len(datos) < 2:
+        return None
+    primero: Nodo = v["n"]
+    conocidos = {normalizar(n): n for n, _ in datos[1:]}
+    partes: List[str] = [primero.codigo]
+    hijos: List[Nodo] = [primero]
+    for clave, valor in v["kw"]:
+        real = conocidos.get(normalizar(str(clave.valor)))
+        if real is None or real in [x.split("=")[0] for x in partes[1:]]:
             return None
         partes.append("%s=%s" % (real, valor.codigo))
         hijos.append(valor)
@@ -1361,7 +1458,7 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="Clase(dato=valor)",
         formas=[
-            "(nuevo|nueva|un nuevo|una nueva|crea un|crea una|crear un|crear una|otro|otra) {c:clase} (con|de|con los datos) {kw:pares}",
+            "(nuevo|nueva|un nuevo|una nueva|crea un|crea una|crear un|crear una|otro|otra|un|una) {c:clase} (con|de|con los datos|que tiene|con el|con la) {kw:pares}",
         ],
         codigo=_nuevo_con_nombres,
         tipo="objeto",
@@ -1371,6 +1468,27 @@ ENTRADAS: List[Entrada] = [
                 "clase Perro con nombre y edad\nfin\nrex vale nuevo Perro con nombre Rex y edad 3",
                 "class Perro:\n    def __init__(self, nombre, edad):\n        self.nombre = nombre\n        self.edad = edad\n"
                 "    pass\nrex = Perro(nombre='Rex', edad=3)",
+            ),
+            (
+                "clase Perro con nombre y edad\nfin\nrex es un Perro con nombre Rex y edad 3",
+                "class Perro:\n    def __init__(self, nombre, edad):\n        self.nombre = nombre\n        self.edad = edad\n"
+                "    pass\nrex = Perro(nombre='Rex', edad=3)",
+            ),
+        ],
+    ),
+    Entrada(
+        python="Clase('nombre', dato=valor)",
+        formas=[
+            "(nuevo|nueva|un nuevo|una nueva|otro|otra|un|una) {c:clase} (llamado|llamada|que se llama|de nombre) {n:valor} (con|de|y con|que tiene|y) {kw:pares}",
+        ],
+        codigo=_llamado_con_datos,
+        tipo="objeto",
+        descripcion="Crea un objeto dando su nombre y, además, otros datos",
+        ejemplos=[
+            (
+                "clase Perro con nombre y edad\nfin\nrex es un Perro llamado Rex con edad 3",
+                "class Perro:\n    def __init__(self, nombre, edad):\n        self.nombre = nombre\n        self.edad = edad\n"
+                "    pass\nrex = Perro('Rex', edad=3)",
             ),
         ],
     ),

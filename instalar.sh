@@ -34,11 +34,6 @@ if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)'; 
   exit 1
 fi
 
-if ! command -v bash >/dev/null 2>&1; then
-  echo "✗ Necesitas bash instalado."
-  exit 1
-fi
-
 mkdir -p "$BIN"
 chmod +x "$DIR/transpilador"
 ln -sf "$DIR/transpilador" "$BIN/transpilador"

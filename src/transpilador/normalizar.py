@@ -13,7 +13,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import List
 
-__all__ = ["Texto", "en_infinitivo", "infinitivos", "normalizar", "normalizar_caracter", "preparar"]
+__all__ = ["Texto", "en_infinitivo", "infinitivos", "normalizar", "normalizar_caracter", "orden_de", "preparar"]
 
 # Comillas "tipográficas" (las que ponen algunos teclados y editores) y
 # espacios raros se convierten en sus equivalentes simples.
@@ -102,6 +102,7 @@ _YO_IRREGULARES = {
     "pongo": "poner", "hago": "hacer", "digo": "decir", "salgo": "salir", "traigo": "traer",
     "tengo": "tener", "veo": "ver", "leo": "leer", "suelto": "soltar", "incluyo": "incluir",
     "sustituyo": "sustituir", "destruyo": "destruir", "construyo": "construir", "conozco": "conocer",
+    "uso": "usar",
 }
 
 #: Palabras acabadas en -o que no son verbos (y una que se confundiría: «listo»).
@@ -135,6 +136,35 @@ def infinitivos(palabra: str) -> List[str]:
         raiz = palabra[:-1]
         return [raiz + "ar", raiz + "er", raiz + "ir", raiz + "a", raiz + "e"]
     return []
+
+
+#: Órdenes que no salen de quitar la «r» al infinitivo.
+_ORDENES_IRREGULARES = {
+    "mostrar": "muestra", "volver": "vuelve", "devolver": "devuelve", "mover": "mueve", "contar": "cuenta",
+    "probar": "prueba", "encontrar": "encuentra", "cerrar": "cierra", "empezar": "empieza", "comenzar": "comienza",
+    "pedir": "pide", "repetir": "repite", "medir": "mide", "elegir": "elige", "seguir": "sigue",
+    "poner": "pon", "hacer": "haz", "decir": "di", "salir": "sal", "ir": "ve", "tener": "ten", "venir": "ven",
+    "soltar": "suelta", "recordar": "recuerda", "sustituir": "sustituye", "incluir": "incluye",
+    "construir": "construye", "destruir": "destruye", "encender": "enciende", "invertir": "invierte",
+    "convertir": "convierte", "dormir": "duerme", "jugar": "juega", "comprobar": "comprueba",
+    "recorrer": "recorre", "calentar": "calienta", "pensar": "piensa", "sonar": "suena", "colgar": "cuelga",
+}
+
+
+def orden_de(infinitivo: str) -> str:
+    """La orden que corresponde a un infinitivo ya normalizado: ``"borrar"`` → ``"borra"``.
+
+    Cadena vacía si la palabra no parece un infinitivo.
+    """
+    if infinitivo in _ORDENES_IRREGULARES:
+        return _ORDENES_IRREGULARES[infinitivo]
+    if len(infinitivo) < 4 or not infinitivo.isalpha():
+        return ""
+    if infinitivo.endswith("ar"):
+        return infinitivo[:-2] + "a"
+    if infinitivo.endswith(("er", "ir")):
+        return infinitivo[:-2] + "e"
+    return ""
 
 
 def en_infinitivo(frase: str) -> List[str]:
