@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import difflib
 import keyword
 import re
 from dataclasses import dataclass, field, replace
@@ -80,6 +81,14 @@ _NO_VARIABLE = frozenset("no si ni sino pero y o e u que cuando como donde nada 
 _VERBOS_DE_GUARDAR = frozenset("vale valen valdra valdran valga valgan".split())
 #: Las letras que también son palabras de unir: solas sí pueden ser un nombre («y vale 3»).
 _LETRAS_QUE_UNEN = frozenset("yoeu")
+#: Palabras que nombran una clase de cosas, no una cosa: «¿hay algún número en lista?» no busca el texto «número».
+CLASES_DE_COSAS = frozenset(
+    "numero numeros texto textos palabra palabras elemento elementos letra letras cosa cosas valor valores "
+    "dato datos repetido repetidos duplicado duplicados mayuscula mayusculas minuscula minusculas cifra cifras "
+    "digito digitos vocal vocales consonante consonantes caracter caracteres simbolo simbolos espacio espacios "
+    "hueco huecos entero enteros decimal decimales algo nada alguno alguna ninguno ninguna otro otra mas menos "
+    "par pares impar impares positivo positivos negativo negativos vacio vacios vacia vacias".split()
+)
 #: Palabras que tampoco pueden ir en el nombre de una función.
 _NO_EN_FUNCION = frozenset(
     "no si ni sino pero cuando como donde mientras fin funcion clase metodo llamada llamado recibe usando segun".split()
@@ -1091,6 +1100,29 @@ class Parser:
         """Para el diccionario: la palabra suelta que no se conoce, leída como el nombre de algo guardado."""
         return self._como_variable(n)
 
+    def palabra_en_lista(self, elemento: Nodo, coleccion: Nodo) -> Optional[Nodo]:
+        """«¿está leche en compra?»: la palabra que no es nada guardado, buscada como texto en una lista.
+
+        Las listas de palabras se hacen así («compra vale [pan, leche]») y así
+        se pregunta por ellas. No vale si la palabra nombra una clase de cosas
+        («número», «elemento») o si se parece a algo guardado: entonces es más
+        fácil que sea ese nombre mal escrito, y tiene que avisar.
+        """
+        if coleccion.tipo != "list" or coleccion.desconocido or coleccion.dudoso:
+            return None
+        if len(elemento.desconocidas) != 1 or elemento.fin <= elemento.inicio:
+            return None
+        if not ((elemento.desconocido and elemento.es_literal) or (elemento.nombre_simple and not elemento.es_literal)):
+            return None
+        pieza = self.t[elemento.fin - 1]  # «la leche»: delante solo puede ir el artículo
+        if any(self._clave(k) not in RELLENO for k in range(elemento.inicio, elemento.fin - 1)):
+            return None
+        if pieza.tipo != PALABRA or pieza.clave in CLASES_DE_COSAS:
+            return None
+        if difflib.get_close_matches(pieza.clave, list(self.sim.nombres_variables()), 1, 0.8):
+            return None
+        return literal(pieza.original, inicio=elemento.inicio, fin=elemento.fin)
+
     def _como_variable(self, n: Nodo) -> Optional[Nodo]:
         """«si edad mayor que 18» sin «edad»: es una variable, no el texto «edad».
 
@@ -1327,7 +1359,8 @@ class Parser:
             if isinstance(izq, Nodo):
                 if not nodo.comparacion:
                     nodo = nodo.con(sujeto=izq, comparacion=entrada.python or "?")
-                if izq.desconocido:
+                if izq.desconocido and (nodo.sujeto is None or nodo.sujeto.desconocido):
+                    # (Si la entrada ha sabido qué hacer con esa palabra —buscarla en una lista—, ya no es dudosa.)
                     nodo = nodo.con(dudoso=True)
         return nodo
 

@@ -206,6 +206,10 @@ def _dentro(negado: bool, al_reves: bool = False):
         b: Nodo = v["b"]
         elemento, coleccion = (b, a) if al_reves else (a, b)
         operador = "not in" if negado else "in"
+        palabra = p.palabra_en_lista(elemento, coleccion)
+        if palabra is not None:  # «¿está leche en compra?»: se busca la palabra
+            elemento = palabra
+            a, b = (coleccion, elemento) if al_reves else (elemento, coleccion)
         nodo = p.nodo(
             "%s %s %s" % (p.envolver(elemento), operador, p.envolver(coleccion)),
             "bool",
@@ -216,6 +220,36 @@ def _dentro(negado: bool, al_reves: bool = False):
         return nodo.con(dudoso=True) if a.desconocido or coleccion.desconocido else nodo
 
     return codigo
+
+
+def _hay_en(negado: bool):
+    """«hay leche en compra» → ``'leche' in compra``; «no hay 3 en lista» → ``3 not in lista``."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        a: Nodo = v["a"]
+        b: Nodo = v["b"]
+        if b.desconocido or b.dudoso or b.tipo not in ("list", "dict", "set", "tuple", "str", "range"):
+            return None
+        if a.desconocido or a.desconocidas:
+            palabra = p.palabra_en_lista(a, b)
+            if palabra is None:
+                return None
+            a = palabra
+        operador = "not in" if negado else "in"
+        return p.nodo("%s %s %s" % (p.envolver(a), operador, p.envolver(b)), "bool", [a, b], comparacion=operador)
+
+    return codigo
+
+
+def _hay_tantos(v: Valores, p: Any) -> Optional[Nodo]:
+    """«hay 3 elementos en lista» → ``len(lista) == 3``."""
+    n: Nodo = v["n"]
+    x: Nodo = v["x"]
+    if x.desconocido or x.dudoso or x.tipo not in ("list", "dict", "set", "tuple", "str", "range"):
+        return None
+    if n.desconocido or n.tipo not in (None, "int"):
+        return None
+    return p.nodo("len(%s) == %s" % (x.codigo, p.envolver(n)), "bool", [n, x], comparacion="==")
 
 
 def _vacio(negado: bool):
@@ -869,10 +903,41 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[],
     ),
     Entrada(
+        python="in (hay)",
+        formas=["(hay|existe|queda|quedan) {a} (en|dentro de) {b}"],
+        codigo=_hay_en(False),
+        tipo="bool",
+        contexto="condicion",
+        descripcion="Al preguntar o en una condición: si hay eso dentro de una lista o de un texto",
+        nota="La lista tiene que existir ya. Una palabra suelta se busca tal cual: «¿hay leche en compra?».",
+        ejemplos=[("si hay 3 en [1, 2, 3]", "if 3 in [1, 2, 3]:\n    pass")],
+    ),
+    Entrada(
+        python="not in (no hay)",
+        formas=["no (hay|existe|queda|quedan) {a} (en|dentro de) {b}"],
+        codigo=_hay_en(True),
+        tipo="bool",
+        contexto="condicion",
+        descripcion="Al preguntar o en una condición: si no hay eso dentro de una lista o de un texto",
+        ejemplos=[("si no hay 7 en [1, 2, 3]", "if 7 not in [1, 2, 3]:\n    pass")],
+    ),
+    Entrada(
+        python="len(x) == n",
+        formas=[
+            "hay {n} (elementos|elemento|cosas|cosa|valores|valor|datos|dato|numeros|numero) (en|dentro de) {x}",
+        ],
+        codigo=_hay_tantos,
+        tipo="bool",
+        contexto="condicion",
+        descripcion="Al preguntar o en una condición: si en la lista hay justo esa cantidad de cosas",
+        ejemplos=[("si hay 3 elementos en [1, 2, 3]", "if len([1, 2, 3]) == 3:\n    pass")],
+    ),
+    Entrada(
         python="len(x) > 0",
         formas=[
             "{a} no (esta|estan|es) (vacio|vacia|vacios|vacias)",
             "{a} tiene (algo|elementos|datos|cosas)",
+            "(hay|queda|quedan) (algo|elementos|datos|cosas|alguna cosa|algun elemento) (en|dentro de) {a}",
         ],
         codigo=_vacio(True),
         precedencia=COMPARACION,
@@ -885,6 +950,7 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "{a} (esta|estan|es|son) (vacio|vacia|vacios|vacias)",
             "{a} no tiene (nada|elementos|datos)",
+            "no (hay|queda|quedan) (nada|elementos|datos|cosas|ninguna cosa|ningun elemento) (en|dentro de) {a}",
         ],
         codigo=_vacio(False),
         precedencia=COMPARACION,

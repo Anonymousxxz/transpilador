@@ -105,6 +105,69 @@ def test_se_pregunta_por_lo_guardado() -> None:
     assert sale(programa) == ["Sí.", "No.", "Sí.", "Sí.", "No.", "No.", "Sí."]
 
 
+# Una palabra suelta que no es nada guardado se busca como texto en la lista:
+# así se hacen las listas de palabras («compra vale [pan, leche]») y así se pregunta.
+COMPRA = "compra vale [pan, leche, huevos]\nnumeros vale [1, 2, 3]\nfrase vale \"hola mundo\"\nvacia vale []\n"
+EN_LA_LISTA = [
+    ("¿está leche en compra?", "Sí."),
+    ("¿está la leche en la compra?", "Sí."),
+    ("¿la leche está en la compra?", "Sí."),
+    ("¿están los huevos en la compra?", "Sí."),
+    ("¿está el queso en la compra?", "No."),
+    ("¿el queso no está en la compra?", "Sí."),
+    ("¿compra tiene leche?", "Sí."),
+    ("¿tiene la compra queso?", "No."),
+    ("¿hay leche en la compra?", "Sí."),
+    ("¿hay queso en la compra?", "No."),
+    ("¿no hay queso en la compra?", "Sí."),
+    ("¿queda leche en la compra?", "Sí."),
+    ("¿hay alguna leche en compra?", "Sí."),
+    ("¿hay algún 3 en numeros?", "Sí."),
+    ("¿hay algún 5 en numeros?", "No."),
+    ("¿tienen los numeros algún 3?", "Sí."),
+    ("¿numeros tiene algún 7?", "No."),
+    ("¿no hay ningún 7 en numeros?", "Sí."),
+    ("¿hay algún par en numeros?", "Sí."),  # las reglas de siempre siguen siendo reglas
+    ("¿tienen los numeros algún negativo?", "No."),
+    ("¿hay 3 en numeros?", "Sí."),
+    ("¿hay 3 elementos en numeros?", "Sí."),
+    ("¿hay 2 elementos en numeros?", "No."),
+    ("¿hay algo en numeros?", "Sí."),
+    ("¿hay algo en vacia?", "No."),
+    ("¿no hay nada en vacia?", "Sí."),
+    ("¿hay alguna a en frase?", "Sí."),
+    ("si hay leche en compra muestra hay", "hay"),
+    ("si no hay queso en compra muestra falta", "falta"),
+    ("si la leche está en la compra muestra sí", "sí"),
+]
+
+
+@pytest.mark.parametrize("frase, respuesta", EN_LA_LISTA)
+def test_preguntar_si_algo_esta_en_una_lista(frase: str, respuesta: str) -> None:
+    assert sale(COMPRA + frase) == [respuesta]
+
+
+@pytest.mark.parametrize(
+    "frase",
+    [
+        "¿hay algún número en numeros?",  # «número» es una clase de cosas, no una cosa que buscar
+        "¿hay algún repetido en numeros?",
+        "¿hay alguna mayúscula en frase?",
+        "¿está pan en frase?",  # en un texto no se busca una palabra suelta que no se conoce
+    ],
+)
+def test_lo_que_no_se_sabe_buscar_no_se_contesta_con_un_no(frase: str) -> None:
+    salida = sale(COMPRA + frase)
+    assert salida != ["No."] and salida != ["Sí."], salida
+
+
+def test_una_palabra_parecida_a_algo_guardado_no_se_busca_como_texto() -> None:
+    # «totl» será «total» mal escrito: mejor avisar que contestar «No.»
+    salida = sale("total vale 2\nnumeros vale [1, 2, 3]\n¿totl está en numeros?")
+    assert "«totl» no existe todavía" in salida[0]
+    assert sale("total vale 2\nnumeros vale [1, 2, 3]\n¿total está en numeros?") == ["Sí."]
+
+
 def test_sin_pregunta_una_comparacion_dice_verdadero_o_falso() -> None:
     assert sale("17 es primo") == ["verdadero"]
     assert sale("muestra 3 mayor que 5") == ["falso"]
@@ -140,6 +203,13 @@ VALORES = [
     ("¿cuántas vocales tiene murciélago?", "5"),
     ("¿cuántas letras tiene murciélago?", "10"),
     ("dime cuál es el doble de 21", "42"),
+    ("¿qué es mayor, 3 o 5?", "5"),
+    ("¿cuál es mayor, 3 o 5?", "5"),
+    ("¿cuál es mayor 3 o 5?", "5"),
+    ("¿cuál es más grande, 10 o 9?", "10"),
+    ("¿cuál es menor, 3 o 5?", "3"),
+    ("¿cuál es más pequeño, 10 o 9?", "9"),
+    ("x vale 7, y vale 4, ¿cuál es mayor, x o y?", "7"),
 ]
 
 
@@ -253,6 +323,23 @@ UNIDADES = [
     ("2 años en días", "730"),
     ("3 litros en ml", "3000"),
     ("muestra 5 millas en kilómetros más 2", "10,04672"),
+    # La medida con su pico: «y media», «y cuarto», «media hora», «tres cuartos de...»
+    ("¿cuántos minutos son 2 horas y media?", "150"),
+    ("¿cuántos minutos son 3 horas y cuarto?", "195"),
+    ("¿cuántos minutos son una hora y media?", "90"),
+    ("¿cuántos minutos tiene media hora?", "30"),
+    ("¿cuántos minutos son un cuarto de hora?", "15"),
+    ("¿cuántos minutos son tres cuartos de hora?", "45"),
+    ("¿cuántos gramos son un kilo y medio?", "1500"),
+    ("¿cuántos gramos son medio kilo?", "500"),
+    ("muestra 2 horas y media en minutos", "150"),
+    ("muestra media hora en minutos", "30"),
+    ("muestra tres cuartos de kilo en gramos", "750"),
+    # Dos medidas que se suman
+    ("¿cuántos minutos son 1 hora y 30 minutos?", "90"),
+    ("¿cuántos segundos son 2 minutos y 15 segundos?", "135"),
+    ("¿cuántos gramos son 2 kilos y 300 gramos?", "2300"),
+    ("muestra 1 hora y 30 minutos en segundos", "5400"),
 ]
 
 
@@ -264,6 +351,17 @@ def test_cambiar_de_unidad(frase: str, respuesta: str) -> None:
 def test_cambiar_de_unidad_con_una_variable() -> None:
     assert sale("largo vale 10\nmuestra largo pulgadas en cm") == ["25,4"]
     assert py("muestra largo pulgadas en cm".replace("largo", "7")) == "print(_es.convertir(7, 'pulgada', 'centimetro'))"
+
+
+def test_la_medida_con_pico_tambien_va_con_una_variable() -> None:
+    assert sale("horas vale 3\n¿cuántos minutos son horas horas y media?") == ["210"]
+
+
+def test_una_medida_y_otra_cosa_no_se_suman() -> None:
+    # «y 3» no es una medida: sigue siendo enseñar dos cosas.
+    assert sale("muestra 2 horas en minutos y 3") == ["120 3"]
+    salida = sale("¿cuántos metros son 2 kilos y 3 metros?")
+    assert len(salida) == 1 and "no miden lo mismo" in salida[0]
 
 
 def test_unidades_que_no_miden_lo_mismo() -> None:

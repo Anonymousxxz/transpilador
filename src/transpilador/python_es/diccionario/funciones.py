@@ -229,6 +229,13 @@ def _media(v: Valores, p: Any) -> Optional[Nodo]:
 
 def _maximo_minimo(funcion: str):
     def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        if "xs" not in v:  # «¿cuál es mayor, 3 o 5?»
+            a: Nodo = v["a"]
+            b: Nodo = v["b"]
+            if a.desconocido or b.desconocido or a.tipo == "bool" or b.tipo == "bool":
+                return None
+            tipo = a.tipo if a.tipo == b.tipo else None
+            return p.nodo("%s(%s, %s)" % (funcion, a.codigo, b.codigo), tipo, [a, b])
         elementos = _lista_de(v["xs"])
         if len(elementos) == 1:
             x = elementos[0]
@@ -461,17 +468,114 @@ def _cambio_de_unidad(p: Any, x: Nodo, de: str, a: str) -> Optional[Nodo]:
     return p.nodo("_es.convertir(%s, %r, %r)" % (x.codigo, de, a), "float", [x])
 
 
+#: «2 horas y media», «un kilo y cuarto»: lo que se le suma a la medida.
+_Y_UN_POCO_MAS = {"media": 0.5, "medio": 0.5, "cuarto": 0.25, "tres cuartos": 0.75}
+
+#: «media hora», «tres cuartos de kilo», «una hora»: cuánto de la medida es.
+_UNA_PARTE = {"media": 0.5, "medio": 0.5, "cuarto de": 0.25, "tres cuartos de": 0.75}
+
+
+def _y_un_poco_mas(p: Any, i: int, fin: int) -> Optional[tuple]:
+    """Si desde la pieza ``i`` pone «y media», «y cuarto»...: cuánto se suma y dónde acaba."""
+    if i >= fin or p.t[i].clave != "y":
+        return None
+    for largo in (2, 1):
+        if i + 1 + largo <= fin:
+            mas = _Y_UN_POCO_MAS.get(" ".join(p.t[k].clave for k in range(i + 1, i + 1 + largo)))
+            if mas is not None:
+                return mas, i + 1 + largo
+    return None
+
+
+def _medida_con_pico(p: Any, x: Nodo, fin: int) -> Optional[tuple]:
+    """«{x} horas [y media]»: el código de la cantidad, la unidad y dónde acaba."""
+    de = _leer_unidad(p, x.fin, fin)
+    if de is None:
+        return None
+    mas = _y_un_poco_mas(p, de[1], fin)
+    if mas is None:
+        return x.codigo, de[0], de[1]
+    if x.desconocido or x.tipo in _NO_ES_NUMERO or x.tipo == "str":
+        return None
+    return "%s + %r" % (x.codigo, mas[0]), de[0], mas[1]
+
+
+def _parte_de_medida(p: Any, i: int, fin: int) -> Optional[tuple]:
+    """«media hora», «tres cuartos de kilo», «una hora y media»: cuánto es, la unidad y dónde acaba."""
+    cuanto: float = 1
+    for largo in (3, 2, 1):
+        if i + largo < fin:
+            parte = _UNA_PARTE.get(" ".join(p.t[k].clave for k in range(i, i + largo)))
+            if parte is not None:
+                cuanto, i = parte, i + largo
+                break
+    else:
+        while i < fin and p.t[i].clave in ("un", "una"):
+            i += 1
+    de = _leer_unidad(p, i, fin)
+    if de is None:
+        return None
+    mas = _y_un_poco_mas(p, de[1], fin) if cuanto == 1 else None
+    if mas is not None:
+        return cuanto + mas[0], de[0], mas[1]
+    return cuanto, de[0], de[1]
+
+
+def _es_cantidad(x: Nodo) -> bool:
+    return not (x.desconocido or x.tipo in _NO_ES_NUMERO or x.tipo == "str")
+
+
+def _dos_medidas(p: Any, x: Nodo, y: Nodo, fin: int) -> Optional[tuple]:
+    """«{x} horas y {y} minutos»: las dos unidades y dónde acaba la segunda."""
+    primera = _leer_unidad(p, x.fin, fin)
+    if primera is None or primera[1] >= fin or p.t[primera[1]].clave not in ("y", "con", ","):
+        return None
+    segunda = _leer_unidad(p, y.fin, fin)
+    if segunda is None or not (_es_cantidad(x) and _es_cantidad(y)):
+        return None
+    return primera[0], segunda[0], segunda[1]
+
+
+def _suma_de_medidas(p: Any, x: Nodo, y: Nodo, de: tuple, a: str) -> Optional[Nodo]:
+    if any(medidas.UNIDADES[unidad][0] == "temperatura" for unidad in (de[0], de[1], a)):
+        return None  # las temperaturas no se suman así
+    codigo = "_es.convertir(%s, %r, %r) + _es.convertir(%s, %r, %r)" % (x.codigo, de[0], a, y.codigo, de[1], a)
+    return p.nodo(codigo, "float", [x, y])
+
+
 def _convertir_unidad(v: Valores, p: Any) -> Optional[Nodo]:
     """«5 millas en kilómetros» → ``_es.convertir(5, 'milla', 'kilometro')``."""
     x: Nodo = v["x"]
     fin = p.actual[1]
-    de = _leer_unidad(p, x.fin, fin)
-    if de is None or de[1] >= fin or p.t[de[1]].clave not in ("en", "a"):
+    if "y" in v:  # «1 hora y 30 minutos en segundos»
+        dos = _dos_medidas(p, x, v["y"], fin)
+        if dos is None or dos[2] >= fin or p.t[dos[2]].clave not in ("en", "a"):
+            return None
+        a = _leer_unidad(p, dos[2] + 1, fin)
+        if a is None or a[1] != fin:
+            return None
+        return _suma_de_medidas(p, x, v["y"], dos, a[0])
+    medida = _medida_con_pico(p, x, fin)
+    if medida is None or medida[2] >= fin or p.t[medida[2]].clave not in ("en", "a"):
         return None
-    a = _leer_unidad(p, de[1] + 1, fin)
+    a = _leer_unidad(p, medida[2] + 1, fin)
     if a is None or a[1] != fin:
         return None
-    return _cambio_de_unidad(p, x, de[0], a[0])
+    if x.desconocido or x.tipo in _NO_ES_NUMERO or x.tipo == "str":
+        return None
+    return p.nodo("_es.convertir(%s, %r, %r)" % (medida[0], medida[1], a[0]), "float", [x])
+
+
+def _convertir_parte(v: Valores, p: Any) -> Optional[Nodo]:
+    """«media hora en minutos» → ``_es.convertir(0.5, 'hora', 'minuto')``."""
+    inicio, fin = p.actual
+    medida = _parte_de_medida(p, inicio, fin)
+    if medida is None or medida[2] >= fin or p.t[medida[2]].clave not in ("en", "a"):
+        return None
+    a = _leer_unidad(p, medida[2] + 1, fin)
+    if a is None or a[1] != fin:
+        return None
+    return p.nodo("_es.convertir(%r, %r, %r)" % (medida[0], medida[1], a[0]), "float", [])
 
 
 def _cuantas_unidades(v: Valores, p: Any) -> Optional[Nodo]:
@@ -481,15 +585,23 @@ def _cuantas_unidades(v: Valores, p: Any) -> Optional[Nodo]:
     if a is None:
         return None
     x: Optional[Nodo] = v.get("x")
-    if x is None:  # «cuántos segundos tiene un día»
-        de = _leer_unidad(p, fin - 1, fin) or _leer_unidad(p, fin - 2, fin) or _leer_unidad(p, fin - 3, fin)
-        if de is None or de[1] != fin:
-            return None
-        return p.nodo("_es.convertir(1, %r, %r)" % (de[0], a[0]), "float", [])
-    de = _leer_unidad(p, x.fin, fin)
-    if de is None or de[1] != fin:
+    if x is None:  # «cuántos segundos tiene un día», «cuántos minutos son media hora»
+        for i in range(a[1] + 1, fin):
+            medida = _parte_de_medida(p, i, fin)
+            if medida is not None and medida[2] == fin:
+                return p.nodo("_es.convertir(%r, %r, %r)" % (medida[0], medida[1], a[0]), "float", [])
         return None
-    return _cambio_de_unidad(p, x, de[0], a[0])
+    if "y" in v:  # «cuántos minutos son 1 hora y 30 minutos»
+        dos = _dos_medidas(p, x, v["y"], fin)
+        if dos is None or dos[2] != fin:
+            return None
+        return _suma_de_medidas(p, x, v["y"], dos, a[0])
+    medida = _medida_con_pico(p, x, fin)
+    if medida is None or medida[2] != fin:
+        return None
+    if x.desconocido or x.tipo in _NO_ES_NUMERO or x.tipo == "str":
+        return None
+    return p.nodo("_es.convertir(%s, %r, %r)" % (medida[0], medida[1], a[0]), "float", [x])
 
 
 def _en_base(letra: str):
@@ -818,6 +930,9 @@ ENTRADAS: List[Entrada] = [
             "(maximo|el maximo|mayor|el mayor|la mayor|valor maximo|el valor maximo) (de|entre) {xs:lista}",
             "(mas grande|mas alto|mas alta|numero mas grande|numero mas alto|valor mas alto|valor mas grande|numero mayor|valor mayor) (de|entre|en) {xs:lista}",
             "(ultimo|ultima) (en orden alfabetico|por orden alfabetico|alfabeticamente) (de|entre|en) {xs:lista}",
+            "(cual|que|quien) es (mayor|mas grande|mas alto|mas alta) , {a} o {b}",
+            "(cual|que|quien) es (mayor|mas grande|mas alto|mas alta) (de|entre) {a} (o|y) {b}",
+            "(cual|que|quien) es (mayor|mas grande|mas alto|mas alta) {a} o {b}",
         ],
         codigo=_maximo_minimo("max"),
         descripcion="El más grande (con textos, el último por orden alfabético)",
@@ -834,6 +949,9 @@ ENTRADAS: List[Entrada] = [
             "(minimo|el minimo|menor|el menor|la menor|valor minimo|el valor minimo) (de|entre) {xs:lista}",
             "(mas pequeño|mas pequeña|mas bajo|mas baja|mas chico|numero mas pequeño|numero mas bajo|valor mas bajo|valor mas pequeño|numero menor|valor menor) (de|entre|en) {xs:lista}",
             "(primero|primera) (en orden alfabetico|por orden alfabetico|alfabeticamente) (de|entre|en) {xs:lista}",
+            "(cual|que|quien) es (menor|mas pequeño|mas pequeña|mas bajo|mas baja|mas chico) , {a} o {b}",
+            "(cual|que|quien) es (menor|mas pequeño|mas pequeña|mas bajo|mas baja|mas chico) (de|entre) {a} (o|y) {b}",
+            "(cual|que|quien) es (menor|mas pequeño|mas pequeña|mas bajo|mas baja|mas chico) {a} o {b}",
         ],
         codigo=_maximo_minimo("min"),
         descripcion="El más pequeño (con textos, el primero por orden alfabético)",
@@ -1044,7 +1162,10 @@ ENTRADAS: List[Entrada] = [
         python="_es.convertir(n, 'milla', 'kilometro')",
         formas=[
             "{x} <funciones_medida> (en|a) <funciones_medida>",
+            "{x} <funciones_medida> y (media|medio|cuarto|tres cuartos) (en|a) <funciones_medida>",
+            "{x} <funciones_medida> (y|con) {y} <funciones_medida> (en|a) <funciones_medida>",
             "(pasa|convierte|pasar|convertir|cambia|transforma) {x} <funciones_medida> (en|a) <funciones_medida>",
+            "(pasa|convierte|pasar|convertir|cambia|transforma) {x} <funciones_medida> y (media|medio|cuarto|tres cuartos) (en|a) <funciones_medida>",
         ],
         codigo=_convertir_unidad,
         precedencia=POSTFIJO,
@@ -1061,14 +1182,32 @@ ENTRADAS: List[Entrada] = [
         python="_es.convertir(n, 'milla', 'kilometro') ",
         formas=[
             "(cuantos|cuantas) <funciones_medida> (son|hay en|tiene|tienen|es|hacen|equivalen a) {x} <funciones_medida>",
-            "(cuantos|cuantas) <funciones_medida> (tiene|hay en|son|es) (un|una) <funciones_medida>",
+            "(cuantos|cuantas) <funciones_medida> (son|hay en|tiene|tienen|es|hacen|equivalen a) {x} <funciones_medida> y (media|medio|cuarto|tres cuartos)",
+            "(cuantos|cuantas) <funciones_medida> (son|hay en|tiene|tienen|es|hacen|equivalen a) {x} <funciones_medida> (y|con) {y} <funciones_medida>",
+            "(cuantos|cuantas) <funciones_medida> (tiene|hay en|son|es|hacen|equivalen a) (un|una) <funciones_medida>",
+            "(cuantos|cuantas) <funciones_medida> (tiene|hay en|son|es|hacen|equivalen a) (un|una) <funciones_medida> y (media|medio|cuarto|tres cuartos)",
+            "(cuantos|cuantas) <funciones_medida> (tiene|hay en|son|es|hacen|equivalen a) (media|medio|cuarto de|tres cuartos de) <funciones_medida>",
         ],
         codigo=_cuantas_unidades,
         tipo="float",
         descripcion="Cuántas unidades de una clase hay en una medida dicha en otra",
+        nota="La medida puede llevar un pico: «2 horas y media», «un kilo y cuarto», «media hora», «tres cuartos de kilo».",
         ejemplos=[
             ("muestra cuántos kilómetros son 5 millas", "print(_es.convertir(5, 'milla', 'kilometro'))"),
             ("muestra cuántos segundos tiene un día", "print(_es.convertir(1, 'dia', 'segundo'))"),
+            ("muestra cuántos minutos son 2 horas y media", "print(_es.convertir(2 + 0.5, 'hora', 'minuto'))"),
+            ("muestra cuántos minutos son tres cuartos de hora", "print(_es.convertir(0.75, 'hora', 'minuto'))"),
+        ],
+    ),
+    Entrada(
+        python="_es.convertir(0.5, 'hora', 'minuto')",
+        formas=["(media|medio|cuarto de|tres cuartos de) <funciones_medida> (en|a) <funciones_medida>"],
+        codigo=_convertir_parte,
+        tipo="float",
+        descripcion="Media medida, un cuarto o tres cuartos, pasada a otra unidad",
+        ejemplos=[
+            ("muestra media hora en minutos", "print(_es.convertir(0.5, 'hora', 'minuto'))"),
+            ("muestra tres cuartos de kilo en gramos", "print(_es.convertir(0.75, 'kilogramo', 'gramo'))"),
         ],
     ),
     Entrada(
