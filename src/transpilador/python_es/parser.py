@@ -20,7 +20,7 @@ import ast
 import builtins
 import keyword
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, FrozenSet, Iterator, List, Optional, Sequence, Set, Tuple
 
 from ..normalizar import normalizar
@@ -82,6 +82,8 @@ _NO_EN_FUNCION = frozenset(
 )
 #: Palabras de pregunta: nunca forman parte del nombre de una variable nueva.
 PREGUNTAS = frozenset("cuanto cuanta cuantos cuantas que como donde cual cuales quien quienes cuando".split())
+#: Las que solo sirven para preguntar: nadie llama así a una variable.
+_SOLO_PREGUNTAN = frozenset("cuanto cuanta cuantos cuantas cual cuales".split())
 _ABREN = "([{"
 #: Contracciones: «del» vale por «de» y «al» por «a».
 _CONTRACCIONES = {"del": "de", "al": "a"}
@@ -173,6 +175,8 @@ class Sentencia:
     tipo: Optional[str] = None
     inicio: int = 0
     fin: int = 0
+    #: Se dijo como una pregunta («¿17 es primo?»): no se enseña, se contesta.
+    pregunta: bool = False
 
     def penalizacion(self) -> int:
         total = len(self.desconocidas) + (1 if self.dudoso else 0)
@@ -295,6 +299,8 @@ class Parser:
         self.pareja = parejas(self.t)
         self.continuables: FrozenSet[str] = frozenset(continuables)
         self.condicion = False
+        #: La línea acaba en «?»: lo que no se conoce es aquello por lo que se pregunta.
+        self.de_pregunta = bool(self.t) and self.t[-1].tipo == SIMBOLO and self.t[-1].clave == "?"
         self._sujetos: List[Optional[Nodo]] = []
         self._memo_expr: Dict[Any, Any] = {}
         self._memo_hueco: Dict[Any, Any] = {}
@@ -1047,7 +1053,11 @@ class Parser:
                 cola = entrada.precedencia - 1 if entrada.derecha else entrada.precedencia
                 izquierda = izq
                 if entrada.precedencia == COMPARACION and izq.desconocido:
-                    izquierda = self._como_variable(izq) or izq
+                    if self.de_pregunta and entrada.area == "texto" and izq.es_literal:
+                        # «¿reconocer es palíndromo?»: se pregunta por esa palabra.
+                        izquierda = literal(izq.valor, inicio=izq.inicio, fin=izq.fin)
+                    else:
+                        izquierda = self._como_variable(izq) or izq
                 r = self._casar_expr(entrada, forma, pos, limite, izquierda, cola)
                 if r is not None:
                     return r
@@ -1064,7 +1074,7 @@ class Parser:
         if not n.es_literal or len(n.desconocidas) != 1 or n.fin - n.inicio != 1:
             return None
         t = self.t[n.inicio]
-        if t.tipo != PALABRA or t.clave in PALABRAS_FUNCION or t.clave in _NO_VARIABLE:
+        if t.tipo != PALABRA or t.clave in PALABRAS_FUNCION or t.clave in _NO_VARIABLE or t.clave in PREGUNTAS:
             return None
         if (
             t.clave in VERBOS_MOSTRAR
@@ -1259,6 +1269,14 @@ class Parser:
         if forma.empieza_por_hueco and entrada.precedencia < UNARIO:
             # En una cuenta o una comparación lo que cuenta es lo que devuelve la función.
             vals = {k: self.valor_de(x) if isinstance(x, Nodo) else x for k, x in vals.items()}
+        if self.de_pregunta and entrada.area == "texto":
+            # «¿cuántas vocales tiene murciélago?»: se pregunta por esa palabra.
+            vals = {
+                k: literal(x.valor, inicio=x.inicio, fin=x.fin)
+                if isinstance(x, Nodo) and x.desconocido and x.es_literal and isinstance(x.valor, str)
+                else x
+                for k, x in vals.items()
+            }
         r = codigo(vals, self) if callable(codigo) else self.rellenar(codigo, vals)
         if r is None:
             return None
@@ -1856,6 +1874,8 @@ class Parser:
         if keyword.iskeyword(crudo) or (normalizar(crudo) in _NO_VARIABLE and not letra_y):
             return None
         existente = self.sim.buscar(crudo)
+        if existente is None and (normalizar(crudo) in _SOLO_PREGUNTAN or crudo.lower() in ("quién", "quiénes")):
+            return None  # «cuál es el mayor de 3 y 9»: es una pregunta, no una variable «cuál»
         real = self.sim.nombre_nuevo(crudo)
         if not real.isidentifier():
             return None
@@ -2054,7 +2074,19 @@ class Parser:
                 yield p, q  # «muestra hola. fin»
 
     def sentencia(self, a: int, b: int, pregunta: bool = False) -> Optional[Analisis]:
-        """La mejor forma de entender ``a..b`` como UNA orden (o None)."""
+        """La mejor forma de entender ``a..b`` como UNA orden (o None).
+
+        Si es una pregunta («¿x vale 5?»), lo que calcula no se enseña: se
+        contesta (y preguntar nunca guarda nada).
+        """
+        analisis = self._una_sentencia(a, b, pregunta)
+        if pregunta and analisis is not None and any(s.clase == "expresion" for s in analisis.lista):
+            analisis = Analisis(
+                [replace(s, pregunta=True) if s.clase == "expresion" else s for s in analisis.lista]
+            )
+        return analisis
+
+    def _una_sentencia(self, a: int, b: int, pregunta: bool) -> Optional[Analisis]:
         candidatos: List[Tuple[Tuple[int, int, int, int], Analisis]] = []
 
         def anadir(analisis: Analisis, especificidad: int) -> None:
@@ -2062,10 +2094,13 @@ class Parser:
             sigue = 0 if analisis.lista and analisis.lista[0].clase == "continuacion" else 1
             candidatos.append(((analisis.penalizacion, sigue, -especificidad, len(candidatos)), analisis))
 
+        preguntado: Optional[Analisis] = None
         if pregunta:
-            expresion = self._sentencia_expresion(a, b, True)
-            if expresion is not None and expresion.penalizacion == 0:
-                return expresion
+            # Como en un «si...»: «¿x vale 5?» compara. Pero «¿qué hora es?» no es
+            # de sí o no: se lee como siempre (la hora entera, no su número).
+            preguntado = self._sentencia_expresion(a, b, True)
+            if preguntado is not None and preguntado.penalizacion == 0 and preguntado.lista[0].tipo == "bool":
+                return preguntado
         propia = self._orden_propia(a, b)
         if propia is not None:
             return propia
@@ -2083,7 +2118,8 @@ class Parser:
                 anadir(analisis, forma.obligatorias)
                 if vistas >= _LECTURAS_POR_FORMA - 1:
                     break
-        for entrada, forma in self.dic.sentencias_hueco:
+        # «¿x vale 5?», «¿hola es palíndromo?»: quien pregunta no guarda ni cambia nada.
+        for entrada, forma in () if pregunta else self.dic.sentencias_hueco:
             if not self._contexto_ok(entrada):
                 continue
             if not any(self._clave(k) in forma.tras_hueco for k in range(a + 1, b)):
@@ -2095,6 +2131,8 @@ class Parser:
         expresion = self._sentencia_expresion(a, b)
         if expresion is not None:
             anadir(expresion, 0)
+        elif preguntado is not None:
+            anadir(preguntado, 0)  # «¿edad vale 5?» sin «edad»: al contestar se verá que no existe
         mejor = min(candidatos, key=lambda c: c[0])[1] if candidatos else None
         if mejor is None or mejor.penalizacion:
             # Solo si así se entiende mejor que de las maneras de siempre.

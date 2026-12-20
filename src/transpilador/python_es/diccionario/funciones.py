@@ -7,6 +7,7 @@ import re
 from typing import Any, Dict, List, Optional, Sequence
 
 from ...normalizar import normalizar
+from .. import medidas
 from ..formas import definir_macros_py
 from ..lexico import PALABRA
 from ..nodos import Destino, Nodo, Resultado
@@ -34,6 +35,8 @@ _LARGO_A_CORTO = [
 
 definir_macros_py(
     {
+        # Unidades de medida: «millas», «km», «grados celsius», «metros por segundo»...
+        "funciones_medida": medidas.todas_las_formas(),
         "funciones_ordenado": ["ordenado", "ordenada", "ordenados", "ordenadas"],
         # Por qué se ordena o se elige: «por largo», «por valor absoluto»...
         "funciones_criterio": [
@@ -406,6 +409,87 @@ def _cociente_resto(v: Valores, p: Any) -> Optional[Nodo]:
     if not (_numerico(a) and _numerico(b)):
         return None
     return p.nodo("divmod(%s, %s)" % (a.codigo, b.codigo), "tuple", [a, b])
+
+
+#: Lo que no es un número ni un texto con un número dentro.
+_NO_ES_NUMERO = ("list", "dict", "set", "tuple", "func", "clase", "modulo", "objeto", "none", "fecha", "bool")
+#: «en letras mayúsculas», «en letras grandes»: ahí no se pide el número con palabras.
+_CLASES_DE_LETRA = frozenset("mayusculas mayuscula minusculas minuscula grandes pequeñas capitales".split())
+
+
+def _con_numero(funcion: str, tipo: str):
+    """«123 en letras» → ``_es.en_letras(123)``: algo que se hace con un número."""
+
+    def codigo(v: Valores, p: Any) -> Optional[Nodo]:
+        x: Nodo = v["x"]
+        if x.desconocido or x.tipo not in (None, "int", "float"):
+            return None
+        fin = p.actual[1]
+        if fin < p.n and p.t[fin].clave in _CLASES_DE_LETRA:
+            return None  # «frase en letras mayúsculas» es otra cosa
+        return p.nodo("_es.%s(%s)" % (funcion, x.codigo), tipo, [x])
+
+    return codigo
+
+
+def _de_romano(v: Valores, p: Any) -> Optional[Nodo]:
+    """«el número romano MMXXIV» → ``_es.de_romano('MMXXIV')`` (las letras, aunque no sean una variable)."""
+    x: Nodo = v["x"]
+    if x.tipo not in (None, "str"):
+        return None
+    if x.desconocido:
+        if not (x.es_literal and isinstance(x.valor, str) and re.fullmatch(r"[IVXLCDMivxlcdm]+", x.valor)):
+            return None
+        return p.nodo("_es.de_romano(%r)" % x.valor.upper(), "int", [])
+    return p.nodo("_es.de_romano(%s)" % x.codigo, "int", [x])
+
+
+def _leer_unidad(p: Any, i: int, fin: int) -> Optional[tuple]:
+    """La unidad de medida que se dice desde la pieza ``i`` (la de más palabras) y dónde acaba."""
+    for largo in (3, 2, 1):
+        if i + largo > fin:
+            continue
+        clave = medidas.NOMBRES.get(" ".join(p.t[k].clave for k in range(i, i + largo)))
+        if clave is not None:
+            return clave, i + largo
+    return None
+
+
+def _cambio_de_unidad(p: Any, x: Nodo, de: str, a: str) -> Optional[Nodo]:
+    if x.desconocido or x.tipo in _NO_ES_NUMERO or x.tipo == "str":
+        return None
+    return p.nodo("_es.convertir(%s, %r, %r)" % (x.codigo, de, a), "float", [x])
+
+
+def _convertir_unidad(v: Valores, p: Any) -> Optional[Nodo]:
+    """«5 millas en kilómetros» → ``_es.convertir(5, 'milla', 'kilometro')``."""
+    x: Nodo = v["x"]
+    fin = p.actual[1]
+    de = _leer_unidad(p, x.fin, fin)
+    if de is None or de[1] >= fin or p.t[de[1]].clave not in ("en", "a"):
+        return None
+    a = _leer_unidad(p, de[1] + 1, fin)
+    if a is None or a[1] != fin:
+        return None
+    return _cambio_de_unidad(p, x, de[0], a[0])
+
+
+def _cuantas_unidades(v: Valores, p: Any) -> Optional[Nodo]:
+    """«cuántos kilómetros son 5 millas» → ``_es.convertir(5, 'milla', 'kilometro')``."""
+    inicio, fin = p.actual
+    a = _leer_unidad(p, inicio + 1, fin)
+    if a is None:
+        return None
+    x: Optional[Nodo] = v.get("x")
+    if x is None:  # «cuántos segundos tiene un día»
+        de = _leer_unidad(p, fin - 1, fin) or _leer_unidad(p, fin - 2, fin) or _leer_unidad(p, fin - 3, fin)
+        if de is None or de[1] != fin:
+            return None
+        return p.nodo("_es.convertir(1, %r, %r)" % (de[0], a[0]), "float", [])
+    de = _leer_unidad(p, x.fin, fin)
+    if de is None or de[1] != fin:
+        return None
+    return _cambio_de_unidad(p, x, de[0], a[0])
 
 
 def _en_base(letra: str):
@@ -895,6 +979,96 @@ ENTRADAS: List[Entrada] = [
             ("muestra el cociente y el resto de 17 entre 5", "print(divmod(17, 5))"),
             ("muestra la división entera y el resto de 20 entre 6", "print(divmod(20, 6))"),
             ("c, r valen 17 entre 5 con resto", "c, r = divmod(17, 5)"),
+        ],
+    ),
+    Entrada(
+        python="_es.en_letras(n)",
+        formas=[
+            "{x} (en letras|con letras|con letra|con palabras)",
+            "{x} (escrito|escrita|dicho|dicha|puesto|pasado|convertido) (en|con|a) (letras|palabras)",
+            "(pasa|convierte|pasar|convertir) {x} a (letras|palabras)",
+            "(como se escribe|como se dice|como se lee) [el numero] {x} [(en|con) (letras|palabras)]",
+        ],
+        codigo=_con_numero("en_letras", "str"),
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        tipo="str",
+        descripcion="Un número dicho con palabras",
+        nota="«123 en letras» da ciento veintitrés; con decimales, «3,5 en letras» da tres coma cinco.",
+        ejemplos=[
+            ("muestra 123 en letras", "print(_es.en_letras(123))"),
+            ("texto vale total en letras", "texto = _es.en_letras(total)"),
+        ],
+    ),
+    Entrada(
+        python="_es.en_romano(n)",
+        formas=[
+            "{x} (en|a|con) (romano|romanos|numeros romanos|numero romano|numeracion romana)",
+            "{x} (escrito|pasado|convertido|puesto) (en|a|con) (romano|romanos|numeros romanos|numeracion romana)",
+            "(pasa|convierte|pasar|convertir) {x} (a|en) (romano|romanos|numeros romanos|numeracion romana)",
+            "(romano de|el romano de|numero romano de|el numero romano de) {x}",
+        ],
+        codigo=_con_numero("en_romano", "str"),
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        tipo="str",
+        descripcion="Un número escrito en números romanos (del 1 al 3999)",
+        ejemplos=[("muestra 2024 en números romanos", "print(_es.en_romano(2024))")],
+    ),
+    Entrada(
+        python="_es.de_romano(texto)",
+        formas=[
+            "(numero|valor|decimal|entero) (del|de|en) [numero] romano {x}",
+            "(numero romano|romano) {x} (en|a|como) (decimal|numero|entero|cifras|numeros)",
+            "{x} (de|desde|en) (romano|romanos|numeros romanos) (a|en) (decimal|numero|entero|cifras|numeros)",
+        ],
+        codigo=_de_romano,
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        tipo="int",
+        descripcion="El número que dice un número romano",
+        ejemplos=[("muestra el número romano MMXXIV en cifras", "print(_es.de_romano('MMXXIV'))")],
+    ),
+    Entrada(
+        python="_es.divisores(n)",
+        formas=[
+            "(divisores|los divisores|todos los divisores|lista de divisores|la lista de divisores) (de|del) {x}",
+            "(numeros que dividen a|los numeros que dividen a|entre que numeros se divide|entre que numeros se puede dividir) {x}",
+        ],
+        codigo=_con_numero("divisores", "list"),
+        tipo="list",
+        descripcion="Los números que dividen justo a otro",
+        ejemplos=[("muestra los divisores de 12", "print(_es.divisores(12))")],
+    ),
+    Entrada(
+        python="_es.convertir(n, 'milla', 'kilometro')",
+        formas=[
+            "{x} <funciones_medida> (en|a) <funciones_medida>",
+            "(pasa|convierte|pasar|convertir|cambia|transforma) {x} <funciones_medida> (en|a) <funciones_medida>",
+        ],
+        codigo=_convertir_unidad,
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        tipo="float",
+        descripcion="Una medida pasada a otra unidad (longitud, peso, tiempo, temperatura, capacidad...)",
+        nota="Las dos unidades tienen que medir lo mismo: «5 millas en kilómetros», «30 grados celsius a fahrenheit», «2 horas en minutos».",
+        ejemplos=[
+            ("muestra 5 millas en kilómetros", "print(_es.convertir(5, 'milla', 'kilometro'))"),
+            ("convierte 30 grados celsius a fahrenheit", "_es.ver(_es.convertir(30, 'celsius', 'fahrenheit'))"),
+        ],
+    ),
+    Entrada(
+        python="_es.convertir(n, 'milla', 'kilometro') ",
+        formas=[
+            "(cuantos|cuantas) <funciones_medida> (son|hay en|tiene|tienen|es|hacen|equivalen a) {x} <funciones_medida>",
+            "(cuantos|cuantas) <funciones_medida> (tiene|hay en|son|es) (un|una) <funciones_medida>",
+        ],
+        codigo=_cuantas_unidades,
+        tipo="float",
+        descripcion="Cuántas unidades de una clase hay en una medida dicha en otra",
+        ejemplos=[
+            ("muestra cuántos kilómetros son 5 millas", "print(_es.convertir(5, 'milla', 'kilometro'))"),
+            ("muestra cuántos segundos tiene un día", "print(_es.convertir(1, 'dia', 'segundo'))"),
         ],
     ),
     Entrada(

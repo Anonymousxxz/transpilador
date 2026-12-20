@@ -25,6 +25,18 @@ CATEGORIA = "Módulos"
 
 Valores = Dict[str, Any]
 
+#: Días señalados que caen siempre en la misma fecha: nombre → (mes, día).
+_FIESTAS: Dict[str, Tuple[int, int]] = {
+    normalizar(nombre): fecha
+    for nombre, fecha in {
+        "navidad": (12, 25), "navidades": (12, 25), "nochebuena": (12, 24), "nochevieja": (12, 31),
+        "fin de año": (12, 31), "año nuevo": (1, 1), "reyes": (1, 6), "día de reyes": (1, 6),
+        "reyes magos": (1, 6), "san valentín": (2, 14), "día de los enamorados": (2, 14),
+        "halloween": (10, 31), "día de todos los santos": (11, 1), "san juan": (6, 24),
+        "día del trabajo": (5, 1), "día del libro": (4, 23),
+    }.items()
+}
+
 definir_macros_py(
     {
         # «al azar», «aleatorio»...: detrás de lo que se elige.
@@ -55,6 +67,8 @@ definir_macros_py(
             "dias que han pasado", "cuantos dias han pasado", "dias transcurridos", "dias que llevamos",
             "dias que lleva", "cuantos dias llevamos", "dias",
         ],
+        # Días señalados, que caen siempre en la misma fecha.
+        "modulos_fiesta": sorted(_FIESTAS, key=lambda nombre: (-len(nombre.split()), nombre)),
     }
 )
 
@@ -878,6 +892,30 @@ def _dias_entre(desde_hoy: Optional[bool]):
         if a is None or b is None:
             return None
         return p.nodo("(%s - %s).days" % (b.codigo, p.envolver(a)), "int", [a, b])
+
+    return codigo
+
+
+def _dias_hasta_fiesta(v: Valores, p: Any) -> Optional[Nodo]:
+    """«cuántos días faltan para navidad»: los días hasta la próxima vez que llegue ese día."""
+    inicio, fin = p.actual
+    for largo in (5, 4, 3, 2, 1):
+        if fin - largo <= inicio:
+            continue
+        nombre = " ".join(normalizar(p.t[k].original) for k in range(fin - largo, fin))
+        if nombre in _FIESTAS:
+            mes, dia = _FIESTAS[nombre]
+            return p.nodo(
+                "(_es.proxima_fecha(%d, %d) - %s).days" % (mes, dia, _HOY), "int", importa=("datetime",)
+            )
+    return None
+
+
+def _decir_momento(que: str):
+    """«¿qué hora es?»: se contesta con una frase («Son las 10:30.»)."""
+
+    def codigo(v: Valores, p: Any) -> str:
+        return "print(_es.decir_momento(%r))" % que
 
     return codigo
 
@@ -2350,6 +2388,67 @@ ENTRADAS: List[Entrada] = [
         categoria="Fechas y horas",
         descripcion="Cuántos días faltan desde hoy hasta una fecha",
         ejemplos=[("muestra los días que faltan hasta el 25/12/2026", "print((datetime.date(2026, 12, 25) - datetime.date.today()).days)")],
+    ),
+    Entrada(
+        python="(_es.proxima_fecha(12, 25) - datetime.date.today()).days",
+        formas=[
+            "(cuantos dias faltan|cuantos dias quedan|dias que faltan|dias que quedan|cuanto falta|cuanto queda|cuantos dias hay|dias) (para|hasta) [el|la|las|los] <modulos_fiesta>",
+        ],
+        codigo=_dias_hasta_fiesta,
+        tipo="int",
+        categoria="Fechas y horas",
+        descripcion="Cuántos días faltan para un día señalado (Navidad, Año Nuevo, Reyes...)",
+        ejemplos=[("muestra cuántos días faltan para navidad", "print((_es.proxima_fecha(12, 25) - datetime.date.today()).days)")],
+    ),
+    Entrada(
+        python="print(_es.decir_momento('hora'))",
+        formas=[
+            "(que hora es|que hora tenemos|que hora tienes|que horas son|tienes hora|me dices la hora|me dices que hora es|dime la hora|dime que hora es|sabes que hora es|sabes la hora|que hora es ahora)",
+        ],
+        codigo=_decir_momento("hora"),
+        clase="sentencia",
+        categoria="Fechas y horas",
+        descripcion="Contesta qué hora es con una frase («Son las 10:30.»)",
+        nota="Dentro de otra orden sigue siendo un valor: «muestra la hora», «si la hora es menor que 12».",
+        ejemplos=[("qué hora es", "print(_es.decir_momento('hora'))")],
+    ),
+    Entrada(
+        python="print(_es.decir_momento('fecha'))",
+        formas=[
+            "(que dia es hoy|que dia es|que fecha es hoy|que fecha es|a que dia estamos|a que estamos hoy|a cuantos estamos|a que fecha estamos|en que dia estamos|en que fecha estamos|que dia tenemos hoy|que fecha tenemos|dime la fecha|dime que dia es hoy|dime que dia es|cual es la fecha de hoy|cual es la fecha|sabes que dia es hoy|sabes que dia es)",
+        ],
+        codigo=_decir_momento("fecha"),
+        clase="sentencia",
+        categoria="Fechas y horas",
+        descripcion="Contesta qué día es hoy con una frase («Hoy es sábado, 19 de diciembre de 2026.»)",
+        ejemplos=[("qué día es hoy", "print(_es.decir_momento('fecha'))")],
+    ),
+    Entrada(
+        python="print(_es.decir_momento('dia'))",
+        formas=["(que dia de la semana es hoy|que dia de la semana es|en que dia de la semana estamos)"],
+        codigo=_decir_momento("dia"),
+        clase="sentencia",
+        categoria="Fechas y horas",
+        descripcion="Contesta qué día de la semana es («Hoy es sábado.»)",
+        ejemplos=[("qué día de la semana es hoy", "print(_es.decir_momento('dia'))")],
+    ),
+    Entrada(
+        python="print(_es.decir_momento('mes'))",
+        formas=["(en que mes estamos|que mes es|en que mes estamos ahora|que mes es este)"],
+        codigo=_decir_momento("mes"),
+        clase="sentencia",
+        categoria="Fechas y horas",
+        descripcion="Contesta en qué mes estamos («Estamos en diciembre.»)",
+        ejemplos=[("en qué mes estamos", "print(_es.decir_momento('mes'))")],
+    ),
+    Entrada(
+        python="print(_es.decir_momento('año'))",
+        formas=["(en que año estamos|que año es|en que año estamos ahora|que año es este)"],
+        codigo=_decir_momento("año"),
+        clase="sentencia",
+        categoria="Fechas y horas",
+        descripcion="Contesta en qué año estamos («Estamos en 2026.»)",
+        ejemplos=[("en qué año estamos", "print(_es.decir_momento('año'))")],
     ),
     Entrada(
         python="(datetime.date.today() - fecha).days",

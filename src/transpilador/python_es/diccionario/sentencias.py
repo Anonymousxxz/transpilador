@@ -1657,6 +1657,8 @@ ENTRADAS: List[Entrada] = [
         python="print(expresión)",
         formas=[
             "(cuanto es|cuanto son|cuanto vale|cuanto da|calcula|calcular|que es|que vale|dime cuanto es) {x:expr}",
+            "(cual es|cuales son|cual seria|cuanto seria|cuanto hacen|cuanto dan|cuanto valen|a cuanto equivale|a cuanto equivalen) {x:expr}",
+            "(dime|di|dinos|sabes|sabrias decirme|me dices|me puedes decir|puedes decirme) (cuanto es|cuanto son|cuanto vale|cuanto da|cual es|cuales son|que es) {x:expr}",
             "(el resultado de|resultado de|haz la cuenta) {x:expr}",
         ],
         codigo=_calcular,

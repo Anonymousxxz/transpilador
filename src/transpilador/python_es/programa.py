@@ -41,6 +41,12 @@ _PRONOMBRES = frozenset(["lo", "la", "los", "las", "le", "les", "se"])
 #: «me muevo», «nos vamos»: lo hace quien lo cuenta.
 _REFLEXIVOS = frozenset(["me", "nos"])
 
+#: Verbos con los que empieza una pregunta de sí o no: «¿es 17 primo?», «¿está vacía la lista?».
+_VERBOS_DE_PREGUNTA = frozenset(
+    "es son esta estan era eran sera seran tiene tienen contiene contienen empieza empiezan "
+    "termina terminan acaba acaban existe existen cabe caben aparece aparecen".split()
+)
+
 #: Sangría de cada nivel en el código Python que sale.
 SANGRIA = "    "
 
@@ -388,7 +394,7 @@ class _Estado:
             return
         codigo = s.codigo
         if s.clase == "expresion":
-            codigo = "_es.ver(%s)" % codigo
+            codigo = ("_es.contestar(%s)" if s.pregunta else "_es.ver(%s)") % codigo
         sim = self.pila[-1].sim if self.pila else self.sim_modulo
         self._anotar_asignaciones(s)
         self._emitir(codigo, numero)
@@ -501,6 +507,9 @@ class _Estado:
             raise
         if analisis is not None and analisis.penalizacion == 0:
             return analisis
+        al_reves = self._verbo_delante(contenido, tokens, sim, continuables)
+        if al_reves is not None:
+            return al_reves
         self._continuacion_suelta(contenido, tokens, sim, continuables, analisis)
         if python.valido:
             return python.analisis()
@@ -511,6 +520,50 @@ class _Estado:
         if entendido:
             return analisis
         raise self._no_entiendo(contenido, tokens, sim)
+
+    # ------------------------------------------------------------------
+    # Preguntas con el verbo delante: «¿es 17 primo?», «¿está vacía la lista?»
+    # ------------------------------------------------------------------
+    def _verbo_delante(
+        self, contenido: str, tokens: Sequence[Any], sim: Simbolos, continuables: frozenset
+    ) -> Optional[Analisis]:
+        """La pregunta de sí o no que empieza por el verbo, leída como la frase de siempre.
+
+        «¿es 17 primo?» es «¿17 es primo?» y «¿está vacía la lista?» es «¿la
+        lista está vacía?»: se prueba dónde acaba aquello por lo que se
+        pregunta, y vale la primera manera que se entiende del todo. Empezar
+        por el verbo ya es preguntar, aunque no se pongan los signos.
+        """
+        inicio, fin = 0, len(tokens)
+        while inicio < fin and tokens[inicio].tipo != PALABRA and tokens[inicio].clave in ("¿", "¡"):
+            inicio += 1
+        while fin > inicio and tokens[fin - 1].tipo != PALABRA and tokens[fin - 1].clave in ("?", "!", "."):
+            fin -= 1
+        if fin - inicio < 3 or fin - inicio > 14:
+            return None
+        verbo = tokens[inicio]
+        if verbo.tipo != PALABRA or verbo.clave not in _VERBOS_DE_PREGUNTA:
+            return None
+        resto = tokens[inicio + 1:fin]
+        for corte in range(1, len(resto)):
+            primero = contenido[resto[0].inicio:resto[corte - 1].fin]
+            segundo = contenido[resto[corte].inicio:resto[-1].fin]
+            for sujeto, dicho in ((primero, segundo), (segundo, primero)):
+                frase = "¿%s %s %s?" % (sujeto, verbo.original, dicho)
+                try:
+                    piezas = tokenizar(frase)
+                    analisis = Parser(self.dic, sim, frase, piezas, continuables).sentencias(0, len(piezas))
+                except (ErrorLexico, ErrorEspanol):
+                    continue
+                if (
+                    analisis is not None
+                    and len(analisis.lista) == 1
+                    and analisis.penalizacion == 0
+                    and analisis.lista[0].clase == "expresion"
+                    and analisis.lista[0].tipo == "bool"
+                ):
+                    return analisis
+        return None
 
     # ------------------------------------------------------------------
     # Contado como una historia: «por favor...», «creo la carpeta fotos»
@@ -524,6 +577,8 @@ class _Estado:
         carpeta fotos», «muestra hola»). None si así tampoco se entiende.
         """
         limpio = preparar(contenido).original
+        if contenido.rstrip().endswith("?") and normalizar(limpio) == normalizar(contenido.strip().strip("¿¡?!. ")):
+            limpio += "?"  # no había cortesía que quitar: sigue siendo una pregunta
         try:
             tokens = tokenizar(limpio)
         except ErrorLexico:

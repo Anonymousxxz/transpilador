@@ -951,6 +951,7 @@ ENTRADAS: List[Entrada] = [
         python="(cuenta)",
         formas=[
             "(cuanto es|cuanto son|cuanto vale|cuanto da|cuanto hace|el resultado de|resultado de) {x:expr}",
+            "(cual es|cuales son|cual seria|cuanto seria|cuanto serian|cuanto hacen|cuanto dan|cuanto valen|a cuanto equivale|a cuanto equivalen) {x:expr}",
             "(lo que devuelve|lo que da|lo que responde) {x:expr}",
         ],
         codigo=_resultado_de,

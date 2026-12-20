@@ -71,6 +71,9 @@ CLAVE_SIN_DATOS = " sin datos:"
 #: Cuántos datos admite, como mucho, cada función: «saluda a Ana y Luis» saluda a cada uno.
 CLAVE_DATOS = " datos:"
 
+#: Cuántos datos hay que darle, como poco: «mueve desde Lugo hasta Vigo» le da los dos.
+CLAVE_NECESARIOS = " datos necesarios:"
+
 #: ``def tirada():`` — la cabecera de una función que no pide datos.
 _RE_SIN_DATOS = re.compile(r"^(?:async\s+)?def\s+([^\W\d]\w*)\(\s*\)\s*(?:->[^:]+)?:")
 _RE_CON_DATOS = re.compile(r"^(?:async\s+)?def\s+([^\W\d]\w*)\(")
@@ -79,16 +82,21 @@ _RE_CON_DATOS = re.compile(r"^(?:async\s+)?def\s+([^\W\d]\w*)\(")
 _RE_GUARDA_CAMPO = re.compile(r"(?<![\w.])self\.([^\W\d]\w*)\s*(?:=(?!=)|[-+*/%@&|^]=|//=|\*\*=|>>=|<<=)")
 
 
-def _cuantos_pide(cabecera: str) -> Optional[int]:
-    """Cuántos datos admite, como mucho, la función de esa cabecera (None si no se sabe o los que sean)."""
+def _cuantos_pide(cabecera: str) -> Tuple[Optional[int], Optional[int]]:
+    """Cuántos datos necesita, como poco, y cuántos admite, como mucho, la función de esa cabecera.
+
+    None donde no se sabe (o, en el máximo, si admite los que sean).
+    """
     try:
         arbol = ast.parse(cabecera.rstrip() + "\n    pass\n")
     except SyntaxError:
-        return None
+        return None, None
     funcion = arbol.body[0] if arbol.body else None
-    if not isinstance(funcion, (ast.FunctionDef, ast.AsyncFunctionDef)) or funcion.args.vararg is not None:
-        return None
-    return len(getattr(funcion.args, "posonlyargs", [])) + len(funcion.args.args)
+    if not isinstance(funcion, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return None, None
+    cuantos = len(getattr(funcion.args, "posonlyargs", [])) + len(funcion.args.args)
+    necesita = cuantos - len(funcion.args.defaults)
+    return necesita, (None if funcion.args.vararg is not None else cuantos)
 
 
 def campos_en(codigo: str) -> List[str]:
@@ -231,11 +239,12 @@ class Simbolos:
             self.metodos[CLAVE_SIN_DATOS + real] = "1"
         else:
             self.metodos.pop(CLAVE_SIN_DATOS + real, None)
-        pide = _cuantos_pide(cabecera)
-        if pide is None:
-            self.metodos.pop(CLAVE_DATOS + real, None)
-        else:
-            self.metodos[CLAVE_DATOS + real] = str(pide)
+        necesita, admite = _cuantos_pide(cabecera)
+        for clave, cuantos in ((CLAVE_NECESARIOS, necesita), (CLAVE_DATOS, admite)):
+            if cuantos is None:
+                self.metodos.pop(clave + real, None)
+            else:
+                self.metodos[clave + real] = str(cuantos)
 
     def cuantos_datos(self, real: str) -> Optional[int]:
         """Cuántos datos admite, como mucho, la función ``real`` (None si no se sabe o admite los que sean)."""
@@ -247,6 +256,17 @@ class Simbolos:
         if not isinstance(valor, types.FunctionType) or valor.__code__.co_flags & 0x04:
             return None
         return valor.__code__.co_argcount
+
+    def datos_necesarios(self, real: str) -> Optional[int]:
+        """Cuántos datos hay que darle, como poco, a la función ``real`` (None si no se sabe)."""
+        clave = normalizar(real)
+        if clave in self._locales:
+            apuntado = self.metodos.get(CLAVE_NECESARIOS + real) if self._locales[clave][1] == "func" else None
+            return int(apuntado) if apuntado is not None and apuntado.isdigit() else None
+        valor = self.ns.get(real)
+        if not isinstance(valor, types.FunctionType):
+            return None
+        return valor.__code__.co_argcount - len(valor.__defaults__ or ())
 
     def sin_datos(self, real: str) -> bool:
         """True si ``real`` es una función que se puede llamar sin darle nada."""
