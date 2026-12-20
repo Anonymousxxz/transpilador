@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "transpilador"
+version = "0.1.0"
+description = "Habla con tu terminal en español: escribe lo que quieres hacer, como una historia, y la máquina lo entiende y lo hace."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "Propietaria: todos los derechos reservados (ver LICENSE)" }
+keywords = ["terminal", "bash", "español", "shell", "aprender", "lenguaje natural", "python"]
+classifiers = [
+    "Environment :: Console",
+    "License :: Other/Proprietary License",
+    "Intended Audience :: Education",
+    "Intended Audience :: End Users/Desktop",
+    "Natural Language :: Spanish",
+    "Operating System :: POSIX",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Shells",
+    "Topic :: Education",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+transpilador = "transpilador.cli:main"
+
+[project.urls]
+Repositorio = "https://github.com/anonymousxxz/transpilador"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,0 +1,672 @@
+"""Ayudas que usa el código traducido mientras se ejecuta (se llaman ``_es``).
+
+El código que sale de las frases en español llama a estas funciones cuando
+Python, tal cual, no hace lo que espera una persona: mostrar «verdadero» en
+vez de ``True`` o «3,5» en vez de ``3.5``, contar de 1 a 10 incluyendo el 10,
+pedir un dato y quedarse con un número si se escribe un número...
+"""
+
+from __future__ import annotations
+
+import builtins
+import math
+import re
+import sys
+import types
+from typing import Any, Callable, Dict, Iterable, List, Optional
+
+__all__ = ["Ayudas", "crear_espacio"]
+
+_RE_ENTERO = re.compile(r"^[-+]?\d+$")
+_RE_DECIMAL = re.compile(r"^[-+]?(?:\d+[.,]\d*|[.,]\d+)$")
+
+
+class ErrorEs(Exception):
+    """Un error con el mensaje ya en español."""
+
+
+def _numero_de_texto(texto: str) -> Any:
+    """``"5"`` → 5, ``"3,5"`` → 3.5; si no es un número, el texto tal cual."""
+    limpio = texto.strip()
+    if _RE_ENTERO.match(limpio):
+        return int(limpio)
+    if _RE_DECIMAL.match(limpio):
+        return float(limpio.replace(",", "."))
+    return texto
+
+
+def _decimal(valor: float) -> str:
+    if math.isinf(valor):
+        return "infinito" if valor > 0 else "menos infinito"
+    if math.isnan(valor):
+        return "no es un número"
+    if valor == int(valor) and abs(valor) < 1e16:
+        return str(int(valor))
+    texto = repr(valor)
+    # Como una calculadora: 10 / 3 → 3,33333333333 y 0,1 + 0,2 → 0,3.
+    corto = "%.12g" % valor
+    if ("e" in corto) == ("e" in texto):
+        texto = corto
+    return texto.replace(".", ",")
+
+
+def _tiene_decimales(valores: Iterable[Any]) -> bool:
+    for v in valores:
+        if isinstance(v, float) and not (v == int(v) if math.isfinite(v) else False):
+            return True
+    return False
+
+
+class Ayudas:
+    """El objeto ``_es`` que ve el código traducido.
+
+    :param salida: función que escribe texto tal cual, sin añadir saltos de
+        línea (por defecto, en la salida estándar).
+    :param leer: función para pedir texto (por defecto, ``input``).
+    """
+
+    ErrorEs = ErrorEs
+
+    def __init__(
+        self,
+        salida: Optional[Callable[[str], Any]] = None,
+        leer: Optional[Callable[[str], str]] = None,
+    ) -> None:
+        self._salida = salida
+        self._leer = leer
+
+    # ------------------------------------------------------------------
+    # Mostrar
+    # ------------------------------------------------------------------
+    def texto(self, valor: Any, dentro: bool = False) -> str:
+        """Cómo se enseña un valor a una persona."""
+        if valor is True:
+            return "verdadero"
+        if valor is False:
+            return "falso"
+        if valor is None:
+            return "nada"
+        if isinstance(valor, float):
+            return _decimal(valor)
+        if isinstance(valor, str):
+            return repr(valor) if dentro else valor
+        if isinstance(valor, range):
+            valor = list(valor)
+        if isinstance(valor, (list, tuple, set, frozenset)):
+            elementos = list(valor)
+            if isinstance(valor, (set, frozenset)):
+                try:
+                    elementos = sorted(elementos)
+                except TypeError:
+                    pass
+            separador = "; " if _tiene_decimales(elementos) else ", "
+            interior = separador.join(self.texto(x, True) for x in elementos)
+            if isinstance(valor, tuple):
+                return "(%s%s)" % (interior, "," if len(elementos) == 1 else "")
+            if isinstance(valor, (set, frozenset)):
+                return "{%s}" % interior if elementos else "conjunto vacío"
+            return "[%s]" % interior
+        if isinstance(valor, dict):
+            separador = "; " if _tiene_decimales(valor.values()) else ", "
+            return "{%s}" % separador.join(
+                "%s: %s" % (self.texto(k, True), self.texto(v, True)) for k, v in valor.items()
+            )
+        if isinstance(valor, types.ModuleType):
+            return "módulo %s" % valor.__name__
+        if isinstance(valor, type):
+            return "clase %s" % valor.__name__
+        if isinstance(valor, (types.FunctionType, types.BuiltinFunctionType, types.MethodType)):
+            return "función %s" % getattr(valor, "__name__", "?")
+        clase = type(valor)
+        if clase.__repr__ is object.__repr__ and clase.__str__ is object.__str__:
+            datos = getattr(valor, "__dict__", None)
+            if datos:
+                return "%s(%s)" % (
+                    clase.__name__,
+                    ", ".join("%s=%s" % (k, self.texto(v, True)) for k, v in datos.items() if not k.startswith("_")),
+                )
+            return "%s()" % clase.__name__
+        return str(valor) if not dentro else repr(valor)
+
+    def imprimir(self, *valores: Any, sep: str = " ", end: str = "\n", file: Any = None, flush: bool = False) -> None:
+        """``print`` en español: «verdadero», «3,5»..."""
+        texto = sep.join(self.texto(v) for v in valores) + end
+        if file is not None and file is not sys.stdout:
+            file.write(texto)
+            if flush:
+                file.flush()
+            return
+        self.escribir(texto)
+
+    def escribir(self, texto: str) -> None:
+        """Escribe texto tal cual (sin añadir un salto de línea)."""
+        if self._salida is not None:
+            self._salida(texto)
+            return
+        sys.stdout.write(texto)
+        sys.stdout.flush()
+
+    def ver(self, valor: Any) -> Any:
+        """Enseña el valor de una frase que solo calcula algo («5 más 3»)."""
+        if valor is not None:
+            self.imprimir(valor)
+        return None
+
+    # ------------------------------------------------------------------
+    # Pedir datos
+    # ------------------------------------------------------------------
+    def _input(self, mensaje: str) -> str:
+        if self._leer is not None:
+            return self._leer(mensaje)
+        return builtins.input(mensaje)
+
+    def pedir(self, mensaje: str = "") -> Any:
+        """Pide un dato. Si la respuesta es un número, devuelve el número."""
+        return _numero_de_texto(self._input(mensaje))
+
+    def pedir_texto(self, mensaje: str = "") -> str:
+        return self._input(mensaje)
+
+    def pedir_numero(self, mensaje: str = "") -> Any:
+        """Pide un número y vuelve a preguntar hasta que lo sea."""
+        while True:
+            respuesta = _numero_de_texto(self._input(mensaje))
+            if isinstance(respuesta, (int, float)):
+                return respuesta
+            self.imprimir("Eso no es un número. Escribe un número, por favor.")
+
+    def numero(self, valor: Any) -> Any:
+        """Convierte en número (``"3,5"`` → 3.5, ``"7"`` → 7)."""
+        if isinstance(valor, bool):
+            return int(valor)
+        if isinstance(valor, (int, float)):
+            return valor
+        if isinstance(valor, str):
+            resultado = _numero_de_texto(valor)
+            if isinstance(resultado, (int, float)):
+                return resultado
+            raise ErrorEs("«%s» no es un número." % valor)
+        return float(valor)
+
+    # ------------------------------------------------------------------
+    # Rangos y posiciones (contando desde 1)
+    # ------------------------------------------------------------------
+    def rango(self, inicio: Any, fin: Any, paso: Any = None) -> range:
+        """De ``inicio`` a ``fin``, los dos incluidos; hacia atrás si hace falta."""
+        inicio = self._entero(inicio)
+        fin = self._entero(fin)
+        if paso is None:
+            paso = 1 if fin >= inicio else -1
+        else:
+            paso = self._entero(paso)
+            if paso == 0:
+                raise ErrorEs("No se puede contar de 0 en 0.")
+            paso = abs(paso) if fin >= inicio else -abs(paso)
+        return range(inicio, fin + (1 if paso > 0 else -1), paso)
+
+    def _entero(self, valor: Any) -> int:
+        if isinstance(valor, bool):
+            return int(valor)
+        if isinstance(valor, int):
+            return valor
+        if isinstance(valor, float) and valor == int(valor):
+            return int(valor)
+        if isinstance(valor, str):
+            numero = _numero_de_texto(valor)
+            if isinstance(numero, int):
+                return numero
+        raise ErrorEs("Para contar hacen falta números enteros, y «%s» no lo es." % self.texto(valor))
+
+    def posicion(self, coleccion: Any, elemento: Any) -> int:
+        """Posición (desde 1) de un elemento."""
+        try:
+            return coleccion.index(elemento) + 1
+        except ValueError:
+            raise ErrorEs("%s no está en %s." % (self.texto(elemento, True), self.texto(coleccion, True))) from None
+
+    def elemento(self, coleccion: Any, posicion: Any) -> Any:
+        """El elemento en la posición ``posicion`` (la primera es la 1)."""
+        n = self._entero(posicion)
+        if n == 0:
+            raise ErrorEs("Las posiciones empiezan en 1 (la primera es la 1).")
+        indice = n - 1 if n > 0 else n
+        try:
+            return coleccion[indice]
+        except IndexError:
+            raise ErrorEs("No hay posición %d: solo hay %d elementos." % (n, len(coleccion))) from None
+
+    def poner_elemento(self, coleccion: Any, posicion: Any, valor: Any) -> None:
+        n = self._entero(posicion)
+        if n == 0:
+            raise ErrorEs("Las posiciones empiezan en 1 (la primera es la 1).")
+        indice = n - 1 if n > 0 else n
+        try:
+            coleccion[indice] = valor
+        except IndexError:
+            raise ErrorEs("No hay posición %d: solo hay %d elementos." % (n, len(coleccion))) from None
+
+    def trozo(self, coleccion: Any, desde: Any = None, hasta: Any = None) -> Any:
+        """Del elemento ``desde`` al ``hasta`` (desde 1, los dos incluidos)."""
+        a = None if desde is None else max(self._entero(desde) - 1, 0)
+        b = None if hasta is None else self._entero(hasta)
+        return coleccion[a:b]
+
+    # ------------------------------------------------------------------
+    # Datos de diccionarios y objetos
+    # ------------------------------------------------------------------
+    def dato(self, objeto: Any, clave: Any) -> Any:
+        """«nombre de persona»: ``persona['nombre']`` o ``persona.nombre``."""
+        if isinstance(objeto, dict):
+            if clave in objeto:
+                return objeto[clave]
+            if isinstance(clave, str):
+                for k in objeto:
+                    if isinstance(k, str) and k.lower() == clave.lower():
+                        return objeto[k]
+            raise ErrorEs("No hay ningún dato «%s» en %s." % (clave, self.texto(objeto, True)))
+        if isinstance(clave, str) and hasattr(objeto, clave):
+            return getattr(objeto, clave)
+        raise ErrorEs("%s no tiene ningún dato «%s»." % (self.texto(objeto, True), clave))
+
+    def poner_dato(self, objeto: Any, clave: Any, valor: Any) -> None:
+        if isinstance(objeto, dict):
+            objeto[clave] = valor
+        else:
+            setattr(objeto, clave, valor)
+
+    # ------------------------------------------------------------------
+    # Otros
+    # ------------------------------------------------------------------
+    def largo(self, valor: Any) -> int:
+        if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+            return len(str(valor).replace("-", "").replace(".", ""))
+        return len(valor)
+
+    def leer_archivo(self, ruta: Any) -> str:
+        with open(str(ruta), encoding="utf-8") as archivo:
+            return archivo.read()
+
+    def lineas_archivo(self, ruta: Any) -> List[str]:
+        with open(str(ruta), encoding="utf-8") as archivo:
+            return archivo.read().splitlines()
+
+    def escribir_archivo(self, ruta: Any, contenido: Any, anadir: bool = False) -> None:
+        if isinstance(contenido, (list, tuple)):
+            texto = "\n".join(self.texto(x) for x in contenido) + "\n"
+        else:
+            texto = self.texto(contenido)
+            if anadir and not texto.endswith("\n"):
+                texto += "\n"
+        with open(str(ruta), "a" if anadir else "w", encoding="utf-8") as archivo:
+            archivo.write(texto)
+
+    def tipo(self, valor: Any) -> str:
+        """El tipo de un valor, en español: «número entero», «texto»..."""
+        if isinstance(valor, bool):
+            return "verdadero o falso"
+        nombres = {
+            int: "número entero", float: "número decimal", str: "texto", list: "lista", dict: "diccionario",
+            set: "conjunto", tuple: "tupla", range: "rango", type(None): "nada",
+        }
+        for clase, nombre in nombres.items():
+            if isinstance(valor, clase):
+                return nombre
+        if isinstance(valor, types.ModuleType):
+            return "módulo"
+        if isinstance(valor, type):
+            return "clase"
+        if callable(valor):
+            return "función"
+        return type(valor).__name__
+
+    def unir(self, elementos: Iterable[Any], separador: str = " ") -> str:
+        """Une los elementos en un texto: «une lista con comas»."""
+        return separador.join(self.texto(x) for x in elementos)
+
+    def invertir(self, valor: Any) -> Any:
+        if isinstance(valor, str):
+            return valor[::-1]
+        if isinstance(valor, tuple):
+            return valor[::-1]
+        return list(reversed(list(valor)))
+
+    def al_azar(self, inicio: Any, fin: Any) -> Any:
+        import random
+
+        if isinstance(inicio, float) or isinstance(fin, float):
+            return random.uniform(inicio, fin)
+        a, b = self._entero(inicio), self._entero(fin)
+        return random.randint(min(a, b), max(a, b))
+
+    # Cada área del diccionario pone sus ayudas debajo de su marca.
+    # --- área: texto ---
+    def texto_sin_tildes(self, valor: Any) -> str:
+        """El texto sin tildes ni diéresis: «canción» → «cancion» (la ñ se queda)."""
+        import unicodedata
+
+        texto = valor if isinstance(valor, str) else self.texto(valor)
+        partes = []
+        for letra in texto:
+            if letra in "ñÑ":
+                partes.append(letra)
+                continue
+            descompuesta = unicodedata.normalize("NFD", letra)
+            partes.append("".join(c for c in descompuesta if not unicodedata.combining(c)))
+        return unicodedata.normalize("NFC", "".join(partes))
+
+    def texto_es_palindromo(self, valor: Any) -> bool:
+        """Si se lee igual del derecho y del revés, sin mirar mayúsculas, espacios, signos ni tildes."""
+        letras = [c for c in self.texto_sin_tildes(valor).lower() if c.isalnum()]
+        return letras == letras[::-1]
+
+    def texto_es_anagrama(self, uno: Any, otro: Any) -> bool:
+        """Si dos textos tienen las mismas letras, sin mirar mayúsculas, espacios, signos ni tildes."""
+
+        def letras(valor: Any) -> List[str]:
+            return sorted(c for c in self.texto_sin_tildes(valor).lower() if c.isalnum())
+
+        return letras(uno) == letras(otro)
+
+    # --- área: colecciones ---
+    # --- área: funciones ---
+    # --- área: comprensiones ---
+    # --- área: sentencias ---
+    def sentencias_error(self, error: Any = None) -> str:
+        """«muestra el error» dentro de un «si falla»: qué ha fallado, explicado en español."""
+        if error is None:
+            error = sys.exc_info()[1]
+        if error is None:
+            return "no ha fallado nada"
+        from .errores import explicar_excepcion
+
+        return explicar_excepcion(error)
+
+    def sentencias_pedir_entero(self, mensaje: str = "") -> int:
+        """«pide un número entero»: vuelve a preguntar hasta que se escriba uno sin decimales."""
+        while True:
+            respuesta = self.pedir_numero(mensaje)
+            if isinstance(respuesta, int) or (isinstance(respuesta, float) and respuesta.is_integer()):
+                return int(respuesta)
+            self.imprimir("Eso no es un número entero. Escribe un número sin decimales, por favor.")
+
+    # --- área: archivos y sistema ---
+    def archivos_anadir(self, ruta: Any, contenido: Any) -> None:
+        """Añade al final de un archivo, siempre en una línea nueva (una lista, un elemento por línea)."""
+        import os
+
+        ruta = str(ruta)
+        if isinstance(contenido, (list, tuple)):
+            texto = "".join(self.texto(x) + "\n" for x in contenido)
+        else:
+            texto = self.texto(contenido)
+            if not texto.endswith("\n"):
+                texto += "\n"
+        if os.path.isfile(ruta) and os.path.getsize(ruta) > 0:
+            # Si lo de antes no acababa en salto de línea, lo nuevo va en otra línea.
+            with open(ruta, "rb") as archivo:
+                archivo.seek(-1, os.SEEK_END)
+                if archivo.read(1) not in (b"\n", b"\r"):
+                    texto = "\n" + texto
+        with open(ruta, "a", encoding="utf-8") as archivo:
+            archivo.write(texto)
+
+    def archivos_guardar_csv(self, ruta: Any, filas: Any) -> None:
+        """Guarda una tabla en un archivo CSV: cada fila es una lista (o un diccionario columna → valor)."""
+        import csv
+
+        def celda(valor: Any) -> Any:
+            if valor is None:
+                return ""
+            if isinstance(valor, (int, float, str)) and not isinstance(valor, bool):
+                return valor
+            return self.texto(valor)
+
+        filas = list(filas.items()) if isinstance(filas, dict) else list(filas)
+        with open(str(ruta), "w", encoding="utf-8", newline="") as archivo:
+            if filas and all(isinstance(fila, dict) for fila in filas):
+                columnas: List[Any] = []
+                for fila in filas:
+                    columnas += [c for c in fila if c not in columnas]
+                escritor = csv.writer(archivo)
+                escritor.writerow([celda(c) for c in columnas])
+                for fila in filas:
+                    escritor.writerow([celda(fila.get(c)) for c in columnas])
+                return
+            escritor = csv.writer(archivo)
+            for fila in filas:
+                if isinstance(fila, (list, tuple)):
+                    escritor.writerow([celda(x) for x in fila])
+                else:
+                    escritor.writerow([celda(fila)])
+
+    # --- área: modulos ---
+    _MODULOS_DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+    _MODULOS_MESES = (
+        "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+        "noviembre", "diciembre",
+    )
+
+    def es_primo(self, numero: Any) -> bool:
+        """Si es un número primo: un entero mayor que 1 que solo se divide entre 1 y entre sí mismo."""
+        if isinstance(numero, str):
+            numero = _numero_de_texto(numero)
+        if isinstance(numero, bool) or not isinstance(numero, (int, float)):
+            raise ErrorEs("Para saber si es primo hace falta un número, y «%s» no lo es." % self.texto(numero))
+        if isinstance(numero, float):
+            if not numero.is_integer():
+                return False
+            numero = int(numero)
+        if numero < 2:
+            return False
+        if numero < 4:
+            return True
+        if numero % 2 == 0:
+            return False
+        divisor = 3
+        while divisor * divisor <= numero:
+            if numero % divisor == 0:
+                return False
+            divisor += 2
+        return True
+
+    def _modulos_leer_fecha(self, texto: str) -> Any:
+        """«25/12/2026», «25-12-26», «2026-12-25», «25 de diciembre de 2026» o «25/12» → una fecha."""
+        import datetime
+        import unicodedata
+
+        limpio = " ".join(texto.strip().lower().split())
+        limpio = "".join(c for c in unicodedata.normalize("NFD", limpio) if not unicodedata.combining(c))
+        limpio = re.sub(r"\s*([/.-])\s*", r"\1", limpio)
+        hoy = datetime.date.today()
+        m = re.match(r"^(\d{4})([/-])(\d{1,2})\2(\d{1,2})$", limpio)
+        if m:
+            ano, mes, dia = int(m.group(1)), int(m.group(3)), int(m.group(4))
+        else:
+            m = re.match(r"^(\d{1,2})([/.-])(\d{1,2})(?:\2(\d{4}|\d{2}))?$", limpio)
+            if m:
+                dia, mes = int(m.group(1)), int(m.group(3))
+                ano = int(m.group(4)) if m.group(4) else hoy.year
+                if ano < 100:
+                    # «5/3/90» es de 1990 y «5/3/27», de 2027.
+                    ano += 2000 if ano <= hoy.year % 100 + 10 else 1900
+            else:
+                m = re.match(r"^(\d{1,2}) de ([a-z]+)(?: del? (\d{4}))?$", limpio)
+                nombre = "septiembre" if m and m.group(2) == "setiembre" else (m.group(2) if m else "")
+                if nombre not in self._MODULOS_MESES:
+                    return None
+                dia, mes = int(m.group(1)), self._MODULOS_MESES.index(nombre) + 1
+                ano = int(m.group(3)) if m.group(3) else hoy.year
+        try:
+            return datetime.date(ano, mes, dia)
+        except ValueError:
+            return None
+
+    def como_fecha(self, valor: Any) -> Any:
+        """Un día del calendario: una fecha tal cual, o un texto como «25/12/2026» convertido en fecha."""
+        import datetime
+
+        if isinstance(valor, datetime.date):
+            return valor
+        if isinstance(valor, str):
+            fecha = self._modulos_leer_fecha(valor)
+            if fecha is not None:
+                return fecha
+        raise ErrorEs("«%s» no es una fecha (se escribe así: 25/12/2026)." % self.texto(valor))
+
+    def dia_de_la_semana(self, fecha: Any) -> str:
+        """El día de la semana de una fecha, en español: «lunes», «martes»..."""
+        return self._MODULOS_DIAS[self.como_fecha(fecha).weekday()]
+
+    def nombre_del_mes(self, valor: Any) -> str:
+        """El nombre del mes en español: de un número (3 → «marzo») o de una fecha."""
+        if isinstance(valor, str) and _RE_ENTERO.match(valor.strip()):
+            valor = int(valor)
+        if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+            if valor == int(valor) and 1 <= valor <= 12:
+                return self._MODULOS_MESES[int(valor) - 1]
+            raise ErrorEs("Los meses van del 1 al 12, y %s no es uno de ellos." % self.texto(valor))
+        return self._MODULOS_MESES[self.como_fecha(valor).month - 1]
+
+    def fecha_en_letra(self, fecha: Any, completa: bool = False) -> str:
+        """«19 de diciembre de 2026»; con ``completa``, delante el día de la semana («sábado, 19 de...»)."""
+        dia = self.como_fecha(fecha)
+        texto = "%d de %s de %d" % (dia.day, self._MODULOS_MESES[dia.month - 1], dia.year)
+        if completa:
+            texto = "%s, %s" % (self._MODULOS_DIAS[dia.weekday()], texto)
+        return texto
+
+    def fecha_mas_meses(self, fecha: Any, meses: Any) -> Any:
+        """La misma fecha unos meses después (antes, si son negativos); si ese día no existe, el último del mes."""
+        import calendar
+
+        dia = self.como_fecha(fecha)
+        total = dia.year * 12 + dia.month - 1 + self._entero(meses)
+        ano, mes = divmod(total, 12)
+        if not 1 <= ano <= 9999:
+            raise ErrorEs("Esa fecha se sale del calendario (los años van del 1 al 9999).")
+        return dia.replace(year=ano, month=mes + 1, day=min(dia.day, calendar.monthrange(ano, mes + 1)[1]))
+
+    def anos_cumplidos(self, fecha: Any, hoy: Any = None) -> int:
+        """Años enteros desde una fecha hasta hoy: la edad, si es el día en que se nació."""
+        import datetime
+
+        desde = self.como_fecha(fecha)
+        hasta = datetime.date.today() if hoy is None else self.como_fecha(hoy)
+        anos = hasta.year - desde.year
+        if (hasta.month, hasta.day) < (desde.month, desde.day):
+            anos -= 1
+        return anos
+
+    # --- área: clases ---
+    def clases_por_objeto(self, valor: Any) -> Any:
+        """Un dato de una clase que cada objeto recibe como copia propia.
+
+        «sus trucos valen lista vacía»: cada perro tiene su propia lista (en
+        Python tal cual, todos los perros compartirían la misma).
+        """
+        import copy
+
+        class PorObjeto:
+            nombre = ""
+
+            def __set_name__(self, clase: Any, nombre: str) -> None:
+                self.nombre = nombre
+
+            def __get__(self, objeto: Any, clase: Any = None) -> Any:
+                if objeto is None:
+                    return valor
+                propio = copy.deepcopy(valor)
+                if self.nombre:
+                    try:
+                        vars(objeto)[self.nombre] = propio  # la próxima vez ya es suyo
+                    except TypeError:
+                        pass
+                return propio
+
+        return PorObjeto()
+
+    def clases_texto(self, metodo: Callable[..., Any]) -> Callable[..., str]:
+        """Para «al mostrarlo»: lo que devuelva el método se enseña como texto.
+
+        Si devuelve un número, se ve el número (Python tal cual daría un
+        error). Si en vez de devolver algo lo muestra («al mostrarlo: muestra
+        su nombre»), se ve eso. Si no, la clase con sus datos.
+        """
+        import functools
+
+        ayudas = self
+
+        @functools.wraps(metodo)
+        def como_texto(objeto: Any) -> str:
+            antes = ayudas._salida
+            mostrado: List[str] = []
+            ayudas._salida = mostrado.append
+            try:
+                valor = metodo(objeto)
+            finally:
+                ayudas._salida = antes
+            if isinstance(valor, str):
+                return valor
+            if valor is None and mostrado:
+                return "".join(mostrado).rstrip("\n")
+            if valor is None:
+                datos = getattr(objeto, "__dict__", {})
+                return "%s(%s)" % (
+                    type(objeto).__name__,
+                    ", ".join("%s=%s" % (k, ayudas.texto(v, True)) for k, v in datos.items() if not k.startswith("_")),
+                )
+            return ayudas.texto(valor)
+
+        return como_texto
+
+    # --- área: tortuga ---
+    def tortuga_color(self, valor: Any) -> Any:
+        """Un color guardado en una variable, como lo entiende la ventana de dibujo.
+
+        «azul claro» → ``lightblue``; un nombre que ya entiende se queda igual;
+        tres números de 0 a 255 se pasan a la escala de 0 a 1.
+        """
+        if isinstance(valor, str):
+            from .diccionario.tortuga import nombre_color
+
+            return nombre_color(valor) or valor.strip()
+        if (
+            isinstance(valor, (tuple, list))
+            and len(valor) == 3
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in valor)
+        ):
+            if any(c > 1 for c in valor):
+                return tuple(round(max(0.0, min(1.0, c / 255)), 4) for c in valor)
+            return tuple(valor)
+        return valor
+
+    def tortuga_relleno(self, tortuga: Any, color: Any = None) -> Any:
+        """Para ``with``: lo que se dibuja dentro sale relleno (del color que se diga)."""
+        import contextlib
+
+        @contextlib.contextmanager
+        def relleno() -> Any:
+            if color is not None:
+                tortuga.fillcolor(self.tortuga_color(color))
+            tortuga.begin_fill()
+            try:
+                yield
+            finally:
+                tortuga.end_fill()
+
+        return relleno()
+
+
+def crear_espacio(
+    salida: Optional[Callable[[str], Any]] = None,
+    leer: Optional[Callable[[str], str]] = None,
+) -> Dict[str, Any]:
+    """Espacio de variables nuevo para ejecutar código traducido."""
+    ayudas = Ayudas(salida, leer)
+    return {
+        "__name__": "__main__",
+        "__builtins__": builtins,
+        "_es": ayudas,
+        "print": ayudas.imprimir,
+        "input": ayudas.pedir_texto,
+    }

@@ -1,0 +1,644 @@
+"""Programa: traduce un texto de varias líneas (con bloques) a Python.
+
+Los bloques (``si``, ``mientras``, ``para cada``, ``función``...) se pueden
+escribir de tres maneras, y mezclarlas:
+
+- **Con sangría**, como en Python: lo de dentro va más a la derecha.
+- **Con «fin»**: lo de dentro va a la misma altura y el bloque se cierra
+  con ``fin``.
+- **En una línea**: ``si x mayor que 5 entonces muestra x``.
+
+Las líneas que ya son Python se dejan tal cual, así se pueden mezclar.
+"""
+
+from __future__ import annotations
+
+import ast
+import builtins
+import re
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+from ..normalizar import normalizar
+from .diccionario import Diccionario, cargar
+from .errores import ErrorEspanol, sugerir
+from .lexico import PALABRA, ErrorLexico, tokenizar
+from .parser import Analisis, Parser, Sentencia
+from .simbolos import Simbolos
+
+__all__ = ["Traduccion", "Traductor", "es_comentario"]
+
+#: Sangría de cada nivel en el código Python que sale.
+SANGRIA = "    "
+
+_RE_COMENTARIO = re.compile(r"^(?:#|//|--|nota\s*:|comentario\s*:|ojo\s*:)", re.IGNORECASE)
+_RE_CONTINUACION_PY = re.compile(r"^(else|elif\b.*|except\b.*|finally)\s*:\s*$")
+_CABECERAS_PY = {
+    "if": "si",
+    "for": "para",
+    "while": "mientras",
+    "def": "funcion",
+    "async": "funcion",
+    "class": "clase",
+    "try": "intenta",
+    "with": "con",
+    "match": "con",
+}
+
+
+def es_comentario(linea: str) -> bool:
+    """True si la línea es un comentario («nota: ...», «# ...»)."""
+    return bool(_RE_COMENTARIO.match(linea.strip()))
+
+
+def _medir_sangria(linea: str) -> int:
+    ancho = 0
+    for c in linea:
+        if c == " ":
+            ancho += 1
+        elif c == "\t":
+            ancho += 4 - ancho % 4
+        else:
+            break
+    return ancho
+
+
+@dataclass
+class Traduccion:
+    """El resultado de traducir un programa.
+
+    :param codigo: el código Python.
+    :param origen: línea de Python (desde 1) → línea en español (desde 1).
+    :param lineas: las líneas en español, tal como se escribieron.
+    :param abiertos: bloques que se quedaron sin cerrar al final.
+    :param pendiente: True si el último bloque abierto no tiene nada dentro
+        todavía (la consola tiene que pedir más líneas).
+    """
+
+    codigo: str
+    origen: Dict[int, int] = field(default_factory=dict)
+    lineas: List[str] = field(default_factory=list)
+    abiertos: int = 0
+    pendiente: bool = False
+    avisos: List[str] = field(default_factory=list)
+
+    def linea_espanol(self, linea_python: int) -> int:
+        return self.origen.get(linea_python, 0)
+
+
+@dataclass
+class _LineaPy:
+    codigo: str
+    nivel: int
+    origen: int
+
+
+class _Bloque:
+    """Un bloque abierto mientras se traduce."""
+
+    def __init__(
+        self,
+        tipo: str,
+        nivel: int,
+        sangria: int,
+        sim: Simbolos,
+        linea: int,
+        ambito: str = "",
+        nombre: str = "",
+    ) -> None:
+        self.tipo = tipo
+        self.nivel = nivel
+        self.sangria = sangria
+        self.sim = sim
+        self.linea = linea
+        self.ambito = ambito
+        self.nombre = nombre
+        #: True si lo de dentro va con sangría; False si se cierra con «fin».
+        self.por_sangria: Optional[bool] = None
+        self.cuerpo = 0
+        self.inicio_cuerpo = 0
+        self.globales: List[str] = []
+        self.locales: Set[str] = set()
+        #: Variable del bucle (si el bloque es un bucle con una sola variable).
+        self.bucle = ""
+
+
+class Traductor:
+    """Traduce programas en español telegráfico a Python.
+
+    :param ns: el espacio de variables donde se va a ejecutar (para saber
+        qué variables, funciones y clases existen ya).
+    """
+
+    def __init__(self, ns: Optional[Dict[str, Any]] = None, dic: Optional[Diccionario] = None) -> None:
+        self.dic = dic or cargar()
+        self.ns = ns if ns is not None else {}
+
+    # ------------------------------------------------------------------
+    def traducir(self, texto: str) -> Traduccion:
+        """Traduce ``texto`` (una o varias líneas). Lanza :class:`ErrorEspanol`."""
+        estado = _Estado(self, texto)
+        return estado.traducir()
+
+    def traducir_linea(self, linea: str, sim: Optional[Simbolos] = None) -> Analisis:
+        """Las órdenes de una sola línea (sin bloques de varias líneas)."""
+        estado = _Estado(self, linea)
+        return estado.analizar(linea, 1, sim or Simbolos(self.ns), frozenset())
+
+
+class _Estado:
+    """El estado de una traducción en curso."""
+
+    def __init__(self, traductor: Traductor, texto: str) -> None:
+        self.tr = traductor
+        self.dic = traductor.dic
+        self.lineas = texto.splitlines() or [""]
+        self.sim_modulo = Simbolos(traductor.ns)
+        self.pila: List[_Bloque] = []
+        self.salida: List[_LineaPy] = []
+        self.importa: Set[str] = set()
+        self.avisos: List[str] = []
+        #: El último bloque cerrado, por si sigue un «si no» o un «si falla».
+        self.cerrado: Optional[_Bloque] = None
+        #: Bloques que ha cerrado la sangría y a los que aún puede seguir su
+        #: «fin» (se acepta aunque no haga falta).
+        self.sin_fin = 0
+
+    # ------------------------------------------------------------------
+    # Bucle principal
+    # ------------------------------------------------------------------
+    def traducir(self) -> Traduccion:
+        utiles = [x for x in self.lineas if x.strip() and not es_comentario(x.strip())]
+        for numero, linea in enumerate(self.lineas, 1):
+            contenido = linea.strip()
+            if not contenido or es_comentario(contenido):
+                continue
+            try:
+                self._linea(numero, linea)
+            except ErrorEspanol as error:
+                if len(utiles) > 1:
+                    # En una sola línea no hace falta decir cuál ni repetirla.
+                    raise error.con_linea(numero, linea) from None
+                raise
+        pendiente = bool(self.pila) and self.pila[-1].cuerpo == 0
+        abiertos = len(self.pila)
+        while self.pila:
+            self._cerrar(self.pila.pop())
+        return self._resultado(abiertos, pendiente)
+
+    def _linea(self, numero: int, linea: str) -> None:
+        sangria = _medir_sangria(linea)
+        contenido = linea.strip()
+        cerrado_ahora = self._cerrar_por_sangria(sangria)
+        if cerrado_ahora is not None:
+            self.cerrado = cerrado_ahora
+        candidatos = self._candidatos(sangria)
+        continuables = frozenset(b.tipo for b in candidatos)
+        sim = self.pila[-1].sim if self.pila else self.sim_modulo
+        analisis = self.analizar(contenido, numero, sim, continuables)
+        for sentencia in analisis.lista:
+            self._poner(sentencia, numero, sangria, cerrado_ahora is not None)
+            cerrado_ahora = None
+
+    # ------------------------------------------------------------------
+    # Bloques
+    # ------------------------------------------------------------------
+    def _nivel(self) -> int:
+        return self.pila[-1].nivel + 1 if self.pila else 0
+
+    def _cerrar_por_sangria(self, sangria: int) -> Optional[_Bloque]:
+        cerrado: Optional[_Bloque] = None
+        while self.pila:
+            bloque = self.pila[-1]
+            if bloque.por_sangria is None:
+                bloque.por_sangria = sangria > bloque.sangria
+                if not bloque.por_sangria and sangria < bloque.sangria:
+                    cerrado = self._cerrar(self.pila.pop())
+                    self.sin_fin += 1
+                    continue
+                break
+            if (bloque.por_sangria and sangria <= bloque.sangria) or (
+                not bloque.por_sangria and sangria < bloque.sangria
+            ):
+                cerrado = self._cerrar(self.pila.pop())
+                self.sin_fin += 1
+                continue
+            break
+        return cerrado
+
+    def _candidatos(self, sangria: int) -> List[_Bloque]:
+        """Bloques a los que podría seguir una continuación en esta línea."""
+        candidatos: List[_Bloque] = []
+        for bloque in reversed(self.pila):
+            if bloque.por_sangria:
+                break
+            if bloque.sangria <= sangria:
+                candidatos.append(bloque)
+        if self.cerrado is not None and self.cerrado.sangria == sangria:
+            candidatos.append(self.cerrado)
+        return candidatos
+
+    def _cerrar(self, bloque: _Bloque) -> _Bloque:
+        if bloque.bucle and bloque.sim.bucles and bloque.sim.bucles[-1] == bloque.bucle:
+            bloque.sim.bucles.pop()
+        if bloque.cuerpo == 0:
+            self.salida.append(_LineaPy("pass", bloque.nivel + 1, bloque.linea))
+        if bloque.globales:
+            linea = _LineaPy("global " + ", ".join(bloque.globales), bloque.nivel + 1, bloque.linea)
+            self.salida.insert(bloque.inicio_cuerpo, linea)
+        return bloque
+
+    def _emitir(self, codigo: str, origen: int) -> None:
+        nivel = self._nivel()
+        for i, trozo in enumerate(codigo.split("\n")):
+            extra = len(trozo) - len(trozo.lstrip(" "))
+            self.salida.append(_LineaPy(trozo.strip(), nivel + extra // len(SANGRIA), origen))
+        if self.pila:
+            self.pila[-1].cuerpo += 1
+
+    def _funcion_actual(self) -> Optional[_Bloque]:
+        for bloque in reversed(self.pila):
+            if bloque.ambito == "funcion":
+                return bloque
+            if bloque.ambito == "clase":
+                return None
+        return None
+
+    def _del_modulo(self, nombre: str) -> bool:
+        if nombre in self.sim_modulo.del_modulo.values():
+            return True
+        valor = self.tr.ns.get(nombre, None)
+        if nombre in self.tr.ns and not nombre.startswith("_"):
+            return not callable(valor) and not hasattr(valor, "__file__")
+        return False
+
+    def _anotar_asignaciones(self, sentencia: Sentencia) -> None:
+        funcion = self._funcion_actual()
+        if funcion is None or sentencia.clase not in ("sentencia", "expresion"):
+            return
+        for nombre in sentencia.asigna:
+            if not nombre.isidentifier() or nombre in funcion.locales or nombre in funcion.globales:
+                continue
+            if self._del_modulo(nombre):
+                funcion.globales.append(nombre)
+            else:
+                funcion.locales.add(nombre)
+
+    def _definir(self, sim: Simbolos, nombres: Iterable[Tuple[str, Optional[str]]]) -> None:
+        for nombre, tipo in nombres:
+            sim.definir(nombre, tipo)
+
+    def _poner(self, s: Sentencia, numero: int, sangria: int, cerrado_ahora: bool) -> None:
+        self.importa |= set(s.importa)
+        self.avisos.extend(a for a in s.avisos if a not in self.avisos)
+        if s.clase == "cierre":
+            if cerrado_ahora or (self.sin_fin and (not self.pila or self.pila[-1].por_sangria)):
+                # La sangría ya había cerrado ese bloque: el «fin» sobra, pero no molesta.
+                self.sin_fin = max(0, self.sin_fin - 1)
+                return
+            if not self.pila:
+                raise ErrorEspanol("Sobra este «fin»: no hay ningún bloque abierto.")
+            self.cerrado = None
+            self._cerrar(self.pila.pop())
+            return
+        self.sin_fin = 0
+        if s.clase == "continuacion":
+            self._continuacion(s, numero, sangria)
+            return
+        if s.clase == "bloque":
+            self._bloque(s, numero, sangria)
+            return
+        codigo = s.codigo
+        if s.clase == "expresion":
+            codigo = "_es.ver(%s)" % codigo
+        sim = self.pila[-1].sim if self.pila else self.sim_modulo
+        self._anotar_asignaciones(s)
+        self._emitir(codigo, numero)
+        self._definir(sim, s.define)
+        self.cerrado = None
+
+    def _bloque(self, s: Sentencia, numero: int, sangria: int) -> None:
+        fuera = self.pila[-1].sim if self.pila else self.sim_modulo
+        self._emitir(s.codigo, numero)
+        self._definir(fuera, s.define)
+        if s.ambito:
+            dentro = fuera.entrar(s.ambito, s.nombre if s.ambito == "clase" else None)
+            if s.ambito == "funcion" and fuera.ambito == "clase" and s.nombre:
+                fuera.metodos[normalizar(s.nombre)] = s.nombre
+        else:
+            dentro = fuera
+        self._definir(dentro, s.define_dentro)
+        bloque = _Bloque(s.bloque, self._nivel(), sangria, dentro, numero, s.ambito, s.nombre)
+        bloque.inicio_cuerpo = len(self.salida)
+        bloque.locales.update(n for n, _ in s.define_dentro)
+        if s.bucle:
+            bloque.bucle = s.bucle
+            dentro.bucles.append(s.bucle)
+        self.pila.append(bloque)
+        for linea in s.lineas_dentro:
+            self._emitir(linea, numero)
+        if s.cuerpo:
+            for interior in s.cuerpo:
+                self._poner(interior, numero, sangria + 1, False)
+            while self.pila and self.pila[-1] is not bloque:
+                self._cerrar(self.pila.pop())
+            if self.pila:
+                self._cerrar(self.pila.pop())
+            self.cerrado = bloque
+        else:
+            self.cerrado = None
+
+    def _continuacion(self, s: Sentencia, numero: int, sangria: int) -> None:
+        objetivo: Optional[_Bloque] = None
+        for bloque in self._candidatos(sangria):
+            if bloque.tipo in s.continua:
+                objetivo = bloque
+                break
+        if objetivo is None:
+            raise ErrorEspanol(self._sin_bloque(s))
+        if objetivo in self.pila:
+            while self.pila and self.pila[-1] is not objetivo:
+                self._cerrar(self.pila.pop())
+            self._cerrar(self.pila.pop())
+        fuera = self.pila[-1].sim if self.pila else self.sim_modulo
+        nivel = objetivo.nivel
+        self.salida.append(_LineaPy(s.codigo, nivel, numero))
+        if self.pila:
+            self.pila[-1].cuerpo += 1
+        self._definir(fuera, s.define)
+        dentro = objetivo.sim
+        self._definir(dentro, s.define_dentro)
+        bloque = _Bloque(s.bloque, nivel, objetivo.sangria, dentro, numero, objetivo.ambito, objetivo.nombre)
+        bloque.inicio_cuerpo = len(self.salida)
+        self.pila.append(bloque)
+        if s.cuerpo:
+            for interior in s.cuerpo:
+                self._poner(interior, numero, sangria + 1, False)
+            while self.pila and self.pila[-1] is not bloque:
+                self._cerrar(self.pila.pop())
+            if self.pila:
+                self._cerrar(self.pila.pop())
+            self.cerrado = bloque
+        else:
+            self.cerrado = None
+
+    def _sin_bloque(self, s: Sentencia) -> str:
+        nombres = {
+            "si": "«si»",
+            "osi": "«si»",
+            "intenta": "«intenta»",
+            "sifalla": "«intenta»",
+            "sinofalla": "«intenta»",
+            "para": "un bucle",
+            "mientras": "un bucle",
+        }
+        antes = sorted({nombres.get(t, "«%s»" % t) for t in s.continua})
+        return "Esto tiene que ir justo después de %s." % " o ".join(antes)
+
+    # ------------------------------------------------------------------
+    # Una línea
+    # ------------------------------------------------------------------
+    def analizar(self, contenido: str, numero: int, sim: Simbolos, continuables: frozenset) -> Analisis:
+        """Las órdenes de una línea: en español o, si ya lo es, en Python."""
+        python = _Python(self, contenido, sim, continuables)
+        if python.valido and python.preferido:
+            return python.analisis()
+        try:
+            tokens = tokenizar(contenido)
+        except ErrorLexico as error:
+            if python.valido:
+                return python.analisis()
+            raise ErrorEspanol(str(error)) from None
+        if not tokens:
+            return Analisis([])
+        try:
+            parser = Parser(self.dic, sim, contenido, tokens, continuables)
+            analisis = parser.sentencias(0, len(tokens))
+        except ErrorEspanol:
+            if python.valido:
+                return python.analisis()
+            raise
+        if analisis is not None and analisis.penalizacion == 0:
+            return analisis
+        self._continuacion_suelta(contenido, tokens, sim, continuables, analisis)
+        if python.valido:
+            return python.analisis()
+        if analisis is not None and analisis.lista:
+            return analisis
+        raise self._no_entiendo(contenido, tokens, sim)
+
+    def _continuacion_suelta(
+        self,
+        contenido: str,
+        tokens: Sequence[Any],
+        sim: Simbolos,
+        continuables: frozenset,
+        analisis: Optional[Analisis],
+    ) -> None:
+        """Avisa de un «si no» o un «si falla» que no va detrás de su bloque."""
+        todas = frozenset(t for e in self.dic.entradas if e.clase == "continuacion" for t in e.continua)
+        if continuables >= todas:
+            return
+        try:
+            prueba = Parser(self.dic, sim, contenido, tokens, todas).sentencias(0, len(tokens))
+        except ErrorEspanol:
+            return
+        if prueba is None or not prueba.lista or prueba.lista[0].clase != "continuacion":
+            return
+        if analisis is None or prueba.penalizacion < analisis.penalizacion:
+            raise ErrorEspanol(self._sin_bloque(prueba.lista[0]))
+
+    def _no_entiendo(self, contenido: str, tokens: Sequence[Any], sim: Simbolos) -> ErrorEspanol:
+        primera = next((t for t in tokens if t.tipo == PALABRA), None)
+        sugerencias: List[str] = []
+        pista = ""
+        if primera is not None:
+            if primera.clave in self.dic.claves_continuacion and primera.clave not in self.dic.claves_sentencia:
+                return ErrorEspanol("«%s» tiene que ir después de un bloque que lo admita." % primera.original)
+            opciones = sorted(self.dic.claves_sentencia | set(sim.nombres_variables()))
+            sugerencias = sugerir(primera.clave, opciones)
+        if not sugerencias:
+            pista = "Prueba a empezar con una orden: muestra, guarda, si, repite, para cada, función..."
+        return ErrorEspanol("No entiendo esta frase.", sugerencias=sugerencias, pista=pista)
+
+    # ------------------------------------------------------------------
+    def _resultado(self, abiertos: int, pendiente: bool) -> Traduccion:
+        lineas_py: List[str] = []
+        origen: Dict[int, int] = {}
+        for modulo in sorted(self.importa):
+            lineas_py.append("import %s" % modulo)
+            origen[len(lineas_py)] = 0
+        for linea in self.salida:
+            lineas_py.append(SANGRIA * linea.nivel + linea.codigo)
+            origen[len(lineas_py)] = linea.origen
+        return Traduccion(
+            codigo="\n".join(lineas_py) + ("\n" if lineas_py else ""),
+            origen=origen,
+            lineas=list(self.lineas),
+            abiertos=abiertos,
+            pendiente=pendiente,
+            avisos=list(self.avisos),
+        )
+
+
+class _Python:
+    """Una línea que ya está escrita en Python."""
+
+    def __init__(self, estado: _Estado, contenido: str, sim: Simbolos, continuables: frozenset) -> None:
+        self.estado = estado
+        self.contenido = contenido
+        self.sim = sim
+        self.continuables = continuables
+        self.clase = ""
+        self.arbol: Optional[ast.AST] = None
+        self._analizar()
+
+    @property
+    def valido(self) -> bool:
+        return bool(self.clase)
+
+    def _analizar(self) -> None:
+        texto = self.contenido
+        if _RE_CONTINUACION_PY.match(texto):
+            palabra = texto.split()[0].rstrip(":")
+            prueba = {
+                "else": "if True:\n    pass\n%s\n    pass\n",
+                "elif": "if True:\n    pass\n%s\n    pass\n",
+                "except": "try:\n    pass\n%s\n    pass\n",
+                "finally": "try:\n    pass\n%s\n    pass\n",
+            }[palabra]
+            try:
+                ast.parse(prueba % texto)
+            except SyntaxError:
+                return
+            self.clase = "continuacion"
+            return
+        try:
+            self.arbol = ast.parse(texto)
+            self.clase = "sentencia"
+            return
+        except SyntaxError:
+            pass
+        if texto.rstrip().endswith(":"):
+            try:
+                self.arbol = ast.parse(texto + "\n    pass\n")
+            except SyntaxError:
+                return
+            self.clase = "bloque"
+
+    @property
+    def preferido(self) -> bool:
+        """True si la línea es claramente Python (y no una frase en español)."""
+        if self.clase == "continuacion":
+            return True
+        if self.arbol is None:
+            return False
+        asignados: Set[str] = set()
+        for nodo in ast.walk(self.arbol):
+            if isinstance(nodo, ast.Name) and isinstance(nodo.ctx, (ast.Store, ast.Del)):
+                asignados.add(nodo.id)
+        dic = self.estado.dic
+        palabras_es = dic.palabras | dic.claves_sentencia | dic.claves_continuacion
+        for nodo in ast.walk(self.arbol):
+            if isinstance(nodo, ast.Name) and isinstance(nodo.ctx, ast.Load):
+                nombre = nodo.id
+                if nombre in asignados or hasattr(builtins, nombre) or self.sim.buscar(nombre) is not None:
+                    continue
+                if normalizar(nombre) in palabras_es:
+                    return False
+        return True
+
+    def analisis(self) -> Analisis:
+        texto = self.contenido
+        if self.clase == "continuacion":
+            return Analisis([self._continuacion(texto)])
+        assert self.arbol is not None
+        cuerpo = getattr(self.arbol, "body", [])
+        primero = cuerpo[0] if cuerpo else None
+        if self.clase == "bloque":
+            return Analisis([self._bloque(texto, primero)])
+        if len(cuerpo) == 1 and isinstance(primero, ast.Expr):
+            valor = primero.value
+            if isinstance(valor, ast.Call) and isinstance(valor.func, ast.Name) and valor.func.id == "print":
+                return Analisis([Sentencia(texto, clase="sentencia", define=[], asigna=[])])
+            if isinstance(valor, ast.Name):
+                encontrado = self.sim.buscar(valor.id)
+                if encontrado is not None and encontrado[1] == "func":
+                    texto = texto.rstrip() + "()"  # «saludar» a secas llama a la función
+            return Analisis([Sentencia(texto, clase="expresion", define=[], asigna=[])])
+        define, asigna = _nombres_asignados(self.arbol)
+        return Analisis([Sentencia(texto, clase="sentencia", define=define, asigna=asigna)])
+
+    def _continuacion(self, texto: str) -> Sentencia:
+        palabra = texto.split()[0].rstrip(":")
+        if palabra == "elif":
+            return Sentencia(texto, clase="continuacion", bloque="osi", continua=("si", "osi"))
+        if palabra == "except":
+            define: List[Tuple[str, Optional[str]]] = []
+            m = re.search(r"\bas\s+([A-Za-z_]\w*)\s*:\s*$", texto)
+            if m:
+                define.append((m.group(1), "objeto"))
+            return Sentencia(
+                texto, clase="continuacion", bloque="sifalla", continua=("intenta", "sifalla"), define_dentro=define
+            )
+        if palabra == "finally":
+            return Sentencia(
+                texto, clase="continuacion", bloque="final", continua=("intenta", "sifalla", "sinofalla")
+            )
+        # else: depende de a qué siga
+        if "sifalla" in self.continuables:
+            return Sentencia(texto, clase="continuacion", bloque="sinofalla", continua=("sifalla",))
+        return Sentencia(texto, clase="continuacion", bloque="sino", continua=("si", "osi", "para", "mientras"))
+
+    def _bloque(self, texto: str, nodo: Optional[ast.AST]) -> Sentencia:
+        palabra = texto.split()[0].rstrip(":") if texto.split() else ""
+        tipo = _CABECERAS_PY.get(palabra, "python")
+        s = Sentencia(texto, clase="bloque", bloque=tipo)
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            s.ambito = "funcion"
+            s.nombre = nodo.name
+            s.define = [(nodo.name, "func")]
+            argumentos = nodo.args
+            nombres = [a.arg for a in getattr(argumentos, "posonlyargs", [])] + [a.arg for a in argumentos.args]
+            nombres += [a.arg for a in argumentos.kwonlyargs]
+            if argumentos.vararg:
+                nombres.append(argumentos.vararg.arg)
+            if argumentos.kwarg:
+                nombres.append(argumentos.kwarg.arg)
+            s.define_dentro = [(n, None) for n in nombres if n != "self"]
+        elif isinstance(nodo, ast.ClassDef):
+            s.ambito = "clase"
+            s.nombre = nodo.name
+            s.define = [(nodo.name, "clase")]
+        elif isinstance(nodo, (ast.For, ast.AsyncFor)):
+            nombres = [n.id for n in ast.walk(nodo.target) if isinstance(n, ast.Name)]
+            s.define_dentro = [(n, None) for n in nombres]
+        elif isinstance(nodo, (ast.With, ast.AsyncWith)):
+            nombres = []
+            for item in nodo.items:
+                if item.optional_vars is not None:
+                    nombres.extend(n.id for n in ast.walk(item.optional_vars) if isinstance(n, ast.Name))
+            s.define_dentro = [(n, None) for n in nombres]
+        return s
+
+
+def _nombres_asignados(arbol: ast.AST) -> Tuple[List[Tuple[str, Optional[str]]], List[str]]:
+    define: List[Tuple[str, Optional[str]]] = []
+    asigna: List[str] = []
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Name) and isinstance(nodo.ctx, ast.Store):
+            if nodo.id not in asigna:
+                asigna.append(nodo.id)
+                define.append((nodo.id, None))
+        elif isinstance(nodo, (ast.Import, ast.ImportFrom)):
+            for alias in nodo.names:
+                nombre = (alias.asname or alias.name).split(".")[0]
+                if nombre != "*":
+                    define.append((nombre, "modulo" if isinstance(nodo, ast.Import) else None))
+        elif isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            define.append((nodo.name, "func"))
+        elif isinstance(nodo, ast.ClassDef):
+            define.append((nodo.name, "clase"))
+        elif isinstance(nodo, ast.Global):
+            asigna.extend(nodo.names)
+    return define, asigna

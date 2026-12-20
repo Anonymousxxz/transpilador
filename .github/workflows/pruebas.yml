@@ -1,0 +1,32 @@
+name: Pruebas
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pruebas:
+    name: Python ${{ matrix.python }} en ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, python: "3.8" }
+          - { os: ubuntu-latest, python: "3.10" }
+          - { os: ubuntu-latest, python: "3.12" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: macos-latest, python: "3.12" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Instalar pytest
+        run: python -m pip install pytest
+      - name: Pruebas
+        run: python -m pytest -q
+      - name: La lista de frases está al día
+        run: python scripts/generar_diccionarios.py --comprobar
+      - name: El lanzador funciona sin instalar
+        run: ./transpilador -c "dónde estoy"
