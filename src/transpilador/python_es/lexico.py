@@ -124,6 +124,10 @@ def tokenizar(texto: str) -> List[Token]:
             continue
         if c == "#":
             break
+        if c in "fF" and not pegado and i + 1 < n and texto[i + 1] in "'\"":
+            # «f'hola {nombre}'»: la f de Python sobra; las llaves ya se entienden solas.
+            i += 1
+            continue
         if c in _COMILLAS:
             cierre = _COMILLAS[c]
             j = texto.find(cierre, i + 1)

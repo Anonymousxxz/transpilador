@@ -52,18 +52,18 @@ def _codigo(texto: str) -> str:
 _CON_TILDE = """
     además agrégale ahí algún allá allí alfabéticamente alfanumérica
     alfanuméricas alfanumérico alfanuméricos ángulo antepenúltima antepenúltimo
-    aquí armónica armónico asegúrate así atrás añade añádele añádeme añadir
+    aquí armónica armónico asegúrate así asíncrona asíncrono atrás añade añádele añádeme añadir
     bolígrafo bórrale cámara cámbiale capicúa capicúas carácter círculo código
     colócate común constrúyete conviértete cronómetro cuántas cuántos cúbica
     cuadrícula cuéntame decágono décima décimo déjalo demás desplázate después
-    detrás día días dígito dígitos dirígete disfrázate dodecágono elimínale
+    decórala decóralo detrás día días dígito dígitos dirígete disfrázate dodecágono elimínale
     eneágono enseña enséñame enseñar equilátero escóndete España español están
-    estén estadístico estándar geométrica geométrico guárdalo heptágono hexágono
+    estén estadístico estándar estática estático geométrica geométrico guárdalo heptágono hexágono
     índice iníciate lánzalo lápiz librería línea líneas llámala llámalo
     llamándola llamándolo mándale más máxima máximo mayúscula mayúsculas método
     mínimo minúscula minúsculas módulo muéstrame muéstrate muévete múltiplo nació
     ningún nonágono número números octágono octógono ocúltate oriéntate palíndroma
-    palíndromo palíndromos parámetros pasándole pentágono penúltima penúltimo
+    palíndromo palíndromos parámetros pasándole patrón pentágono penúltima penúltimo
     pequeño pídele píxel píxeles polígono posiciónate pregúntale propágalo
     quédate quítale quitándole radián raíz rapidísimo rápido rápida recorrió
     rectángulo relánzalo rellénala rellénalo renglón réstale restándole revés

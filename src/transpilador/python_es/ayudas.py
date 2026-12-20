@@ -9,6 +9,7 @@ pedir un dato y quedarse con un número si se escribe un número...
 from __future__ import annotations
 
 import builtins
+import enum
 import math
 import re
 import sys
@@ -105,6 +106,8 @@ class Ayudas:
             return "nada"
         if isinstance(valor, float):
             return _decimal(valor)
+        if isinstance(valor, enum.Enum):
+            return valor.name  # una opción de una enumeración se enseña por su nombre
         if isinstance(valor, str):
             return repr(valor) if dentro else valor
         if isinstance(valor, range):

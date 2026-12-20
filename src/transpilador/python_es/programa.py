@@ -45,6 +45,8 @@ SANGRIA = "    "
 
 _RE_COMENTARIO = re.compile(r"^(?:#|//|--|nota\s*:|comentario\s*:|ojo\s*:)", re.IGNORECASE)
 _RE_CONTINUACION_PY = re.compile(r"^(else|elif\b.*|except\b.*|finally)\s*:\s*$")
+#: Lo que puede llevar un decorador delante: una función, una clase u otro decorador.
+_RE_DECORABLE = re.compile(r"^(@|def\b|async\s+def\b|class\b)")
 _CABECERAS_PY = {
     "if": "si",
     "for": "para",
@@ -207,6 +209,9 @@ class _Estado:
         #: Bloques que ha cerrado la sangría y a los que aún puede seguir su
         #: «fin» (se acepta aunque no haga falta).
         self.sin_fin = 0
+        #: True si lo último que se ha puesto es un decorador: tiene que
+        #: venir la función (o la clase) a la que se le pone.
+        self.decorador = False
 
     # ------------------------------------------------------------------
     # Bucle principal
@@ -224,7 +229,7 @@ class _Estado:
                     # En una sola línea no hace falta decir cuál ni repetirla.
                     raise error.con_linea(numero, linea) from None
                 raise
-        pendiente = bool(self.pila) and self.pila[-1].cuerpo == 0
+        pendiente = self.decorador or (bool(self.pila) and self.pila[-1].cuerpo == 0)
         abiertos = len(self.pila)
         while self.pila:
             self._cerrar(self.pila.pop())
@@ -285,6 +290,10 @@ class _Estado:
     def _cerrar(self, bloque: _Bloque) -> _Bloque:
         if bloque.bucle and bloque.sim.bucles and bloque.sim.bucles[-1] == bloque.bucle:
             bloque.sim.bucles.pop()
+        if bloque.tipo == "segun":
+            # La variable de un «según» solo vale dentro: fuera, «caso» ya no significa nada.
+            for nombre in bloque.locales:
+                bloque.sim.olvidar(nombre)
         if bloque.cuerpo == 0:
             self.salida.append(_LineaPy("pass", bloque.nivel + 1, bloque.linea))
         if bloque.globales:
@@ -299,6 +308,18 @@ class _Estado:
             self.salida.append(_LineaPy(trozo.strip(), nivel + extra // len(SANGRIA), origen))
         if self.pila:
             self.pila[-1].cuerpo += 1
+
+    def _de_la_funcion_de_fuera(self, nombres: str) -> None:
+        """«usa la variable de fuera total»: esa variable es de la función que envuelve a esta."""
+        funciones = [b for b in reversed(self.pila) if b.ambito == "funcion"]
+        if len(funciones) < 2:
+            raise ErrorEspanol("Eso solo vale en una función que está dentro de otra función.")
+        for nombre in (x.strip() for x in nombres.split(",")):
+            for bloque in funciones[:2]:
+                # Ni en la de dentro ni en la de fuera es una variable de todo el programa.
+                if nombre in bloque.globales:
+                    bloque.globales.remove(nombre)
+                bloque.locales.add(nombre)
 
     def _funcion_actual(self) -> Optional[_Bloque]:
         for bloque in reversed(self.pila):
@@ -333,6 +354,12 @@ class _Estado:
             sim.definir(nombre, tipo)
 
     def _poner(self, s: Sentencia, numero: int, sangria: int, cerrado_ahora: bool) -> None:
+        es_decorador = s.clase == "sentencia" and s.codigo.startswith("@") and "\n" not in s.codigo
+        if self.decorador and not es_decorador and not _RE_DECORABLE.match(s.codigo):
+            raise ErrorEspanol("Después de un decorador tiene que venir la función (o la clase) a la que se le pone.")
+        self.decorador = es_decorador
+        if s.clase == "sentencia" and s.codigo.startswith("nonlocal "):
+            self._de_la_funcion_de_fuera(s.codigo[len("nonlocal "):])
         self.importa |= set(s.importa)
         self.avisos.extend(a for a in s.avisos if a not in self.avisos)
         if s.clase == "cierre":
@@ -593,6 +620,10 @@ class _Estado:
         primera = next((t for t in tokens if t.tipo == PALABRA), None)
         sugerencias: List[str] = []
         pista = ""
+        claves = tuple(t.clave for t in tokens if t.tipo == PALABRA)
+        for principio, explicacion, viene_al_caso in self.dic.pistas:
+            if claves[:len(principio)] == tuple(principio) and viene_al_caso(sim):
+                return ErrorEspanol(explicacion)
         if primera is not None:
             if primera.clave in self.dic.claves_continuacion and primera.clave not in self.dic.claves_sentencia:
                 return ErrorEspanol("«%s» tiene que ir después de un bloque que lo admita." % primera.original)
@@ -654,6 +685,13 @@ class _Python:
                 return
             self.clase = "continuacion"
             return
+        if texto.startswith("@"):
+            try:
+                ast.parse(texto + "\ndef _f():\n    pass\n")
+            except SyntaxError:
+                return
+            self.clase = "decorador"
+            return
         try:
             self.arbol = ast.parse(texto)
             self.clase = "sentencia"
@@ -670,7 +708,7 @@ class _Python:
     @property
     def preferido(self) -> bool:
         """True si la línea es claramente Python (y no una frase en español)."""
-        if self.clase == "continuacion":
+        if self.clase in ("continuacion", "decorador"):
             return True
         if self.arbol is None:
             return False
@@ -693,6 +731,8 @@ class _Python:
         texto = self.contenido
         if self.clase == "continuacion":
             return Analisis([self._continuacion(texto)])
+        if self.clase == "decorador":
+            return Analisis([Sentencia(texto, clase="sentencia", define=[], asigna=[])])
         assert self.arbol is not None
         cuerpo = getattr(self.arbol, "body", [])
         primero = cuerpo[0] if cuerpo else None

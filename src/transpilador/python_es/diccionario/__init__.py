@@ -109,6 +109,7 @@ AREAS = (
     "ordenador",
     "modulos",
     "clases",
+    "avanzado",
     "tortuga",
 )
 
@@ -172,8 +173,11 @@ class Entrada:
 class Diccionario:
     """Todas las entradas, con índices para buscar rápido por la primera palabra."""
 
-    def __init__(self, entradas: Sequence[Entrada]) -> None:
+    def __init__(self, entradas: Sequence[Entrada], pistas: Sequence[Tuple[Any, ...]] = ()) -> None:
         self.entradas = list(entradas)
+        #: Qué decir cuando una frase empieza por ciertas palabras y no se entiende
+        #: (porque va fuera de sitio): ``(primeras palabras, explicación, viene_al_caso(símbolos))``.
+        self.pistas = list(pistas)
         self.nud: Dict[str, List[Tuple[Entrada, Forma]]] = {}
         self.led: Dict[str, List[Tuple[Entrada, Forma]]] = {}
         self.sentencias: Dict[str, List[Tuple[Entrada, Forma]]] = {}
@@ -268,6 +272,7 @@ def cargar() -> Diccionario:
     if _CARGADO is None:
         importlib.import_module("%s.macros" % __name__)
         entradas: List[Entrada] = []
+        pistas: List[Tuple[Any, ...]] = []
         for area in AREAS:
             modulo = importlib.import_module("%s.%s" % (__name__, area))
             categoria_por_defecto = getattr(modulo, "CATEGORIA", area.capitalize())
@@ -275,5 +280,6 @@ def cargar() -> Diccionario:
                 if not entrada.categoria:
                     entrada.categoria = categoria_por_defecto
                 entradas.append(entrada)
-        _CARGADO = Diccionario(entradas)
+            pistas.extend(getattr(modulo, "PISTAS", ()))
+        _CARGADO = Diccionario(entradas, pistas)
     return _CARGADO

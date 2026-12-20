@@ -141,6 +141,8 @@ Algunos trucos:
 - Varias órdenes en una línea se separan con comas, puntos, «y», «luego»...
 - Si un texto tiene palabras que podrían confundirse con una orden, ponlo
   entre comillas: «muestra "si no"».
+- También puedes contarlo como una historia, en primera persona y con
+  educación: «creo la carpeta fotos y entro en fotos, por favor».
 - Si ya sabes Python, también puedes escribirlo tal cual: se entiende igual.
 
 ### Bloques: decidir y repetir
@@ -193,6 +195,42 @@ transpilador adivina.es
 ```
 
 Si algo falla, te lo explica en español y te dice en qué línea.
+
+### Para ir más lejos
+
+Cuando los programas crecen, también se dice en español lo que usan los
+programadores con años de oficio: elegir entre muchos casos, funciones que
+recuerdan lo que ya han calculado, tareas que trabajan a la vez, patrones
+para buscar en textos...
+
+<!-- avanzado: este programa se comprueba en tests/test_readme.py -->
+```text
+recuerda los resultados
+función fibonacci con n:
+    si n menor que 2 devuelve n
+    devuelve fibonacci de (n menos 1) más fibonacci de (n menos 2)
+
+nota vale fibonacci de 6
+según nota:
+    caso menor que 5:
+        muestra suspenso
+    caso 5 o 6:
+        muestra aprobado
+    caso entre 7 y 8:
+        muestra notable
+    en otro caso:
+        muestra sobresaliente
+```
+<!-- /avanzado -->
+
+Sale «notable», porque el sexto número de Fibonacci es 8. Con «recuerda los
+resultados» la función no repite cuentas: «fibonacci de 300» sale al
+instante.
+
+Del mismo estilo hay decoradores, propiedades («propiedad área»),
+enumeraciones («enumeración Color con rojo, verde y azul»), tareas que esperan
+sin parar el programa («tarea», «espera a», «a la vez») y patrones de texto
+(«las coincidencias del patrón...»).
 
 ### El diccionario
 

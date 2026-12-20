@@ -136,6 +136,10 @@ class Simbolos:
         if self.ambito == "modulo" and tipo not in ("func", "modulo"):
             self.del_modulo[clave] = real
 
+    def olvidar(self, real: str) -> None:
+        """Quita un nombre que solo valía dentro de un bloque (la variable de un «según»)."""
+        self._locales.pop(normalizar(real), None)
+
     def propios(self) -> FrozenSet[str]:
         """Nombres reales de las funciones y clases creadas por el usuario."""
         nombres = {real for real, tipo in self._locales.values() if tipo in ("func", "clase")}

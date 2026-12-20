@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from util import consola_de_prueba
+from util import consola_de_prueba, ejecutar
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -39,6 +39,14 @@ def test_los_ejemplos_del_readme_dan_lo_que_dice(tmp_path, monkeypatch):
         antes = len(salida.getvalue())
         assert consola.procesar(frase) == 0, frase
         assert salida.getvalue()[antes:].splitlines() == esperado, frase
+
+
+def test_el_programa_para_ir_mas_lejos_da_lo_que_dice():
+    bloque = _readme().split("<!-- avanzado")[1].split("<!-- /avanzado -->")[0]
+    programa = bloque.split("```text\n")[1].split("```")[0]
+    assert ejecutar(programa) == "notable\n"
+    assert ejecutar(programa.replace("fibonacci de 6", "fibonacci de 5")) == "aprobado\n"
+    assert len(ejecutar(programa + "muestra fibonacci de 300\n").splitlines()[-1]) > 60
 
 
 def test_las_frases_del_dia_a_dia_funcionan(tmp_path, monkeypatch):

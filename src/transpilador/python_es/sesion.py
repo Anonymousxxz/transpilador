@@ -87,6 +87,9 @@ class SesionPython:
 
     def correr(self, traduccion: Traduccion) -> bool:
         """Ejecuta una traducción ya hecha."""
+        if traduccion.codigo.rstrip().rsplit("\n", 1)[-1].lstrip().startswith("@"):
+            self.escribir("Error: después de un decorador tiene que venir la función (o la clase) a la que se le pone.")
+            return False
         try:
             with sin_avisos():
                 compilado = compile(traduccion.codigo, NOMBRE_ARCHIVO, "exec")
