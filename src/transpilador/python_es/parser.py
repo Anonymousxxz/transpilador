@@ -549,6 +549,13 @@ class Parser:
                     piezas.append((True, nodo_var))
                     p = q
                     continue
+            if t.tipo == PALABRA and t.clave in _POSESIVOS and p + 1 < j and self.t[p + 1].tipo == PALABRA:
+                # «hola mi nombre»: lo guardado en «nombre» (el «mi» no añade nada).
+                suya = self._variable(p + 1, j, llamar=False)
+                if suya is not None and suya[0].nombre_simple and suya[0].codigo == suya[0].nombre_simple:
+                    piezas.append((True, suya[0]))
+                    p = suya[1]
+                    continue
             piezas.append((False, t.original))
             if t.tipo == PALABRA:
                 desconocidas.append(t.original)

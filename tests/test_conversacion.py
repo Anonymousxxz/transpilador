@@ -503,7 +503,7 @@ def test_ordenes_con_el_pronombre_pegado():
     consola.procesar("lista vale [3, 1, 2]")
     assert decir(consola, salida, "ordénala") == "(Entiendo: ordena lista)\nAhora lista vale [1, 2, 3].\n"
     assert decir(consola, salida, "muéstrala") == "(Entiendo: muestra lista)\n[1, 2, 3]\n"
-    assert decir(consola, salida, "añádele 9") == "(Entiendo: anade 9 a lista)\nAhora lista vale [1, 2, 3, 9].\n"
+    assert decir(consola, salida, "añádele 9") == "(Entiendo: añade 9 a lista)\nAhora lista vale [1, 2, 3, 9].\n"
     consola.procesar("total vale 10")
     assert decir(consola, salida, "súmale 3") == "(Entiendo: suma 3 a total)\nAhora total vale 13.\n"
     assert decir(consola, salida, "multiplícalo por 2") == "(Entiendo: multiplica total por 2)\nAhora total vale 26.\n"
@@ -755,3 +755,185 @@ def test_conversar_no_abre_ninguna_conexion(monkeypatch):
     ):
         consola.procesar(frase)
     assert "Encantado, Ana" in salida.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# La conversación es un programa: verlo, guardarlo y empezar de cero
+# ---------------------------------------------------------------------------
+
+
+def test_que_llevamos_ensena_las_ordenes_que_han_salido_bien():
+    consola, salida = hablar()
+    assert "Todavía no hemos hecho nada" in decir(consola, salida, "¿qué llevamos?")
+    consola.procesar("x vale 17")
+    consola.procesar("hola")  # hablar por hablar no es parte del programa
+    consola.procesar("muestra x entre 0")  # ni lo que falla
+    consola.procesar("¿es primo?")
+    consola.procesar("xyzzy plugh")
+    assert decir(consola, salida, "¿qué llevamos?") == (
+        "Esto es lo que llevamos (2 órdenes):\n"
+        "  1. x vale 17\n"
+        "  2. ¿x es primo?\n"
+        "(Es un programa. Para guardarlo y poder repetirlo: guarda esto como programa agenda)\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "frase", ["¿qué hemos hecho?", "qué llevamos hecho", "muéstrame el programa", "resumen", "repasa lo que hemos hecho"]
+)
+def test_maneras_de_preguntar_por_lo_que_se_lleva(frase):
+    consola, salida = hablar()
+    consola.procesar("x vale 1")
+    assert decir(consola, salida, frase).startswith("Esto es lo que llevamos (una orden):\n  1. x vale 1\n")
+
+
+def test_en_el_programa_se_apunta_lo_que_se_entendio():
+    consola, salida = hablar()
+    for frase in ("lista vale [3, 1]", "añádele 2", "ordénala", "mustra lista", "sí", "borra", "la variable lista"):
+        consola.procesar(frase)
+    assert consola.hechas == [
+        "lista vale [3, 1]",
+        "añade 2 a lista",
+        "ordena lista",
+        "muestra lista",
+        "borra la variable lista",
+    ]
+
+
+def test_en_el_programa_eso_se_escribe_con_lo_que_valia():
+    consola, salida = hablar()
+    for frase in ("5 más 3", "guarda eso en total", "muestra el resultado anterior por 2", "súmale 1"):
+        consola.procesar(frase)
+    assert consola.hechas == [
+        "5 más 3",
+        "guarda 8 en total",
+        "muestra 8 por 2",
+        "eso vale 16\nsuma 1 a eso\nmuestra eso",
+    ]
+    consola.procesar("nombre vale Ana")
+    consola.procesar("muestra nombre")
+    consola.procesar("muestra eso en mayúsculas")
+    assert consola.hechas[-1] == 'muestra "Ana" en mayúsculas'
+
+
+def test_esto_es_eso_cuando_no_es_nada_del_programa():
+    consola, salida = hablar()
+    consola.procesar("5 más 3")
+    assert decir(consola, salida, "guarda esto en total") == "Guardado: total vale 8.\n"
+    assert decir(consola, salida, "muestra esto por 2") == "16\n"
+    assert consola.hechas == ["5 más 3", "guarda 8 en total", "muestra 8 por 2"]
+    assert decir(consola, salida, "repite esto 2 veces: muestra hola") == "hola\nhola\n"  # ahí «esto» es del diccionario
+
+
+def test_guardar_la_conversacion_como_programa_y_volver_a_hacerla(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    consola, salida = hablar()
+    dicho = [
+        "x vale 17", "¿es primo?", "el doble", "guarda eso en total", "5 más 3", "súmale 2",
+        "lista vale [3, 1, 2]", "ordénala", "muestra la lista", "función saludar con nombre: muestra hola nombre",
+        "saluda a Ana", "hola", "cuéntame un chiste", "muestra x entre 0",
+    ]
+    for frase in dicho:
+        consola.procesar(frase)
+    hablado = salida.getvalue()
+    respuesta = decir(consola, salida, "guarda esto como programa prueba")
+    assert respuesta == "Guardado en prueba.es: 11 órdenes.\nPara volver a hacerlo todo, cuando quieras: ejecuta prueba.es\n"
+    programa = (tmp_path / "prueba.es").read_text(encoding="utf-8")
+    assert programa.splitlines()[:3] == [
+        "# Programa guardado desde una conversación con el Transpilador.",
+        "# Para volver a hacerlo todo: ejecuta prueba.es",
+        "",
+    ]
+    assert "hola\n" not in programa and "chiste" not in programa and "entre 0" not in programa
+    # Ejecutado desde cero, enseña lo mismo que enseñó la conversación.
+    otra, salida_otra = hablar(conversa=False)
+    assert otra.ejecutar_archivo(str(tmp_path / "prueba.es")) == 0
+    assert salida_otra.getvalue() == "Sí.\n34\n8\n10\n[1, 2, 3]\nhola Ana\n"
+    for linea in salida_otra.getvalue().splitlines():
+        assert linea in hablado
+
+
+@pytest.mark.parametrize(
+    "frase, archivo",
+    [
+        ("guarda esto como programa agenda", "agenda.es"),
+        ("guarda todo esto como un programa llamado Mi Agenda", "Mi_Agenda.es"),
+        ("convierte esto en un programa llamado cuentas", "cuentas.es"),
+        ("guarda esto en cuentas.es", "cuentas.es"),
+        ("guarda la conversación en charla", "charla.es"),
+        ("guarda la conversación en charla.es", "charla.es"),
+        ("guarda lo que hemos hecho como programa repaso", "repaso.es"),
+        ("guarda el programa como juego", "juego.es"),
+        ("Guárdame la sesión en un archivo llamado sesión de hoy", "sesión_de_hoy.es"),
+    ],
+)
+def test_maneras_de_guardar_el_programa(frase, archivo, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    consola, salida = hablar()
+    consola.procesar("muestra 2 por 3")
+    assert consola.procesar(frase) == 0, salida.getvalue()
+    assert (tmp_path / archivo).read_text(encoding="utf-8").endswith("\nmuestra 2 por 3\n")
+
+
+def test_guardar_sin_nombre_o_sin_nada_que_guardar(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    consola, salida = hablar()
+    assert "no hay nada que guardar" in decir(consola, salida, "guarda esto como programa agenda")
+    consola.procesar("muestra 1")
+    assert "¿Con qué nombre lo guardo?" in decir(consola, salida, "guarda la conversación")
+    assert "¿Con qué nombre lo guardo?" in decir(consola, salida, "guarda esto como programa")
+    assert "no me sirve como nombre" in decir(consola, salida, "guarda el programa como ../fuera")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_no_se_pisa_un_programa_que_ya_existe_sin_preguntar(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "agenda.es").write_text("muestra lo de antes\n", encoding="utf-8")
+    consola, salida = hablar(["no"])
+    consola.procesar("muestra 1")
+    assert consola.procesar("guarda esto como programa agenda") == 1
+    assert "no lo toco" in salida.getvalue()
+    assert (tmp_path / "agenda.es").read_text(encoding="utf-8") == "muestra lo de antes\n"
+    consola, salida = hablar(["sí"])
+    consola.procesar("muestra 1")
+    assert consola.procesar("guarda esto como programa agenda") == 0
+    assert (tmp_path / "agenda.es").read_text(encoding="utf-8").endswith("muestra 1\n")
+
+
+def test_guardar_un_dato_en_una_variable_sigue_siendo_guardar_un_dato(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    consola, salida = hablar()
+    consola.procesar("5 más 3")
+    assert decir(consola, salida, "guarda esto en total") == "Guardado: total vale 8.\n"
+    consola.procesar("programa vale 5")
+    assert decir(consola, salida, "muestra el programa") == "5\n"  # su variable, no la lista de órdenes
+    assert decir(consola, salida, "guarda el programa en otro") == "Guardado: otro vale 5.\n"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_al_deshacer_el_programa_tambien_vuelve_atras():
+    consola, salida = hablar()
+    for frase in ("x vale 1", "muestra x", "x vale 2", "muestra x", "deshaz"):
+        consola.procesar(frase)
+    assert consola.hechas == ["x vale 1", "muestra x"]
+    consola.procesar("mi nombre es Ana")
+    assert consola.hechas[-1] == "mi nombre es Ana"
+    assert "«mi nombre es Ana»" in decir(consola, salida, "deshaz")
+    assert consola.hechas == ["x vale 1", "muestra x"] and "nombre" not in consola.python.variables()
+
+
+def test_empezar_de_cero_pregunta_y_borra_lo_guardado_pero_no_lo_recordado():
+    consola, salida = hablar(["no", "sí"])
+    assert decir(consola, salida, "empieza de cero") == "Ya estamos en cero: todavía no has guardado nada.\n"
+    consola.procesar("me llamo Ana")
+    consola.procesar("x vale 1")
+    consola.procesar("lista vale [1, 2]")
+    assert "lo dejo todo como está" in decir(consola, salida, "empieza de cero")
+    assert consola.python.variables()["x"] == 1
+    respuesta = decir(consola, salida, "empecemos de cero")
+    assert "Hecho: empezamos de cero." in respuesta and "sigue apuntado" in respuesta
+    assert consola.python.variables() == {} and consola.hechas == []
+    assert "no has guardado nada" in decir(consola, salida, "variables")
+    assert "No hay nada que deshacer" in decir(consola, salida, "deshaz")
+    assert decir(consola, salida, "¿cómo me llamo?") == "Te llamas Ana.\n"
+    assert decir(consola, salida, "x vale 5") == "Guardado: x vale 5.\n"

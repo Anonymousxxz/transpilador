@@ -32,7 +32,7 @@ import shutil
 import sys
 import time
 import types
-from typing import Any, Callable, Dict, Iterable, List, Optional, TextIO, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, TextIO, Tuple, Union
 
 from . import __version__
 from .buscador import Buscador, temas
@@ -121,7 +121,10 @@ _RE_LO_ANTERIOR = re.compile(
 )
 _RE_EL_RESULTADO = re.compile(r"\bel resultado\b(?! de\b)")
 _RE_ESO = re.compile(r"\beso\b")
+_RE_ESO_SUELTO = re.compile(r"(?<![\w«\"'])eso(?![\w»\"'])", re.IGNORECASE)
 
+#: La tilde que le sale al verbo al pegarle el pronombre («ordénala»): sin él, no la lleva.
+_SIN_TILDE = str.maketrans("áéíóú", "aeiou")
 #: «muéstralo», «ordénala», «súmale 3»: una orden con el pronombre pegado.
 _RE_PRONOMBRE = re.compile(r"(?P<verbo>[a-z]+?)(?P<me>me|nos)?(?P<pron>los|las|les|lo|la|le)")
 
@@ -156,6 +159,50 @@ _CONSEJOS: Tuple[Tuple[str, str], ...] = (
     ("no se puede", "Esa operación no vale para esa clase de dato (por ejemplo, restar dos textos)."),
 )
 
+#: Preguntar por lo que se lleva hecho: la conversación, vista como el programa que es.
+_QUE_LLEVAMOS = frozenset(
+    """que llevamos|que llevamos hecho|que llevamos hasta ahora|que hemos hecho|que he hecho|que llevo|que llevo hecho|
+    que hemos hecho hasta ahora|repasa lo que hemos hecho|repasa lo que llevamos|repasemos|repasa|
+    ensename lo que llevamos|muestrame lo que llevamos|muestra lo que llevamos|dime lo que llevamos|
+    ensename el programa|muestrame el programa|muestra el programa|ver el programa|el programa|
+    el programa hasta ahora|que programa llevamos|como va el programa|como queda el programa|
+    resumen|haz un resumen|resume|resume lo que hemos hecho|que ordenes he dado|que ordenes llevamos|
+    que te he pedido|que te he dicho|ver lo que llevamos|lo que llevamos""".replace("\n", "").split("|")
+)
+#: «guarda esto como programa agenda»: la conversación pasa a ser un archivo que se puede volver a ejecutar.
+_GUARDAR = r"(?:guarda|guardame|guardar|guardalo|graba|grabame|grabar|exporta|exportar|pasa|convierte|convertir)"
+_LA_CONVERSACION = (
+    r"(?:(?:toda )?esta conversacion|(?:toda )?la conversacion|esta sesion|la sesion|(?:todo )?lo que hemos hecho|"
+    r"(?:todo )?lo que llevamos|(?:todo )?lo que he hecho|lo hecho|el programa|este programa|estas ordenes|las ordenes)"
+)
+_ESTO = r"(?:(?:todo )?esto|todo|lo anterior|lo de antes)"
+_UN_PROGRAMA = r"(?:(?:un|el|una|la) )?(?:programa|archivo|fichero)"
+_LLAMADO = r"(?: (?:llamado|llamada|que se llame|que se llama|de nombre))?"
+#: Con «la conversación», «el programa»... basta con decir dónde: «guarda la conversación en agenda».
+_RE_GUARDAR_PROGRAMA = re.compile(
+    _GUARDAR + " " + _LA_CONVERSACION + r" (?:como|en|a)(?: " + _UN_PROGRAMA + ")?" + _LLAMADO + r" (?P<nombre>[^\s].*)"
+)
+#: Con «esto» hay que decir que es un programa (o un archivo .es): «guarda esto en total» es guardar un dato.
+_RE_GUARDAR_ESTO = re.compile(
+    _GUARDAR + " " + _ESTO + r" (?:como|en|a) (?:" + _UN_PROGRAMA + _LLAMADO + r" (?P<nombre>[^\s].*)|(?P<archivo>\S+\.es))"
+)
+_RE_GUARDAR_SIN_NOMBRE = re.compile(
+    _GUARDAR + " (?:" + _LA_CONVERSACION + "|" + _ESTO + r")(?: (?:como|en) " + _UN_PROGRAMA + ")?"
+    "|" + _GUARDAR + " " + _LA_CONVERSACION
+)
+#: Empezar de cero: se borra lo guardado en la sesión (no lo que se le pidió recordar).
+_EMPEZAR_DE_CERO = frozenset(
+    """empieza de cero|empezar de cero|empecemos de cero|empezamos de cero|empieza de nuevo|empezar de nuevo|
+    empecemos de nuevo|empieza desde el principio|empezar desde el principio|empieza otra vez desde el principio|
+    reiniciate|reinicia la sesion|reiniciar la sesion|reinicia todo|reiniciar todo|borron y cuenta nueva|
+    borra todo lo guardado|borra todo lo que hay guardado|borra todas las variables|borra todas mis variables|
+    olvida todas las variables|olvida todo lo guardado|limpia la sesion|sesion nueva|nueva sesion|
+    vacia la sesion|quiero empezar de cero|vamos a empezar de cero""".replace("\n", "").split("|")
+)
+_QUE_LLEVAMOS, _EMPEZAR_DE_CERO = (frozenset(" ".join(f.split()) for f in grupo) for grupo in (_QUE_LLEVAMOS, _EMPEZAR_DE_CERO))
+#: Palabras de esas frases que, si la persona ha llamado así a algo suyo, ya no son de la consola.
+_PALABRAS_DEL_PROGRAMA = frozenset("programa conversacion sesion ordenes resumen esto".split())
+
 #: Lo que tocan estas cosas queda fuera de la memoria de la consola: no se puede deshacer.
 _RE_FUERA = re.compile(r"\b(?:os|shutil|subprocess|urllib|webbrowser|turtle|pathlib)\.|\bopen\(|_es\.(?:archivos?_|descargar|borrar)")
 
@@ -174,6 +221,77 @@ _NO = frozenset(["n", "no", "nop", "nope", "que va", "para nada", "no gracias", 
 
 #: Cuántos cambios se pueden deshacer.
 _MAX_DESHACER = 30
+
+
+def _dicho_en_espanol(valor: Any, nivel: int = 0) -> Optional[str]:
+    """Un dato sencillo tal como se escribe en un programa en español (None si no se puede escribir)."""
+    if valor is None:
+        return "nada"
+    if valor is True:
+        return "verdadero"
+    if valor is False:
+        return "falso"
+    if isinstance(valor, int):
+        return str(valor) if valor >= 0 else "(%d)" % valor
+    if isinstance(valor, float):
+        if valor != valor or valor in (float("inf"), float("-inf")):
+            return None
+        return repr(valor) if valor >= 0 else "(%r)" % valor
+    if isinstance(valor, str):
+        if "\n" in valor or "\\" in valor or len(valor) > 200:
+            return None
+        if '"' not in valor:
+            return '"%s"' % valor
+        if "«" not in valor and "»" not in valor:
+            return "«%s»" % valor
+        return None
+    if type(valor) is list and nivel < 2 and len(valor) <= 50:
+        partes = [_dicho_en_espanol(x, nivel + 1) for x in valor]
+        if all(parte is not None for parte in partes):
+            return "[%s]" % ", ".join(parte for parte in partes if parte is not None)
+    return None
+
+
+def _nombra(codigo: str, nombre: str) -> bool:
+    """True si el código usa ese nombre."""
+    try:
+        arbol = ast.parse(codigo)
+    except SyntaxError:
+        return False
+    return any(isinstance(nodo, ast.Name) and nodo.id == nombre for nodo in ast.walk(arbol))
+
+
+def _sin_la_tilde_del_pronombre(verbo: str) -> str:
+    """El verbo como se escribe sin el pronombre pegado: «ordéna» → «ordena», «añáde» → «añade».
+
+    La eñe se queda; la tilde también cuando es del propio verbo («muéstrame»,
+    que es esdrújula, o «envía», que la lleva siempre).
+    """
+    m = re.search("[áéíóú]", verbo)
+    if not m:
+        return verbo
+    silabas_despues = len(re.findall("[aeiouáéíóúü]+", verbo[m.end():]))
+    if silabas_despues >= 2:
+        return verbo
+    vecinas = verbo[max(0, m.start() - 1):m.start()] + verbo[m.end():m.end() + 1]
+    if m.group() in "íú" and any(letra in "aeo" for letra in vecinas):
+        return verbo
+    return verbo.translate(_SIN_TILDE)
+
+
+def _cuantas_ordenes(n: int) -> str:
+    return "una orden" if n == 1 else "%d órdenes" % n
+
+
+def _motivo(error: OSError) -> str:
+    """Por qué no se ha podido escribir un archivo, dicho en español."""
+    if isinstance(error, PermissionError):
+        return "no tienes permiso para escribir ahí"
+    if isinstance(error, FileNotFoundError):
+        return "no existe esa carpeta"
+    if isinstance(error, IsADirectoryError):
+        return "eso es una carpeta"
+    return "el ordenador no me ha dejado"
 
 
 def _primera_linea(texto: str) -> str:
@@ -220,6 +338,8 @@ def _usa_lo_guardado(codigo: str, nombre: str) -> bool:
     for nodo in ast.walk(arbol):
         if isinstance(nodo, ast.Name) and nodo.id == nombre:
             usado = True
+        if nombre == "eso" and isinstance(nodo, ast.Delete):
+            return False  # «bórralo» no habla de lo último que salió: eso no está guardado en ningún sitio
         if isinstance(nodo, ast.Assign) and any(isinstance(t, ast.Name) and t.id == nombre for t in nodo.targets):
             if not any(isinstance(n, ast.Name) and n.id == nombre for n in ast.walk(nodo.value)):
                 return False  # «guarda 5 en total»: eso no es seguir con «total», es pisarlo
@@ -359,11 +479,14 @@ class Consola:
         #: lo último que falló: lo que se dijo y lo que se contestó (para «¿por qué?»),
         self.ultimo_fallo: Optional[Tuple[str, List[str]]] = None
         #: lo que había guardado antes de cada cambio (para «deshaz»),
-        self._deshacer: List[Tuple[str, Optional[Dict[str, Any]], bool]] = []
+        self._deshacer: List[Tuple[str, Optional[Dict[str, Any]], bool, int]] = []
         self._copias: Dict[str, Tuple[Any, Any]] = {}
         self._pesadas: Dict[str, int] = {}
-        #: y las órdenes que han salido bien, en orden (son el programa que se lleva escrito).
+        #: y las órdenes que han salido bien, en orden y tal como se escribirían en un
+        #: programa: la conversación es el programa que se lleva escrito.
         self.hechas: List[str] = []
+        #: Cuántas de ellas dependían de algo que no se puede escribir (un «eso» que no era un dato sencillo).
+        self._hechas_a_medias = 0
         #: Una pregunta de la consola que espera respuesta en la línea siguiente.
         self._pendiente: Optional[Callable[[str], Optional[int]]] = None
 
@@ -536,6 +659,9 @@ class Consola:
             return self.historial()
         if n in PALABRAS_VARIABLES:
             return self.variables()
+        del_programa = self._del_programa(texto, dicho)
+        if del_programa is not None:
+            return del_programa
         if dicho in _REPETIR:
             return self.repetir()
         if dicho in _DESHACER and "turtle" not in self.python.ns:
@@ -586,6 +712,8 @@ class Consola:
             if traduccion.pendiente:
                 texto = self._leer_bloque(texto)
                 traduccion = self.traducir(texto)
+            else:
+                texto, traduccion = self._esto_es_eso(texto, traduccion)
         except ErrorEspanol as error:
             entendido = self._con_el_tema(texto)
             if entendido is not None:
@@ -599,6 +727,21 @@ class Consola:
         if cosas and not self.confirmar(cosas, texto):
             return 1
         return self._correr(texto, traduccion)
+
+    def _esto_es_eso(self, texto: str, traduccion: Traduccion) -> Tuple[str, Traduccion]:
+        """«guarda esto en total»: si «esto» no es nada del programa, es lo último que salió (como «eso»)."""
+        if not self._eso_puesto or "esto" not in [normalizar(palabra) for palabra in traduccion.desconocidas]:
+            return texto, traduccion
+        if any(comilla in texto for comilla in "\"'«»“”") or self._es_nombre_propio("esto"):
+            return texto, traduccion
+        con_eso = re.sub(r"\besto\b", "eso", texto, flags=re.IGNORECASE)
+        try:
+            otra = self.traducir(con_eso)
+        except ErrorEspanol:
+            return texto, traduccion
+        if otra.pendiente or not _nombra(otra.codigo, "eso") or len(otra.desconocidas) >= len(traduccion.desconocidas):
+            return texto, traduccion
+        return con_eso, otra
 
     def _orden_a_medias(self, texto: str, traduccion: Traduccion) -> bool:
         """«borra», sin más: no es el nombre de nada guardado, es una orden a la que le falta decir qué."""
@@ -615,20 +758,13 @@ class Consola:
 
     def _hacer_callado(self, texto: str) -> int:
         """Hace una orden sin contestar nada más (ni «Guardado...» ni errores)."""
-        conversa, self.conversa = self.conversa, False
         try:
             traduccion = self.traducir(texto)
-            if traduccion.pendiente or not traduccion.codigo.strip() or peligros(traduccion.codigo):
-                return 1
-            self._apartados = []
-            try:
-                return 0 if self.python.correr(traduccion) else 1
-            finally:
-                self._apartados = None
         except ErrorEspanol:
             return 1
-        finally:
-            self.conversa = conversa
+        if traduccion.pendiente or not traduccion.codigo.strip() or peligros(traduccion.codigo):
+            return 1
+        return self._correr(texto, traduccion, callado=True)
 
     def _leer_bloque(self, primera: str) -> str:
         """Lee lo de dentro de un bloque (si, repite, función...) hasta una línea vacía o «fin»."""
@@ -834,9 +970,9 @@ class Consola:
         cambiados = [n for n in despues if n in antes and not _iguales(antes[n], despues[n])]
         fuera = bool(_RE_FUERA.search(traduccion.codigo))
         if nuevos or borrados or cambiados:
-            self._deshacer.append((texto, antes, fuera))
+            self._deshacer.append((texto, antes, fuera, len(self.hechas)))
         elif fuera and self.escrito == escrito and bien:
-            self._deshacer.append((texto, None, True))
+            self._deshacer.append((texto, None, True, len(self.hechas)))
         del self._deshacer[:-_MAX_DESHACER]
         if not bien:
             if traduccion.desconocidas and "no existe todavía" not in " ".join(fallos):
@@ -849,16 +985,18 @@ class Consola:
             if not callado:
                 for linea in fallos:
                     self.error(linea)
-            self.ultimo_fallo = (texto, fallos)
+                self.ultimo_fallo = (texto, fallos)
             return 1
         self.ultimo_fallo = None
         self.ultima_orden = texto
-        self.hechas.append(texto)
         cambios = bool(nuevos or cambiados or borrados)
+        ensenado_eso = False
         if eso_antes is not _NADA and not cambios and self.escrito == escrito and ayudas is not None and not callado:
             eso_ahora = self.python.ns.get("eso", _NADA)
             if eso_ahora is not _NADA and not _iguales(eso_antes, eso_ahora):
                 ayudas.imprimir(eso_ahora)  # «súmale 2» a lo último que salió: se enseña cómo queda
+                ensenado_eso = True
+        self._apuntar_en_el_programa(texto, traduccion, eso_antes, ensenado_eso)
         ensenado = ayudas.ultimo_ensenado if ayudas is not None else SIN_ENSENAR
         self._apuntar_tema(texto, ensenado, despues, nuevos + cambiados)
         if self.conversa and not callado and self.escrito == escrito:
@@ -1002,17 +1140,27 @@ class Consola:
         primera = normalizar(palabras[0]).strip("¿¡")
         if primera in self.diccionario.palabras or self._es_nombre_propio(primera):
             return None  # una palabra que ya se entiende sola
-        m = _RE_PRONOMBRE.fullmatch(primera)
+        partes = self._verbo_y_pronombre(palabras[0])
+        if partes is None:
+            return None
+        verbos, pronombre = partes
+        return self._con_el_verbo(texto, verbos, pronombre) or self._sin_tema(pronombre)
+
+    def _verbo_y_pronombre(self, palabra: str) -> Optional[Tuple[List[str], str]]:
+        """«añádele» → (["añade"], "le"): la orden que hay en la palabra y el pronombre que lleva pegado."""
+        dicho = palabra.strip("¿¡").lower()
+        m = _RE_PRONOMBRE.fullmatch(normalizar(dicho))
         if not m:
             return None
         verbos = [v for v in (m.group("verbo") + (m.group("me") or ""), m.group("verbo")) if v in self.diccionario.claves_sentencia]
         if not verbos:
             return None
-        return self._con_el_verbo(texto, verbos, m.group("pron")) or self._sin_tema(m.group("pron"))
+        return [_sin_la_tilde_del_pronombre(dicho[: len(v)]) for v in verbos], m.group("pron")
 
     def _con_el_verbo(self, texto: str, verbos: List[str], pronombre: str) -> Any:
         resto = " ".join(texto.split()[1:]).rstrip(" .!")
-        for tema in self._temas(primero_el_nombre=True):
+        # «ordénala» habla de algo con nombre (la lista); «súmale 2» o «guárdalo», de lo último que salió.
+        for tema in self._temas(primero_el_nombre=pronombre in ("la", "las", "los", "les")):
             candidatas: List[str] = []
             for verbo in dict.fromkeys(verbos):
                 if pronombre in ("le", "les"):
@@ -1065,13 +1213,11 @@ class Consola:
         if not sin_y:
             return None
         primera = normalizar(sin_y.split()[0])
-        m = _RE_PRONOMBRE.fullmatch(primera)
-        if m:  # «súmale 3»: la palabra existe, pero le falta decir a qué
-            verbos = [v for v in (m.group("verbo") + (m.group("me") or ""), m.group("verbo")) if v in self.diccionario.claves_sentencia]
-            if verbos:
-                encontrada = self._con_el_verbo(sin_y, verbos, m.group("pron"))
-                if encontrada is not None:
-                    return encontrada
+        partes = self._verbo_y_pronombre(sin_y.split()[0])
+        if partes is not None:  # «súmale 3»: la palabra existe, pero le falta decir a qué
+            encontrada = self._con_el_verbo(sin_y, *partes)
+            if encontrada is not None:
+                return encontrada
         sin_su = re.sub(r"^(?:su|sus)\s+", "", sin_y, flags=re.IGNORECASE)
         orden = self._es_una_orden(primera) and not pregunta
         for tema in self._temas(primero_el_nombre=con_y or orden):
@@ -1105,6 +1251,181 @@ class Consola:
         return self._correr(frase, traduccion)
 
     # ------------------------------------------------------------------
+    # La conversación es un programa: verlo, guardarlo y empezar de cero
+    # ------------------------------------------------------------------
+    def _del_programa(self, texto: str, dicho: str) -> Optional[int]:
+        """«¿qué llevamos?», «guarda esto como programa agenda», «empieza de cero». None si no es nada de eso."""
+        limpio = " ".join(texto.split()).strip(" ¿?¡!")
+        llano_limpio = normalizar(limpio)
+        m = _RE_GUARDAR_PROGRAMA.fullmatch(llano_limpio) or _RE_GUARDAR_ESTO.fullmatch(llano_limpio)
+        grupo = ""
+        if m:
+            grupo = "nombre" if m.groupdict().get("nombre") else "archivo"
+        # Si la persona ha llamado «programa», «resumen»... a algo suyo, esas palabras hablan de lo suyo.
+        antes_del_nombre = llano_limpio[: m.start(grupo)] if m else llano_limpio
+        if _PALABRAS_DEL_PROGRAMA.intersection(self._palabras_propias()).intersection(llano(antes_del_nombre).split()):
+            return None
+        if m:
+            return self.guardar_programa(limpio[m.start(grupo):m.end(grupo)])
+        if _RE_GUARDAR_SIN_NOMBRE.fullmatch(llano_limpio):
+            if not self.hechas:
+                self.escribir("Todavía no hay nada que guardar: primero dime qué hago.")
+            else:
+                self.escribir("¿Con qué nombre lo guardo? Dímelo así: " + self.c.cian("guarda esto como programa agenda"))
+            return 1
+        if dicho in _QUE_LLEVAMOS:
+            return self.lo_que_llevamos()
+        if dicho in _EMPEZAR_DE_CERO and "turtle" not in self.python.ns:
+            return self.empezar_de_cero()  # (con la tortuga en marcha, «empieza de nuevo» es cosa suya)
+        return None
+
+    def _palabras_propias(self) -> Set[str]:
+        """Las palabras de los nombres que la persona ha puesto a sus cosas."""
+        palabras: Set[str] = set()
+        for nombre in self._propias():
+            palabras.update(normalizar(nombre).split("_"))
+        return palabras
+
+    def _apuntar_en_el_programa(self, texto: str, traduccion: Traduccion, eso: Any, ensenado_eso: bool) -> None:
+        """Apunta una orden que ha salido bien tal como se escribiría en un programa.
+
+        En un programa no existe «eso» (lo último que salió en la conversación):
+        se escribe lo que valía. Si no se puede escribir, la orden se apunta
+        igual y se cuenta, para avisar al guardar.
+        """
+        if not (self._eso_puesto and eso is not _NADA and _nombra(traduccion.codigo, "eso")):
+            self.hechas.append(texto)
+            return
+        valor = _dicho_en_espanol(eso)
+        if valor is None:
+            self._hechas_a_medias += 1
+            self.hechas.append(texto)
+            return
+        if not ensenado_eso and not any(comilla in texto for comilla in "\"'«»“”"):
+            directa = _RE_ESO_SUELTO.sub(lambda _m: valor, texto)
+            if self._dice_lo_mismo(directa, traduccion):
+                self.hechas.append(directa)  # «guarda eso en total» → «guarda 8 en total»
+                return
+        lineas = ["eso vale %s" % valor, texto]
+        if ensenado_eso:
+            lineas.append("muestra eso")
+        self.hechas.append("\n".join(lineas))
+
+    def _dice_lo_mismo(self, frase: str, traduccion: Traduccion) -> bool:
+        """True si la frase, con el valor en vez de «eso», se entiende igual de bien que la original."""
+        try:
+            otra = self.traducir(frase)
+        except ErrorEspanol:
+            return False
+        if otra.pendiente or otra.clases != traduccion.clases or len(otra.desconocidas) > len(traduccion.desconocidas):
+            return False
+        try:
+            ast.parse(otra.codigo)
+        except SyntaxError:
+            return False
+        return not _nombra(otra.codigo, "eso")
+
+    def lo_que_llevamos(self) -> int:
+        """«¿qué llevamos?»: las órdenes que han salido bien, que son el programa que se va escribiendo."""
+        if not self.hechas:
+            self.escribir("Todavía no hemos hecho nada. Dime qué hago, por ejemplo: " + self.c.cian("edad vale 20"))
+            return 0
+        total = len(self.hechas)
+        self.escribir(self.c.negrita("Esto es lo que llevamos (%s):" % _cuantas_ordenes(total)))
+        ancho = len(str(total))
+        for numero, orden in enumerate(self.hechas, 1):
+            lineas = orden.splitlines() or [""]
+            self.escribir("  %s. %s" % (str(numero).rjust(ancho), self.c.cian(lineas[0])))
+            for linea in lineas[1:]:
+                self.escribir("  %s  %s" % (" " * ancho, self.c.cian(linea)))
+        self.nota("(Es un programa. Para guardarlo y poder repetirlo: guarda esto como programa agenda)")
+        return 0
+
+    def guardar_programa(self, nombre: str) -> int:
+        """«guarda esto como programa agenda»: escribe lo que se lleva hecho en un archivo que se puede ejecutar."""
+        if not self.hechas:
+            self.escribir("Todavía no hay nada que guardar: primero dime qué hago.")
+            return 1
+        nombre = nombre.strip().strip("\"'«»“”").strip().rstrip(".").strip()
+        ruta = re.sub(r"\s+", "_", nombre)
+        if not ruta or not re.fullmatch(r"[\w\-./]+", ruta) or ".." in ruta.split("/") or ruta.startswith(("/", "-")):
+            self.error("«%s» no me sirve como nombre de programa." % nombre)
+            self.nota("Usa letras, números y guiones, por ejemplo: guarda esto como programa agenda")
+            return 1
+        if not ruta.lower().endswith(".es"):
+            ruta += ".es"
+        if os.path.isdir(ruta):
+            self.error("«%s» es una carpeta: dime otro nombre para el programa." % ruta)
+            return 1
+        if os.path.exists(ruta):
+            try:
+                respuesta = llano(self.leer("Ya existe «%s». ¿Lo sustituyo? [s/N] " % ruta))
+            except (EOFError, KeyboardInterrupt):
+                self.escribir("")
+                respuesta = ""
+            if respuesta not in _SI:
+                self.escribir("Vale, no lo toco. Dime otro nombre si quieres guardarlo.")
+                return 1
+        lineas = [
+            "# Programa guardado desde una conversación con el Transpilador.",
+            "# Para volver a hacerlo todo: ejecuta %s" % ruta,
+            "",
+        ]
+        lineas.extend(self.hechas)
+        try:
+            with open(ruta, "w", encoding="utf-8") as archivo:
+                archivo.write("\n".join(lineas) + "\n")
+        except OSError as error:
+            self.error("No he podido guardar «%s»: %s." % (ruta, _motivo(error)))
+            return 1
+        self.escribir("Guardado en %s: %s." % (self.c.cian(ruta), _cuantas_ordenes(len(self.hechas))))
+        self.nota("Para volver a hacerlo todo, cuando quieras: ejecuta %s" % ruta)
+        if self._hechas_a_medias:
+            self.nota(
+                "(Ojo: %s «eso», lo último que había salido, y no era un dato que se pueda escribir. "
+                "Revisa esas líneas antes de ejecutarlo.)"
+                % ("una orden usaba" if self._hechas_a_medias == 1 else "%d órdenes usaban" % self._hechas_a_medias)
+            )
+        return 0
+
+    def empezar_de_cero(self) -> int:
+        """«empieza de cero»: se borra lo guardado en esta conversación (no lo que se pidió recordar)."""
+        guardado = len(self._propias())
+        if not guardado and not self.hechas:
+            self.escribir("Ya estamos en cero: todavía no has guardado nada.")
+            return 0
+        que = "borrar lo que hay guardado (%s) y empezar de cero" % (
+            "una cosa" if guardado == 1 else "%d cosas" % guardado
+        )
+        if not guardado:
+            que = "empezar de cero"
+        try:
+            respuesta = llano(self.leer("¿Seguro que quieres %s? No se puede deshacer. [s/N] " % que))
+        except (EOFError, KeyboardInterrupt):
+            self.escribir("")
+            respuesta = ""
+        if respuesta not in _SI:
+            self.escribir("Vale, lo dejo todo como está.")
+            return 1
+        self.python = self.nueva_sesion()
+        self.eso = _NADA
+        self._eso_reciente = False
+        self.tema = ""
+        self.ultima_orden = ""
+        self.ultimo_fallo = None
+        self._deshacer.clear()
+        self._copias.clear()
+        self._pesadas.clear()
+        self.hechas.clear()
+        self._hechas_a_medias = 0
+        self._pendiente = None
+        self.escribir("Hecho: empezamos de cero.")
+        memoria = self.charla.memoria
+        if memoria.nombre or memoria.hechos:
+            self.nota("(Lo que me pediste recordar sigue apuntado: eso solo se borra con «olvídalo todo».)")
+        return 0
+
+    # ------------------------------------------------------------------
     # Repetir, deshacer y «¿por qué?»
     # ------------------------------------------------------------------
     def repetir(self) -> int:
@@ -1121,9 +1442,9 @@ class Consola:
         if not self._deshacer:
             self.escribir("No hay nada que deshacer: todavía no has cambiado nada.")
             return 1
-        orden, foto, fuera = self._deshacer.pop()
+        orden, foto, fuera, llevaba = self._deshacer.pop()
         if foto is None:
-            self._deshacer.append((orden, foto, fuera))
+            self._deshacer.append((orden, foto, fuera, llevaba))
             self.escribir("Lo último fue «%s», y eso no lo puedo deshacer:" % _primera_linea(orden))
             self.escribir("lo que se hace con archivos, carpetas o internet queda hecho.")
             return 1
@@ -1141,8 +1462,7 @@ class Consola:
             ns[nombre] = valor
         self.python.traductor.ns = ns
         self._copias.clear()
-        if self.hechas and self.hechas[-1] == orden:
-            self.hechas.pop()
+        del self.hechas[llevaba:]  # el programa también vuelve a donde estaba
         self.ultimo_fallo = None
         self.escribir("Deshecho: «%s». Lo que tenías guardado vuelve a estar como antes." % _primera_linea(orden))
         if fuera:
