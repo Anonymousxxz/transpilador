@@ -605,6 +605,9 @@ ENTRADAS: List[Entrada] = [
             "(para|por) cada {var:nombre} (de|en|que hay en) (aqui|esta carpeta|este directorio|la carpeta actual|el directorio actual|la carpeta en la que estoy)",
             "(para|por) cada {var:nombre} . {ext:texto} (de|en|que hay en) (aqui|esta carpeta|este directorio|la carpeta actual|el directorio actual)",
             "(para|por) cada {var:nombre} (con extension|acabado en|terminado en|de tipo) [.] {ext:texto} (de|en|que hay en) (aqui|esta carpeta|este directorio|la carpeta actual|el directorio actual)",
+            # «para cada archivo .jpg, …»: sin decir carpeta, los de aquí
+            "(para|por) cada {var:nombre} . {ext:texto}",
+            "(para|por) cada {var:nombre} (con extension|acabado en|terminado en|de tipo) [.] {ext:texto}",
             "(recorre|recorrer|repasa|repasar) [los] (archivos|ficheros) de [la] <archivos_carpeta> {r:texto}",
         ],
         codigo=_cada_archivo,
@@ -617,6 +620,7 @@ ENTRADAS: List[Entrada] = [
             ("para cada archivo de la carpeta fotos muestra archivo", "for archivo in _es.archivos_de('fotos'):\n    print(archivo)"),
             ("para cada archivo de aquí muestra archivo", "for archivo in _es.archivos_de():\n    print(archivo)"),
             ("para cada foto .png de la carpeta viaje muestra foto", "for foto in _es.archivos_de('viaje', '.png'):\n    print(foto)"),
+            ("para cada archivo .txt muestra archivo", "for archivo in _es.archivos_de(None, '.txt'):\n    print(archivo)"),
             ("para cada carpeta de la carpeta fotos muestra carpeta", "for carpeta in _es.archivos_de('fotos', carpetas=True):\n    print(carpeta)"),
         ],
     ),

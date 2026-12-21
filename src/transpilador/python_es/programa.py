@@ -210,6 +210,33 @@ def _corte_antes_del_fallo(parser: Parser, i: int, j: int) -> Optional[int]:
     return None
 
 
+#: «ella», «ahí», «él»... al final de una orden señalan la última carpeta o el último archivo.
+_SENALES_DE_RUTA = {
+    "ella": "carpeta", "esa": "carpeta", "ahi": "carpeta", "alli": "carpeta", "alla": "carpeta",
+    "dentro": "carpeta", "el": "archivo", "ese": "archivo",
+}
+
+
+def _senal_sin_ruta(tokens: Sequence[Any], sim: Simbolos) -> str:
+    """«crea 1.txt ahí» sin una carpeta de antes: dice que falta nombrarla (o "")."""
+    for k, token in enumerate(tokens):
+        clase = _SENALES_DE_RUTA.get(token.clave) if token.tipo == PALABRA else None
+        if clase is None or sim.rutas.get(clase):
+            continue
+        if k + 1 < len(tokens) and tokens[k + 1].clave not in (",", ";", ".", ")"):
+            continue  # solo al final: «ahí» suelto, no «ese número» ni «el total»
+        if clase == "carpeta":
+            return (
+                "No sé qué carpeta es «%s»: todavía no has nombrado ninguna, o ya has salido de ella."
+                " Di su nombre, por ejemplo: «crea 1.txt en prueba»." % token.original
+            )
+        return (
+            "No sé qué archivo es «%s»: todavía no has nombrado ninguno."
+            " Di su nombre, por ejemplo: «escribe hola en notas.txt»." % token.original
+        )
+    return ""
+
+
 @contextlib.contextmanager
 def sin_avisos() -> Iterator[None]:
     """Calla los avisos que da Python al leer código (salen en inglés y con código)."""
@@ -813,6 +840,11 @@ class _Estado:
         for principio, explicacion, viene_al_caso in self.dic.pistas:
             if claves[:len(principio)] == tuple(principio) and viene_al_caso(sim):
                 return ErrorEspanol(explicacion)
+        senal = _senal_sin_ruta(tokens, sim)
+        if senal:
+            error = ErrorEspanol(senal)
+            error.exacto = True
+            return error
         if primera is not None:
             if primera.clave in self.dic.claves_continuacion and primera.clave not in self.dic.claves_sentencia:
                 return ErrorEspanol("«%s» tiene que ir después de un bloque que lo admita." % primera.original)

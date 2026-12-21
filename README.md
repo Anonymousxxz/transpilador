@@ -147,11 +147,43 @@ te contesta con las frases, sin hacer nada.
 Algunos trucos:
 
 - Varias órdenes en una línea se separan con comas, puntos, «y», «luego»...
+  y se hacen en ese orden (más abajo, en [Paso a paso](#paso-a-paso-la-coma)).
 - Si un texto tiene palabras que podrían confundirse con una orden, ponlo
   entre comillas: «muestra "si no"».
 - También puedes contarlo como una historia, en primera persona y con
   educación: «creo la carpeta fotos y entro en fotos, por favor».
 - Si ya sabes Python, también puedes escribirlo tal cual: se entiende igual.
+
+### Paso a paso: la coma
+
+La coma dice el orden: primero se hace lo primero y, cuando ha terminado, lo
+siguiente. El punto, el punto y coma, «luego» y «después» también separan
+pasos. Así se automatiza cualquier cosa en una sola línea:
+
+<!-- pasos: esta tabla se comprueba en tests/test_readme.py -->
+| Escribes | Qué pasa |
+|---|---|
+| `crea carpeta prueba, crea 1.txt` | crea la carpeta y, cuando ya está, el archivo |
+| `crea la carpeta fotos, entra en ella, crea 1.txt` | «ella» es la carpeta de antes: el archivo queda dentro |
+| `vuelve atrás` | sales a la carpeta de arriba |
+| `crea 2.txt, 3.txt y 4.txt en fotos` | sin una orden detrás, la coma junta cosas: crea los tres |
+| `para cada n de 1 a 3, crea la carpeta dia{n}` | «{n}» se cambia por lo que vale n: dia1, dia2 y dia3 |
+| `para cada archivo de la carpeta fotos, muestra archivo` | los archivos de fotos, uno a uno |
+| `x vale 0, bucle (suma 1 a x, para si x vale 5), muestra x` | repite lo de dentro hasta que x vale 5; luego enseña 5 |
+<!-- /pasos -->
+
+Si un paso falla, los de después no se hacen, y te dice cuál ha fallado y
+cuáles ya estaban hechos:
+
+```text
+(es) ~> crea carpeta prueba, entra en noexiste, crea 1.txt
+Error en el paso 2 de 3: No existe el archivo o carpeta «noexiste».
+  » entra en noexiste
+  (El paso 1 ya está hecho; los de después, no.)
+```
+
+Todas las reglas, con ejemplos y recetas para automatizar, están al principio
+del [diccionario](docs/DICCIONARIO.md).
 
 ### Hablar con él
 
@@ -263,6 +295,19 @@ varias, lo de dentro va más a la derecha, o a la misma altura y acabado con
 20
 3
 30
+```
+
+En una sola línea, sin paréntesis, el bloque llega hasta el final de la
+línea. Con paréntesis, acaba en el paréntesis y lo de después se hace una
+vez, al acabar. «bucle (…)» repite hasta que «para si…» lo corta:
+
+```text
+(es) ~> repite 2 veces (muestra hola), muestra fin
+hola
+hola
+fin
+(es) ~> x vale 0, bucle (suma 1 a x, para si x vale 3), muestra x
+3
 ```
 
 ### Programas
@@ -425,11 +470,15 @@ sin parar el programa («tarea», «espera a», «a la vez») y patrones de text
 
 ### El diccionario
 
-Cada palabra de Python tiene su forma en español, y casi siempre varias. Están
-todas, con ejemplos, en el
-[diccionario de Python en español](docs/DICCIONARIO_PYTHON.md). Es solo una
-referencia para curiosos: mientras lo usas, el transpilador nunca enseña
-código.
+Lo que puedes hacer y cómo se dice cada cosa está en el
+[diccionario](docs/DICCIONARIO.md). Empieza por las reglas para juntar órdenes
+(la coma, los bloques, «ella» y «ahí») y unas recetas para automatizar, y
+luego tiene todo lo que sabe hacer, por temas, con ejemplos.
+
+Cada palabra de Python tiene también su forma en español, y casi siempre
+varias: están en el [diccionario de Python en español](docs/DICCIONARIO_PYTHON.md).
+Es solo una referencia para curiosos: mientras lo usas, el transpilador nunca
+enseña código.
 
 ### Órdenes de la consola
 

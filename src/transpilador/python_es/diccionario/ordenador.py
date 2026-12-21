@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from ..nodos import Nodo, Resultado, literal
 from . import Entrada
 from .archivos import con_extension, extension, juntar_extension, preparar_rutas, ruta
-from .sistema import _listar_orden
+from .sistema import _listar_orden, _subir
 
 CATEGORIA = "El ordenador"
 
@@ -198,7 +198,7 @@ ENTRADAS: List[Entrada] = [
             "(vuelve|volver|regresa|regresar|ve|vete|ir) (atras|hacia atras|para atras)",
             "(vuelve|volver|regresa|regresar) a [la] <archivos_carpeta> (anterior|de antes)",
         ],
-        codigo="os.chdir('..')",
+        codigo=_subir,  # como «sal de la carpeta»: luego «ahí» ya no se sabe qué carpeta es
         clase="sentencia",
         importa=("os",),
         descripcion="Vuelve a la carpeta de arriba (la que contiene a la actual)",

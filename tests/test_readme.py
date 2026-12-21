@@ -29,6 +29,7 @@ def _filas(marca: str):
 def test_hay_ejemplos():
     assert len(_filas("ejemplos")) >= 10
     assert len(_filas("frases")) >= 5
+    assert len(_filas("pasos")) >= 5
 
 
 def test_los_ejemplos_del_readme_dan_lo_que_dice(tmp_path, monkeypatch):
@@ -96,6 +97,32 @@ def test_las_frases_del_dia_a_dia_funcionan(tmp_path, monkeypatch):
     assert texto.rstrip().endswith("jugando")
 
 
+def test_los_pasos_hacen_lo_que_dicen(tmp_path, monkeypatch):
+    """La tabla de «Paso a paso», una frase detrás de otra en la misma consola."""
+    monkeypatch.chdir(tmp_path)
+    consola, salida = consola_de_prueba()
+    for (frase, *_resto) in _filas("pasos"):
+        assert consola.procesar(frase) == 0, "%s: %s" % (frase, salida.getvalue())
+    assert salida.getvalue() == "fotos/1.txt\nfotos/2.txt\nfotos/3.txt\nfotos/4.txt\n5\n"
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["1.txt", "dia1", "dia2", "dia3", "fotos", "prueba"]
+    assert sorted(x.name for x in (tmp_path / "fotos").iterdir()) == ["1.txt", "2.txt", "3.txt", "4.txt"]
+
+
+@pytest.mark.parametrize("despues_de", ["Si un paso falla", "En una sola línea, sin paréntesis"])
+def test_las_sesiones_de_los_pasos_son_verdad(tmp_path, monkeypatch, despues_de):
+    """Las sesiones de ejemplo de «Paso a paso» y de los bloques: lo que se escribe da lo que se ve."""
+    monkeypatch.chdir(tmp_path)
+    sesion = _readme().split(despues_de, 1)[1].split("```text", 1)[1].split("```", 1)[0].strip().splitlines()
+    consola, salida = consola_de_prueba()
+    esperado = []
+    for linea in sesion:
+        if linea.startswith("(es) ~> "):
+            consola.procesar(linea[len("(es) ~> "):])
+        else:
+            esperado.append(linea)
+    assert salida.getvalue().splitlines() == esperado
+
+
 def test_el_ejemplo_del_principio_es_verdad(tmp_path, monkeypatch):
     """La sesión de ejemplo de arriba del todo: lo que se escribe da lo que se ve."""
     monkeypatch.chdir(tmp_path)
@@ -120,7 +147,7 @@ def test_el_programa_de_ejemplo_del_readme_es_el_del_archivo():
         assert programa in archivo.read()
 
 
-@pytest.mark.parametrize("marca", ["ejemplos", "frases"])
+@pytest.mark.parametrize("marca", ["ejemplos", "frases", "pasos"])
 def test_las_tablas_no_ensenan_codigo(marca):
     """Las tablas solo tienen español: nada de Python ni de órdenes de la terminal."""
     bloque = _readme().split("<!-- %s" % marca)[1].split("<!-- /%s -->" % marca)[0]

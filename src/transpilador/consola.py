@@ -809,7 +809,9 @@ class Consola:
             return 1
         if texto:
             self.ultimo_fallo = (texto, lineas)
-        if una_linea and getattr(error, "texto_paso", ""):
+        if getattr(error, "exacto", False):
+            pass  # «crea 1.txt ahí» sin carpeta de antes: el mensaje ya dice lo que falta
+        elif una_linea and getattr(error, "texto_paso", ""):
             # «crea 1.txt, mustra hola»: se corrige el paso que falla y se propone la línea entera.
             if self._proponer_correccion(error, error.texto_paso, entera=texto):
                 return 1

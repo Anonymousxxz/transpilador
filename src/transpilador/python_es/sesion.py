@@ -109,7 +109,7 @@ class SesionPython:
             with sin_avisos():
                 compilado = compile(traduccion.codigo, self.archivo, "exec")
         except SyntaxError as error:
-            self._explicar(error, traduccion, error.lineno or 0)
+            self._explicar(error, traduccion, error.lineno or 0, empezado=False)
             return False
         # Lo que se ha nombrado en esta orden es el «ella», «ahí»... de la siguiente.
         self.traductor.rutas = dict(traduccion.rutas)
@@ -134,7 +134,8 @@ class SesionPython:
         self._vaciar()
         return True
 
-    def _explicar(self, error: BaseException, traduccion: Traduccion, linea_python: int) -> None:
+    def _explicar(self, error: BaseException, traduccion: Traduccion, linea_python: int, empezado: bool = True) -> None:
+        """Dice en español qué ha fallado y dónde. Sin ``empezado``, no se llegó a hacer nada."""
         mensaje = explicar_excepcion(error)
         linea = traduccion.linea_espanol(linea_python)
         fuera = modulos_es.donde_fallo(error, self.archivo)
@@ -156,7 +157,7 @@ class SesionPython:
             donde = "en la línea %d, paso %d de %d" % (linea, numero, total) if varias and linea else "en el paso %d de %d" % (numero, total)
             self.escribir("Error %s: %s" % (donde, mensaje))
             self.escribir("  » " + texto)
-            hechos = _pasos_hechos(numero, total)
+            hechos = _pasos_hechos(numero, total) if empezado else "No se ha hecho ningún paso."
             if hechos:
                 self.escribir("  (%s)" % hechos)
         elif linea and varias:

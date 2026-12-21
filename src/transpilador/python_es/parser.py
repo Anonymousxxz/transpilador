@@ -575,6 +575,8 @@ class Parser:
             return False  # «..., si no, b»: es el «si no» de lo de antes, no otra orden
         if clave in _NO_ABREN_PASO:
             return False
+        if clave in ("y", "e") and (siguiente is None or siguiente in _SIGUE_ENUMERACION):
+            return False  # «crea las carpetas x, y, z»: aquí «y» es una cosa más
         orden = clave in self.dic.claves_sentencia or clave in self.dic.claves_bloque
         if not orden and not self._empieza_orden_propia(q):
             return False
