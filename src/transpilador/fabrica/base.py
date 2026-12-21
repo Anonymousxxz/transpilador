@@ -111,6 +111,11 @@ def texto_intervalo(segundos):
     return "%d segundos" % s
 
 
+def numero(valor):
+    """3.5 → «3,5»; 4.0 → «4»: con coma, como se escribe en español."""
+    return ("%g" % float(valor)).replace(".", ",")
+
+
 def tamano_legible(octetos):
     """1536 → «1,5 KB»."""
     octetos = float(octetos)

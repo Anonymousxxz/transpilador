@@ -13,6 +13,7 @@ import functools
 import http.server
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -370,6 +371,17 @@ def test_temporizador(casa):
 def test_el_ordenador_sin_romper_nada(casa):
     _correr(casa, _herramienta(casa, "avísame si la batería baja del 20%"), "--auto", "--una-vez")
     _correr(casa, _herramienta(casa, "muestra cuánto ocupa la carpeta descargas"), "--auto", "--una-vez")
+
+
+def test_los_numeros_con_coma():
+    from transpilador.fabrica.base import numero
+
+    assert (numero(3.5), numero(4.0), numero(12), numero(0.25)) == ("3,5", "4", "12", "0,25")
+
+
+def test_el_disco_en_espanol(casa):
+    texto = _correr(casa, _herramienta(casa, "muestra el disco"), "--auto", "--una-vez")
+    assert re.search(r"Disco al \d+(,\d+)? % \(libres ", texto), texto
 
 
 def test_una_web_que_funciona(casa, web):

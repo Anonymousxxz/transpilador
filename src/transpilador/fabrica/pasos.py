@@ -32,7 +32,7 @@ import sys
 import time
 import zipfile
 
-from .base import extensiones_de, llano, ruta, tamano_legible, texto_intervalo, tipo_de
+from .base import extensiones_de, llano, numero, ruta, tamano_legible, texto_intervalo, tipo_de
 from .utiles import (
     FORMATOS_DE_AUDIO,
     FORMATOS_DE_IMAGEN,
@@ -105,7 +105,7 @@ def _medida(que, valor, texto, umbral=None, sentido=None, unidad="", aviso=""):
     cumple = _cumple(valor, umbral, sentido)
     if cumple and not aviso:
         aviso = "%s (%s %s%s)" % (texto, "por debajo de" if sentido == "menos" else "por encima de",
-                                  ("%g" % float(umbral)), unidad)
+                                  numero(umbral), unidad)
     return {"que": que, "valor": valor, "texto": texto, "cumple": cumple, "aviso": aviso or texto}
 
 
@@ -805,7 +805,7 @@ def cpu(h, aj, entrada):
     valor = cpu_uso()
     if valor is None:
         return _medida("procesador", None, "No puedo saber el uso del procesador en este ordenador.")
-    return _medida("procesador", valor, "El procesador está al %g%%" % valor, aj.get("umbral"), aj.get("_sentido"), "%")
+    return _medida("procesador", valor, "El procesador está al %s %%" % numero(valor), aj.get("umbral"), aj.get("_sentido"), "%")
 
 
 def memoria(h, aj, entrada):
@@ -813,7 +813,7 @@ def memoria(h, aj, entrada):
     datos = memoria_uso()
     if datos is None:
         return _medida("memoria", None, "No puedo saber la memoria de este ordenador.")
-    texto = "Memoria usada: %g%% (%s de %s; libres %s)" % (datos["porcentaje"], tamano_legible(datos["usada"]),
+    texto = "Memoria usada: %s %% (%s de %s; libres %s)" % (numero(datos["porcentaje"]), tamano_legible(datos["usada"]),
                                                           tamano_legible(datos["total"]), tamano_legible(datos["libre"]))
     return _medida("memoria", datos["porcentaje"], texto, aj.get("umbral"), aj.get("_sentido"), "%")
 
@@ -822,7 +822,7 @@ def disco(h, aj, entrada):
     """Lo lleno que está el disco."""
     carpeta = ruta(aj.get("carpeta") or os.path.expanduser("~"))
     datos = disco_uso(carpeta)
-    texto = "Disco al %g%% (libres %s de %s)" % (datos["porcentaje"], tamano_legible(datos["libre"]),
+    texto = "Disco al %s %% (libres %s de %s)" % (numero(datos["porcentaje"]), tamano_legible(datos["libre"]),
                                                 tamano_legible(datos["total"]))
     return _medida("disco", datos["porcentaje"], texto, aj.get("umbral"), aj.get("_sentido"), "%")
 
@@ -832,7 +832,7 @@ def bateria_(h, aj, entrada):
     datos = bateria()
     if datos is None:
         return _medida("batería", None, "Este ordenador no tiene batería (o no puedo leerla).")
-    texto = "Batería al %g%% (%s)" % (datos["porcentaje"], "cargando" if datos["cargando"] else "sin cargar")
+    texto = "Batería al %s %% (%s)" % (numero(datos["porcentaje"]), "cargando" if datos["cargando"] else "sin cargar")
     medida = _medida("batería", datos["porcentaje"], texto, aj.get("umbral"), aj.get("_sentido"), "%")
     if medida["cumple"] and aj.get("_sentido") == "menos" and datos["cargando"]:
         medida["cumple"] = False  # si ya se está cargando, no hace falta avisar
@@ -844,7 +844,7 @@ def temperatura_(h, aj, entrada):
     valor = temperatura()
     if valor is None:
         return _medida("temperatura", None, "No puedo leer la temperatura en este ordenador.")
-    return _medida("temperatura", valor, "Temperatura: %g °C" % valor, aj.get("umbral"), aj.get("_sentido"), " °C")
+    return _medida("temperatura", valor, "Temperatura: %s °C" % numero(valor), aj.get("umbral"), aj.get("_sentido"), " °C")
 
 
 def encendido(h, aj, entrada):
@@ -867,7 +867,7 @@ def info_sistema(h, aj, entrada):
              {"qué": "IP en la red", "valor": ip_local()}]
     datos = memoria_uso()
     if datos:
-        filas.append({"qué": "Memoria", "valor": "%s (usada al %g%%)" % (tamano_legible(datos["total"]), datos["porcentaje"])})
+        filas.append({"qué": "Memoria", "valor": "%s (usada al %s %%)" % (tamano_legible(datos["total"]), numero(datos["porcentaje"]))})
     disco_ = disco_uso(os.path.expanduser("~"))
     filas.append({"qué": "Disco", "valor": "%s libres de %s" % (tamano_legible(disco_["libre"]), tamano_legible(disco_["total"]))})
     return filas
@@ -880,7 +880,7 @@ def procesos_(h, aj, entrada):
     lista.sort(key=lambda p: (p.get(por) or 0), reverse=True)
     cuantos = int(aj.get("cuantos") or 10)
     return [{"programa": p["nombre"], "pid": p["pid"], "memoria": tamano_legible(p["memoria"]),
-             "procesador": "%s%%" % p["cpu"] if p["cpu"] is not None else "-"} for p in lista[:cuantos]]
+             "procesador": "%s %%" % numero(p["cpu"]) if p["cpu"] is not None else "-"} for p in lista[:cuantos]]
 
 
 def programa_abierto(h, aj, entrada):
@@ -1013,7 +1013,7 @@ def hacer_ping(h, aj, entrada):
             raise RuntimeError("No sé cuál es la IP del router: ponla en los ajustes (por ejemplo 192.168.1.1)")
         nombre = "El router (%s)" % host
     responde, ms = ping(host)
-    texto = "%s responde en %g ms" % (nombre, ms) if responde and ms is not None else (
+    texto = "%s responde en %s ms" % (nombre, numero(ms)) if responde and ms is not None else (
         "%s responde" % nombre if responde else "%s NO responde" % nombre)
     if aj.get("umbral") and responde and ms is not None:
         return _medida("ping", ms, texto, aj.get("umbral"), "mas", " ms")
