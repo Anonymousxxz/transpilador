@@ -475,7 +475,9 @@ REGLAS: Tuple[Regla, ...] = (
     Regla(
         "Si algo falla",
         "Si un paso falla, los de después no se hacen: te dice qué paso ha fallado y cuáles ya estaban"
-        " hechos. Si no entiende una palabra, te propone la frase corregida: escríbela así y la hace.",
+        " hechos. Si una palabra está mal escrita pero suena igual o solo le sobra o le falta una letra («mustra»,"
+        " «archibo», «ora»), la corrige, te dice cómo lo ha entendido y lo hace. Si no está seguro, te propone la"
+        " frase corregida: escríbela así y la hace.",
         (
             Ejemplo(
                 "crea carpeta prueba, entra en noexiste, crea 1.txt",
@@ -487,8 +489,15 @@ REGLAS: Tuple[Regla, ...] = (
             ),
             Ejemplo(
                 "crea carpeta prueba, mustra hola",
-                "No conoce «mustra»: propone la frase con «muestra» y no hace nada hasta que se escriba bien.",
-                "No entiendo «mustra» (en el paso 2).\n¿Querías decir «crea carpeta prueba, muestra hola»?",
+                "«mustra» está a una letra de «muestra»: lo corrige (en la consola dice «Entiendo: …» con la frase"
+                " corregida) y hace los dos pasos.",
+                "hola",
+                ("prueba/",),
+            ),
+            Ejemplo(
+                "crea carpeta prueba, mstra hola",
+                "«mstra» está más lejos: propone la frase con «muestra» y no hace nada hasta que se escriba bien.",
+                "No entiendo «mstra» (en el paso 2).\n¿Querías decir «crea carpeta prueba, muestra hola»?",
             ),
         ),
     ),

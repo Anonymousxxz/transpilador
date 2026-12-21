@@ -31,6 +31,11 @@ _METODOS = {
 #: Funciones del objeto ``_es`` que borran.
 _AYUDAS = {
     "borrar_carpeta_entera": "borrar la carpeta%s con todo lo que tiene dentro",
+    "borrar_varios": "borrar todos los archivos%s",
+    "vaciar_carpeta": "vaciar la carpeta%s (borrar todo lo que tiene dentro)",
+    "cerrar_programa": "cerrar el programa%s",
+    "apagar": "apagar el ordenador%s",
+    "reiniciar": "reiniciar el ordenador%s",
 }
 
 

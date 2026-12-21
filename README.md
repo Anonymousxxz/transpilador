@@ -214,7 +214,10 @@ Guardado: total vale 34.
 Cada frase empieza de cero: no me acuerdo de lo anterior, así que no sé qué es «eso».
 Dime entero lo que quieres que haga, por ejemplo: crea la carpeta fotos
 (es) ~> mustra total
-No entiendo «mustra».
+(Entiendo: muestra total)
+34
+(es) ~> mstra total
+No entiendo «mstra».
 ¿Querías decir «muestra total»?
 (es) ~> sí
 Cada frase empieza de cero, así que no sé a qué dices que sí. Dime entero lo que quieres que haga.

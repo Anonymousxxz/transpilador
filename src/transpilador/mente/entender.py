@@ -38,13 +38,39 @@ _RE_QUE_HAY = re.compile(
     r"^(?:que|cuales|cuales son los|cuales son las)\s+(?P<cosa>\w+)\s+(?:tengo|hay|tienes|tiene|estan|existen|corren|funcionan"
     r"|se estan ejecutando|estan funcionando|estan abiertos|estan abiertas)\b\s*(?P<resto>.*)$"
 )
+#: «quiero que me digas la fecha», «necesito que crees la carpeta»: lo que se pide va detrás.
+_RE_QUIERO_QUE = re.compile(
+    r"^(?:quiero|necesito|me gustaria|quisiera|deseo|me encantaria|me haria falta|seria genial)\s+que\s+(?:me\s+|nos\s+|te\s+)?(?P<resto>.+)$"
+)
+#: «quiero saber qué hay en notas.txt», «puedes crear la carpeta», «me podrías decir la hora».
+_RE_QUIERO = re.compile(
+    r"^(?:quiero|necesito|me gustaria|quisiera|deseo|puedes|podrias|me puedes|me podrias|nos puedes|sabes|serias capaz de"
+    r"|te importaria|tienes que|hay que|debes|voy a|vamos a)\s+(?P<resto>.+)$"
+)
+#: «necesito una carpeta llamada trabajo», «quiero un archivo notas.txt»: es crearlo.
+_RE_QUIERO_UN = re.compile(r"^(?:quiero|necesito|me hace falta|me gustaria tener|quisiera|dame|hazme)\s+(?P<resto>(?:un|una|unos|unas)\s+.+)$")
+#: «una carpeta que se llame trabajo» → «una carpeta llamada trabajo»; «…notas.txt, que se llame apuntes.txt» → «por».
+_RE_QUE_SE_LLAME = re.compile(r"(?P<coma>,\s*)?\bque se (?:llame|llamen|nombre)\b")
+#: «muestra puertos abiertos»: sin artículo («muestra los puertos abiertos» sí está en el diccionario).
+_RE_MUESTRA_SIN_ARTICULO = re.compile(
+    r"^muestra\s+(?!(?:el|la|los|las|lo|un|una|unos|unas|mi|mis|tu|tus|su|sus|este|esta|estos|estas|ese|esa|esos|esas"
+    r"|todo|toda|todos|todas|que|cual|cuales|cuanto|cuanta|cuantos|cuantas|como|donde|cuando|quien|si|no|de|del|al|a|en|con"
+    r"|por|para|y|o)\b)(?P<resto>[a-zñ]{3,}(?:\s+[a-zñ]+){0,4})$"
+)
+#: «una carpeta llamada trabajo» (el «quiero» ya se ha quitado): sin verbo y con «un/una», es crearlo.
+_RE_UN_SIN_VERBO = re.compile(r"^(?:un|una|unos|unas)\s+\w+")
 #: Palabras que no cambian lo que se pide.
 _RELLENO = re.compile(
     r"\b(?:ahora mismo|de una vez|un momento|si puedes|si no te importa|rapidamente|rapido|simplemente|porfa|por favor"
     r"|anda|venga|oye|ya|todos|todas)\b\s*"
 )
 #: Tú en presente («¿me creas la carpeta?», «¿borras eso?»): la orden es la misma.
-_TU_IRREGULARES = {"haces": "haz", "pones": "pon", "dices": "di", "sales": "sal", "vas": "ve", "tienes": "ten", "vienes": "ven"}
+_TU_IRREGULARES = {
+    "haces": "haz", "pones": "pon", "dices": "di", "sales": "sal", "vas": "ve", "tienes": "ten", "vienes": "ven",
+    # «que me digas», «que hagas»: lo mismo pedido con «que»
+    "digas": "di", "hagas": "haz", "pongas": "pon", "salgas": "sal", "vayas": "ve", "tengas": "ten", "vengas": "ven",
+    "des": "da", "veas": "mira", "sepas": "dime",
+}
 #: Verbos que en el diccionario se dicen de otra manera.
 _SINONIMOS = {
     "ensena": "muestra", "ensename": "muestra", "lista": "muestra", "listame": "muestra", "dime": "muestra",
@@ -52,7 +78,7 @@ _SINONIMOS = {
     "quita": "borra", "fabrica": "crea", "genera": "crea", "haz": "crea",
     # Solo se usan si la frase no se entiende tal cual («pon 5 en x» ya se entiende, y es otra cosa).
     "pon": "muestra", "ponme": "muestra", "saca": "muestra", "dame": "muestra", "muestrame": "muestra",
-    "escribeme": "muestra", "cuentame": "muestra", "averigua": "muestra",
+    "escribeme": "muestra", "cuentame": "muestra", "averigua": "muestra", "di": "muestra",
 }
 
 _MAX_CANDIDATAS = 40
@@ -65,6 +91,24 @@ def _trozo(original: str, normal: str, inicio: int) -> Tuple[str, str]:
 def _variantes(original: str, normal: str) -> List[Tuple[str, str]]:
     """Una vuelta de reescrituras: cada una cambia una sola cosa de la frase."""
     salen: List[Tuple[str, str]] = []
+    for patron in (_RE_QUIERO_QUE, _RE_QUIERO):
+        m = patron.match(normal)
+        if m:  # «quiero que me digas la hora» → «digas la hora»; «puedes crear la carpeta» → «crear la carpeta»
+            salen.append(_trozo(original, normal, m.start("resto")))
+    m = _RE_QUIERO_UN.match(normal)
+    if m:  # «necesito una carpeta llamada trabajo» → «crea una carpeta llamada trabajo»
+        resto_o, resto_n = _trozo(original, normal, m.start("resto"))
+        salen.append(("crea " + resto_o, "crea " + resto_n))
+    m = _RE_MUESTRA_SIN_ARTICULO.match(normal)
+    if m:  # «muestra puertos abiertos» → «muestra los puertos abiertos»
+        resto_o, resto_n = _trozo(original, normal, m.start("resto"))
+        for articulo in ("los", "las", "el", "la", "mi", "mis"):
+            salen.append(("muestra %s %s" % (articulo, resto_o), "muestra %s %s" % (articulo, resto_n)))
+    m = _RE_QUE_SE_LLAME.search(normal)
+    if m:  # «una carpeta que se llame trabajo» → «llamada trabajo»; «notas.txt, que se llame apuntes.txt» → «por»
+        cambio = " por " if m.group("coma") else " llamada "
+        salen.append((original[: m.start()].rstrip() + cambio + original[m.end():].lstrip(),
+                      normal[: m.start()].rstrip() + cambio + normal[m.end():].lstrip()))
     m = _RE_VER.match(normal)
     if m:  # «ver mis puertos» → «muestra mis puertos» (y también «mis puertos», que a veces se entiende solo)
         resto_o, resto_n = _trozo(original, normal, m.start("resto"))
@@ -104,8 +148,19 @@ def _variantes(original: str, normal: str) -> List[Tuple[str, str]]:
             salen.append((_TU_IRREGULARES[primera] + " " + resto_o, _TU_IRREGULARES[primera] + " " + resto_n))
         elif primera.endswith(("as", "es")) and len(primera) > 4:
             salen.append((primera[:-1] + " " + resto_o, primera[:-1] + " " + resto_n))
-            if primera.endswith("es"):  # «crees» (que crees la carpeta) → «crea»
-                salen.append((primera[:-2] + "a " + resto_o, primera[:-2] + "a " + resto_n))
+            if primera.endswith("es"):  # «crees» (que crees la carpeta) → «crea»; «busques» → «busca»
+                raiz = primera[:-2]
+                raiz = raiz[:-2] + "c" if raiz.endswith("qu") else raiz[:-1] if raiz.endswith("gu") else raiz
+                salen.append((raiz + "a " + resto_o, raiz + "a " + resto_n))
+            else:  # «abras» (que abras la carpeta) → «abre»
+                salen.append((primera[:-2] + "e " + resto_o, primera[:-2] + "e " + resto_n))
+        # «pásame», «búscame», «enséñame»: la orden sin el «me»
+        if primera.endswith("me") and len(primera) > 4 and primera not in ("dime",):
+            salen.append((primera[:-2] + " " + resto_o, primera[:-2] + " " + resto_n))
+        # «cámbiale el nombre a…», «dale la vuelta a…»: el «le» es lo que viene detrás
+        if primera.endswith(("le", "les")) and len(primera) > 4 and re.search(r"\b(?:a|al)\b", resto_n):
+            raiz = primera[:-3] if primera.endswith("les") else primera[:-2]
+            salen.append((raiz + " " + resto_o, raiz + " " + resto_n))
         # «querer crear», «poder borrar»...: el infinitivo es la orden
         orden = orden_de(primera) if primera.endswith(("ar", "er", "ir")) else ""
         if orden and orden != primera:
@@ -138,7 +193,17 @@ def reescrituras(texto: str) -> List[str]:
     vistas = {normal}
     salida: List[str] = []
     nivel = [(original, normal)]
-    for _ in range(3):
+    if _RE_UN_SIN_VERBO.match(normal):
+        # «(quiero) una carpeta llamada trabajo», «(necesito) un archivo notas.txt»: es crearlo
+        salida.append("crea " + original)
+        vistas.add("crea " + normal)
+        nivel.append(("crea " + original, "crea " + normal))
+    elif not normal.startswith(("muestra ", "crea ", "borra ")) and len(normal.split()) <= 6:
+        # «puertos abiertos», «dirección ip», «la batería»: sin verbo, es que se quiere ver
+        salida.append("muestra " + original)
+        vistas.add("muestra " + normal)
+        nivel.append(("muestra " + original, "muestra " + normal))
+    for _ in range(4):
         siguiente: List[Tuple[str, str]] = []
         for o, n in nivel:
             for nuevo_o, nuevo_n in _variantes(o, n):
@@ -165,18 +230,35 @@ def _limpia(traduccion: Traduccion, conocidos: Iterable[str]) -> bool:
     return not (_sin_definir(arbol) - set(conocidos))
 
 
+def _solo_guarda(traduccion: Traduccion) -> bool:
+    """True si lo único que hace es guardar algo en una variable (sin enseñar nada)."""
+    try:
+        arbol = ast.parse(traduccion.codigo)
+    except SyntaxError:
+        return False
+    cuerpo = [n for n in arbol.body if not isinstance(n, (ast.Import, ast.ImportFrom))]
+    return bool(cuerpo) and all(isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign)) for n in cuerpo)
+
+
 def interpretar(
-    texto: str, traducir: Callable[[str], Traduccion], conocidos: Iterable[str] = ()
+    texto: str, traducir: Callable[[str], Traduccion], conocidos: Iterable[str] = (), tal_cual: bool = False
 ) -> Optional[Tuple[str, Traduccion]]:
     """La reescritura de ``texto`` que se entiende entera (y su traducción), o None si ninguna.
 
     :param conocidos: los nombres que ya existen (las variables de la sesión).
+    :param tal_cual: probar también ``texto`` tal cual, antes que sus reescrituras
+        (para una frase ya corregida, que quizá se entiende sin cambiar nada más).
     """
     conocidos = set(conocidos)
     if "\n" in texto.strip() or any(comilla in texto for comilla in "\"«»“”"):
         return None  # lo que va entre comillas se dice tal cual: no se reinterpreta
+    pregunta = "?" in texto or bool(re.match(r"^(?:que|cual|cuales|cuanto|cuanta|cuantos|cuantas|como|donde|cuando|quien)\b",
+                                             normalizar(texto.strip("¿¡ "))))
     mejor: Optional[Tuple[str, Traduccion]] = None
-    for candidata in reescrituras(texto):
+    candidatas = reescrituras(texto)
+    if tal_cual:
+        candidatas.insert(0, " ".join(texto.split()))
+    for candidata in candidatas:
         try:
             traduccion = traducir(candidata)
         except ErrorEspanol:
@@ -185,6 +267,8 @@ def interpretar(
             continue
         if not _limpia(traduccion, conocidos):
             continue
+        if pregunta and _solo_guarda(traduccion):
+            continue  # «qué día será dentro de 10 días» no es guardar algo en «día»
         if traduccion.dudas == 0:
             return candidata, traduccion
         if mejor is None or traduccion.dudas < mejor[1].dudas:

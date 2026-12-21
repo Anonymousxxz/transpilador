@@ -541,12 +541,17 @@ ENTRADAS: List[Entrada] = [
         python="[x.name for x in os.scandir(r) if x.is_dir()]",
         formas=con_texto(
             con_articulo(["(carpetas|subcarpetas|directorios|subdirectorios) (de|que hay en|que tiene|dentro de) " + _CARPETA + " {r}"])
-        ),
+        )
+        # «muestra las carpetas», «muestra solo las carpetas de aquí»
+        + ["(las|solo las|todas las|mis) (carpetas|subcarpetas|directorios) [que hay] [aqui|de aqui|en esta carpeta|de esta carpeta]"],
         codigo=_listar("carpetas"),
         tipo="list",
         importa=("os",),
         descripcion="Las carpetas que hay dentro de una carpeta",
-        ejemplos=[("muestra las carpetas de fotos", "print(_es.nombres(x.name for x in os.scandir('fotos') if x.is_dir()))")],
+        ejemplos=[
+            ("muestra las carpetas de fotos", "print(_es.nombres(x.name for x in os.scandir('fotos') if x.is_dir()))"),
+            ("muestra solo las carpetas", "print(_es.nombres(x.name for x in os.scandir() if x.is_dir()))"),
+        ],
     ),
     Entrada(
         python="pathlib.Path(r).rglob('*')",

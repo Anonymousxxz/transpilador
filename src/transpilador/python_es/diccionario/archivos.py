@@ -538,6 +538,22 @@ def _leer(v: Valores, p: Any) -> Optional[Nodo]:
     return _contenido(v, p)
 
 
+#: Lo que se puede enseñar como texto: «muestra notas.txt» enseña lo que pone.
+_DE_TEXTO = frozenset("txt csv tsv json md log ini cfg conf yaml yml xml html htm py es sql sh bat js css".split())
+
+
+def _mostrar_si_es_de_texto(v: Valores, p: Any) -> Optional[Resultado]:
+    """«muestra notas.txt»: con un nombre de archivo de texto, enseñar lo que pone (no el nombre)."""
+    ext, r = v.get("r_ext"), v.get("r")
+    if not isinstance(ext, Nodo) or ext.fin <= ext.inicio or not isinstance(r, Nodo) or r.fin <= r.inicio:
+        return None
+    if len(p.texto_original(r.inicio, r.fin).split()) != 1:
+        return None  # «muestra la ruta completa de notas.txt» es otra cosa
+    if p.texto_original(ext.inicio, ext.fin).strip().lower() not in _DE_TEXTO or not juntar_extension(v, p, "r"):
+        return None
+    return _mostrar_archivo(v, p)
+
+
 def _mostrar_archivo(v: Valores, p: Any) -> Optional[Resultado]:
     """«lee el archivo notas.txt» como orden: enseña lo que pone."""
     f = _abierto_en(v, p)
@@ -737,6 +753,12 @@ def _reemplazar_en_archivo(v: Valores, p: Any) -> Optional[Resultado]:
     )
 
 
+#: Direcciones de páginas web («google.com», «www.marca.es/deportes»).
+_RE_WEB = re.compile(
+    r"(https?://)?(www\.)?[\w\-]+(\.[\w\-]+)*\.(com|es|org|net|io|dev|edu|gob|gov|info|me|tv|co|uk|eu|app|cat|ai)(/\S*)?"
+)
+
+
 def _abrir(modo: str):
     """``with open(...) as f:``: el archivo queda abierto dentro del bloque."""
 
@@ -744,6 +766,8 @@ def _abrir(modo: str):
         if not preparar_rutas(v, p, "r"):
             return None
         r: Nodo = v["r"]
+        if not modo and "f" not in v and r.es_literal and isinstance(r.valor, str) and _RE_WEB.fullmatch(r.valor.lower()):
+            return None  # «abre google.com»: es una página, no un archivo
         nombre = v.get("f") or ("fichero" if r.codigo == "archivo" else "archivo")
         extra = ", %r" % modo if modo else ""
         return Resultado(
@@ -927,14 +951,20 @@ ENTRADAS: List[Entrada] = [
                 "(contenido de|lo que pone en|lo que hay en|lo que dice|lo que tiene|texto de|todo lo que pone en|lee|leer|lee todo|lee entero) [el] <archivos_fichero> {r}",
                 "(lo que pone|lo que dice|lo que tiene) [el] <archivos_fichero> {r}",
                 "(contenido de|lo que pone en|lo que hay en|lo que dice|todo lo que pone en|lee|leer|lee todo) {r}",
+                # «qué hay en notas.txt», «qué pone en la lista.txt», «qué tiene dentro el archivo datos.csv»
+                "(que|lo que) (hay|pone|dice|tiene|contiene|lleva) (en|dentro de) [el] [<archivos_fichero>] {r}",
+                "(que|lo que) (hay|pone|dice|tiene|contiene|lleva) dentro [el] [<archivos_fichero>] {r}",
             ]
-        ),
+        )
+        # «qué tiene notas.txt», «qué pone datos.csv»: sin «en», solo con un nombre de archivo
+        + ["(que|lo que) (tiene|pone|dice|contiene|lleva) [el] [<archivos_fichero>] {r:texto} . {r_ext:texto}"],
         codigo=_leer,
         tipo="str",
         descripcion="Lo que pone en un archivo de texto (todo junto, sin el salto de línea del final)",
         ejemplos=[
             ("texto vale contenido del archivo notas.txt", "texto = _es.leer_archivo('notas.txt').rstrip('\\n')"),
             ("muestra lo que pone en notas.txt", "print(_es.leer_archivo('notas.txt').rstrip('\\n'))"),
+            ("muestra que hay en el archivo notas.txt", "print(_es.leer_archivo('notas.txt').rstrip('\\n'))"),
             ("frase vale el contenido de ruta", "frase = _es.leer_archivo(ruta).rstrip('\\n')"),
             ("texto vale el contenido de salida.txt", "texto = _es.leer_archivo('salida.txt').rstrip('\\n')"),
         ],
@@ -952,6 +982,18 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[
             ("lee el archivo notas.txt", "print(_es.leer_archivo('notas.txt').rstrip('\\n'))"),
             ("muestra el fichero salida.txt", "print(_es.leer_archivo('salida.txt').rstrip('\\n'))"),
+        ],
+    ),
+    Entrada(
+        python="print(open('notas.txt').read())",
+        formas=["<mostrar> {r:texto} . {r_ext:texto}"],
+        codigo=_mostrar_si_es_de_texto,
+        clase="sentencia",
+        descripcion="Enseña lo que pone en un archivo de texto dicho por su nombre («muestra notas.txt»)",
+        nota="Para enseñar el nombre tal cual, entre comillas: muestra \"notas.txt\".",
+        ejemplos=[
+            ("muestra notas.txt", "print(_es.leer_archivo('notas.txt').rstrip('\\n'))"),
+            ("enséñame datos.csv", "print(_es.leer_archivo('datos.csv').rstrip('\\n'))"),
         ],
     ),
     Entrada(
@@ -1011,7 +1053,9 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="open(r).read().splitlines()[:n]",
-        formas=con_extension(["(primeras) {n} (lineas|renglones) de " + _ARCHIVO + " {r}"]),
+        formas=con_extension(
+            ["(primeras) {n} (lineas|renglones) de " + _ARCHIVO + " {r}", "{n} primeras (lineas|renglones) de " + _ARCHIVO + " {r}"]
+        ),
         codigo=_varias_lineas("primeras"),
         tipo="list",
         descripcion="Las primeras líneas de un archivo",
@@ -1019,7 +1063,9 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="open(r).read().splitlines()[-n:]",
-        formas=con_extension(["(ultimas) {n} (lineas|renglones) de " + _ARCHIVO + " {r}"]),
+        formas=con_extension(
+            ["(ultimas) {n} (lineas|renglones) de " + _ARCHIVO + " {r}", "{n} ultimas (lineas|renglones) de " + _ARCHIVO + " {r}"]
+        ),
         codigo=_varias_lineas("ultimas"),
         tipo="list",
         descripcion="Las últimas líneas de un archivo",
@@ -1287,6 +1333,7 @@ ENTRADAS: List[Entrada] = [
                 "(cuanto ocupa|cuanto pesa|cuantos bytes ocupa|cuantos bytes tiene|cuantos bytes pesa) " + _ARCHIVO + " {r}",
                 "(tamaño|tamaño en bytes|peso) de [el] <archivos_fichero> {r}",
                 "(peso) de {r}",
+                "(que tamaño tiene|que tamaño ocupa|cuanto espacio ocupa|que peso tiene) " + _ARCHIVO + " {r}",
             ]
         )
         + ["(tamaño|tamaño en bytes) de {r:texto} . {r_ext:texto}"],

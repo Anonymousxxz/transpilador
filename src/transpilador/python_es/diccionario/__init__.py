@@ -112,6 +112,7 @@ AREAS = (
     "clases",
     "avanzado",
     "tortuga",
+    "tareas",
 )
 
 

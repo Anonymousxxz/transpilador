@@ -530,10 +530,19 @@ def test_vuelve_atras_sigue_siendo_salir_a_la_carpeta_de_arriba(tmp_path, monkey
 # ---------------------------------------------------------------------------
 
 
+def test_una_falta_que_suena_igual_o_de_una_letra_se_corrige_y_se_hace():
+    consola, salida = hablar()
+    assert consola.procesar("mustra hola") == 0
+    assert salida.getvalue() == "(Entiendo: muestra hola)\nhola\n"
+    consola, salida = hablar()
+    assert consola.procesar("dime la ora") == 0
+    assert salida.getvalue().startswith("(Entiendo: dime la hora)\n")
+
+
 def test_una_errata_se_propone_corregida_pero_no_se_espera_un_si():
     consola, salida = hablar()
-    assert consola.procesar("mustra hola") == 1
-    assert salida.getvalue() == "No entiendo «mustra».\n¿Querías decir «muestra hola»?\n"
+    assert consola.procesar("mstra hola") == 1
+    assert salida.getvalue() == "No entiendo «mstra».\n¿Querías decir «muestra hola»?\n"
     respuesta = decir(consola, salida, "sí")
     assert respuesta.startswith("Cada frase empieza de cero, así que no sé a qué dices que sí.")
     assert "hola\n" not in respuesta
@@ -541,7 +550,7 @@ def test_una_errata_se_propone_corregida_pero_no_se_espera_un_si():
 
 def test_a_la_propuesta_decir_que_no_tampoco_es_contestar():
     consola, salida = hablar()
-    consola.procesar("mustra hola")
+    consola.procesar("mstra hola")
     assert decir(consola, salida, "no") == "De acuerdo, no hago nada.\n"
 
 
@@ -553,8 +562,8 @@ def test_lo_que_no_se_parece_a_nada_se_dice_como_siempre():
 
 def test_sin_conversar_la_propuesta_es_la_misma():
     consola, salida = hablar(conversa=False)
-    assert consola.procesar("mustra hola") == 1
-    assert salida.getvalue() == "No entiendo «mustra».\n¿Querías decir «muestra hola»?\n"
+    assert consola.procesar("mstra hola") == 1
+    assert salida.getvalue() == "No entiendo «mstra».\n¿Querías decir «muestra hola»?\n"
 
 
 # ---------------------------------------------------------------------------

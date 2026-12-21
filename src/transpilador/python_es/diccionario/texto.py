@@ -325,8 +325,8 @@ def _reemplazar(v: Valores, p: Any) -> Optional[Nodo]:
 def _cambiar_en(v: Valores, p: Any) -> Optional[Resultado]:
     """«cambia a por b en frase» → ``frase = frase.replace('a', 'b')``."""
     destino: Destino = v["destino"]
-    if destino.tipo not in (None, "str"):
-        return None
+    if destino.tipo not in (None, "str") or destino.nuevos:
+        return None  # «reemplaza a por e en casa»: «casa» no es una variable, es el texto
     a = _caracter(v["a"], p)
     b = v["b"]
     b = literal("", inicio=b.inicio, fin=b.fin) if b.tipo == "none" else _caracter(b, p)
