@@ -633,7 +633,7 @@ PLANTILLAS: List[Plantilla] = [
         descripcion="el tres en raya contra el ordenador",
         uso="Elige casilla con un número del 1 al 9.",
         codigo=juegos.TRES_EN_RAYA,
-        nombres=("tres en raya", "tres en linea", "tic tac toe", "tateti", "tres en ralla"),
+        nombres=("tres en raya", "tres en linea", "3 en raya", "3 en linea", "tic tac toe", "tateti", "tres en ralla"),
         juego=True,
     ),
     Plantilla(

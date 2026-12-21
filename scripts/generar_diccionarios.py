@@ -287,8 +287,9 @@ REGLAS: Tuple[Regla, ...] = (
     Regla(
         "Lo de antes: ella, ahí, él",
         "No hace falta repetir los nombres. «ella», «esa», «ahí», «allí» y «dentro» son la última carpeta"
-        " que has nombrado; «él» y «ese», el último archivo. Vale en la misma frase, en las líneas"
-        " siguientes de un programa y en las órdenes siguientes de la consola.",
+        " que has nombrado; «él» y «ese», el último archivo. Vale en la misma frase y en las líneas"
+        " siguientes de un programa. En la consola cada frase empieza de cero: lo nombrado en otra frase no"
+        " cuenta.",
         (
             Ejemplo(
                 "crea la carpeta prueba, entra en ella, crea 1.txt",
@@ -312,9 +313,12 @@ REGLAS: Tuple[Regla, ...] = (
                 ("notas.txt",),
             ),
             Ejemplo(
-                "crea la carpeta prueba\nentra en ella\ncrea 1.txt",
-                "Lo mismo en tres órdenes seguidas: «ella» se acuerda de «prueba».",
-                quedan=("prueba/", "prueba/1.txt"),
+                "crea la carpeta prueba\ncrea 1.txt ahí",
+                "En dos frases de la consola, «ahí» no se acuerda de «prueba»: cada frase empieza de cero.",
+                "No sé qué carpeta es «ahí»: no se ha nombrado ninguna antes en la misma orden (cada línea empieza de"
+                " cero). Di su nombre, por ejemplo: «crea 1.txt en prueba».\n"
+                "Escribe «ayuda» para ver lo que sé hacer, o pregúntame: cómo ordeno una lista",
+                ("prueba/",),
             ),
         ),
     ),
@@ -471,8 +475,7 @@ REGLAS: Tuple[Regla, ...] = (
     Regla(
         "Si algo falla",
         "Si un paso falla, los de después no se hacen: te dice qué paso ha fallado y cuáles ya estaban"
-        " hechos. Si no entiende una palabra, te propone la frase corregida, y si contestas «s», la hace"
-        " entera.",
+        " hechos. Si no entiende una palabra, te propone la frase corregida: escríbela así y la hace.",
         (
             Ejemplo(
                 "crea carpeta prueba, entra en noexiste, crea 1.txt",
@@ -483,18 +486,17 @@ REGLAS: Tuple[Regla, ...] = (
                 ("prueba/",),
             ),
             Ejemplo(
-                "crea carpeta prueba, mustra hola\ns",
-                "No conoce «mustra»: propone «muestra» y, al contestar «s», hace los dos pasos.",
-                "No entiendo «mustra» (en el paso 2).\n¿Querías decir «crea carpeta prueba, muestra hola»?\nhola",
-                ("prueba/",),
+                "crea carpeta prueba, mustra hola",
+                "No conoce «mustra»: propone la frase con «muestra» y no hace nada hasta que se escriba bien.",
+                "No entiendo «mustra» (en el paso 2).\n¿Querías decir «crea carpeta prueba, muestra hola»?",
             ),
         ),
     ),
     Regla(
         "Crear programas: «créame un programa que…»",
         "Pide un programa como se lo pedirías a una persona y lo crea en un archivo de Python, en la carpeta"
-        " en la que estás o en la que digas. No lo pone en marcha: te dice cómo se usa, y con «pruébalo» lo"
-        " prueba aquí mismo. Lo que describes con pasos sencillos se convierte en órdenes; si es algo que ya"
+        " en la que estás o en la que digas. No lo pone en marcha: te dice cómo se usa («ejecuta saludo.py» lo"
+        " prueba aquí mismo). Lo que describes con pasos sencillos se convierte en órdenes; si es algo que ya"
         " sabe hacer entero (una calculadora, un temporizador, un escáner de puertos, una lista de tareas, una"
         " agenda, un juego...), lo hace con lo que le pidas además. El programa funciona solo, con Python, sin"
         " el transpilador. Nunca enseña el código.",
@@ -508,8 +510,8 @@ REGLAS: Tuple[Regla, ...] = (
                 ("contar.py",),
             ),
             Ejemplo(
-                "crea un programa que pida el nombre y salude\npruébalo",
-                "Lo crea y, con «pruébalo», lo pone en marcha (aquí se contesta «Ana»).",
+                "crea un programa que pida el nombre y salude\nejecuta saludo.py",
+                "Lo crea y, con «ejecuta saludo.py», lo pone en marcha aquí mismo (aquí se contesta «Ana»).",
                 "He creado saludo.py, un programa que pida el nombre y salude.\n"
                 "Para usarlo: ejecuta saludo.py   (o en la terminal: python3 saludo.py)\n"
                 "Ejecútalo y contesta a lo que te pregunte.\n"
@@ -519,7 +521,7 @@ REGLAS: Tuple[Regla, ...] = (
                 ("Ana",),
             ),
             Ejemplo(
-                "hazme un programa que calcule el área de un círculo\npruébalo",
+                "hazme un programa que calcule el área de un círculo\nejecuta area.py",
                 "Sabe fórmulas: áreas, perímetros, volúmenes, el IMC, el IVA, descuentos, propinas, grados y millas."
                 " Pide lo que falta y da el resultado redondeado.",
                 "He creado area.py, un programa que calcule el área de un círculo.\n"
@@ -552,45 +554,40 @@ REGLAS: Tuple[Regla, ...] = (
                 ("juegos/", "juegos/adivina_el_numero.py"),
             ),
             Ejemplo(
-                "hazme un juego\nel ahorcado",
-                "Si falta saber algo, lo pregunta.",
-                "¿Qué juego quieres? Sé hacer estos: adivina el número, dados, piedra, papel o tijera, el ahorcado,"
-                " tres en raya, preguntas de cultura general, la serpiente.\n"
+                "hazme un juego",
+                "Si falta saber algo, te dice cómo pedirlo entero (no se queda esperando la respuesta).",
+                "No me has dicho qué juego quieres. Sé hacer estos: adivina el número, dados, piedra, papel o tijera,"
+                " el ahorcado, tres en raya, preguntas de cultura general, la serpiente.\n"
+                "Pídemelo entero, por ejemplo: hazme el juego del ahorcado",
+            ),
+            Ejemplo(
+                "hazme el juego del ahorcado",
+                "Dicho entero, lo crea.",
                 "He creado ahorcado.py, el juego del ahorcado.\n"
                 "Para usarlo: ejecuta ahorcado.py   (o en la terminal: python3 ahorcado.py)\n"
                 "Escribe una letra (o la palabra entera) en cada turno.",
                 ("ahorcado.py",),
             ),
-            Ejemplo(
-                "x vale 5\nmuestra x por 2\nguarda esto como programa doble.py",
-                "Lo que llevas hecho en la consola, en un programa de Python.",
-                "10\n"
-                "He creado doble.py: lo que llevamos (2 órdenes), en Python. Funciona solo, sin el transpilador.\n"
-                "Para usarlo: ejecuta doble.py   (o en la terminal: python3 doble.py)",
-                ("doble.py",),
-            ),
         ),
     ),
     Regla(
-        "Enseñarle frases nuevas: «cuando diga…»",
-        "Le puedes enseñar tus propias frases: «cuando diga X, haz Y». Y si no entiende algo, se lo dices de"
-        " otra manera y sale bien, «apréndelo» hace que la próxima vez entienda lo primero. Se acuerda también"
-        " otro día; «¿qué recuerdas?» enseña lo aprendido y «olvida lo de X» lo borra.",
+        "Cada frase empieza de cero",
+        "No es una conversación: cada frase se entiende sola, sin acordarse de las anteriores. Tú le pides algo"
+        " entero y lo hace. De una frase a otra solo queda lo que creas a propósito: los archivos, la carpeta en"
+        " la que estás y lo que guardas con nombre. «empieza de cero» borra lo guardado con nombre.",
         (
+            Ejemplo("total vale 5\nmuestra total más 1", "Lo guardado con nombre se queda para las frases siguientes.", "6"),
             Ejemplo(
-                "cuando diga buenos días, haz muestra hola\nbuenos días",
-                "Desde ahora, «buenos días» enseña «hola».",
-                "Aprendido: cuando digas «buenos días», haré «muestra hola».\nhola",
+                "crea la carpeta fotos\nentra en fotos\ncrea 1.txt",
+                "La carpeta en la que estás también se queda, como en una terminal.",
+                quedan=("fotos/", "fotos/1.txt"),
             ),
             Ejemplo(
-                "haz magia\nmuestra 42\napréndelo\nhaz magia",
-                "No entiende «haz magia»; «muestra 42» sí, y con «apréndelo» «haz magia» pasa a querer decir eso.",
-                "Entiendo «haz», pero a la frase le falta algo.\n"
-                "Por ejemplo: haz una pausa   ·   haz una pausa de 3 segundos\n"
-                "Escribe «ayuda haz» para ver todas las maneras de decirlo.\n"
-                "42\n"
-                "Aprendido: cuando digas «haz magia», haré «muestra 42».\n"
-                "42",
+                "5 más 3\nmuestra eso por 2",
+                "«eso» no es lo de la frase anterior: hay que decirlo entero.",
+                "8\n"
+                "Cada frase empieza de cero: no me acuerdo de lo anterior, así que no sé qué es «eso».\n"
+                "Dime entero lo que quieres que haga, por ejemplo: crea la carpeta fotos",
             ),
         ),
     ),

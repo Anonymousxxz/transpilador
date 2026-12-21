@@ -180,9 +180,7 @@ def test_la_charla_da_lo_que_dice(tmp_path, monkeypatch):
         antes = len(salida.getvalue())
         consola.procesar(frase)
         assert salida.getvalue()[antes:].splitlines() == esperado, frase
-    assert (tmp_path / "cuentas.es").read_text(encoding="utf-8").splitlines()[3:] == [
-        "x vale 17", "¿x es primo?", "el doble de x", "guarda 34 en total", "muestra total", "lista vale [3, 1, 2]", "ordena lista",
-    ]
+    assert sorted(os.listdir(str(tmp_path))) == ["fotos"] and (tmp_path / "fotos" / "1.txt").is_file()
 
 
 def _sesion(marca: str):
@@ -198,7 +196,7 @@ def _sesion(marca: str):
 
 
 def test_la_sesion_de_la_ia_da_lo_que_dice(tmp_path, monkeypatch):
-    """Crear programas, entender frases libres y aprender: la sesión del README, dicha tal cual."""
+    """Crear programas y entender frases libres: la sesión del README, dicha tal cual."""
     monkeypatch.chdir(tmp_path)
     turnos = _sesion("ia")
     assert len(turnos) >= 10
@@ -208,7 +206,7 @@ def test_la_sesion_de_la_ia_da_lo_que_dice(tmp_path, monkeypatch):
         antes = len(salida.getvalue())
         consola.procesar(frase)
         assert salida.getvalue()[antes:].splitlines() == esperado, frase
-    assert sorted(os.listdir(tmp_path)) == ["ahorcado.py", "carpetas.py", "contar.py", "fotos", "trabajo"]
+    assert sorted(os.listdir(tmp_path)) == ["ahorcado.py", "contar.py", "fotos", "música"]
 
 
 @pytest.mark.parametrize("frase, archivo", [tuple(fila) for fila in _filas("crear")])

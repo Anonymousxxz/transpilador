@@ -19,7 +19,7 @@ Se escribe en la consola del transpilador («muestra hola»), o en un programa `
   - [Repetir hasta conseguirlo: bucle](#repetir-hasta-conseguirlo-bucle)
   - [Si algo falla](#si-algo-falla)
   - [Crear programas: «créame un programa que…»](#crear-programas-creame-un-programa-que)
-  - [Enseñarle frases nuevas: «cuando diga…»](#ensenarle-frases-nuevas-cuando-diga)
+  - [Cada frase empieza de cero](#cada-frase-empieza-de-cero)
   - [Dilo con tus palabras](#dilo-con-tus-palabras)
 - [Recetas para automatizar](#recetas-para-automatizar)
   - [Ordenar las fotos](#ordenar-las-fotos)
@@ -72,7 +72,7 @@ La coma separa los pasos y dice el orden: primero se hace lo primero y, cuando h
 
 ### Lo de antes: ella, ahí, él
 
-No hace falta repetir los nombres. «ella», «esa», «ahí», «allí» y «dentro» son la última carpeta que has nombrado; «él» y «ese», el último archivo. Vale en la misma frase, en las líneas siguientes de un programa y en las órdenes siguientes de la consola.
+No hace falta repetir los nombres. «ella», «esa», «ahí», «allí» y «dentro» son la última carpeta que has nombrado; «él» y «ese», el último archivo. Vale en la misma frase y en las líneas siguientes de un programa. En la consola cada frase empieza de cero: lo nombrado en otra frase no cuenta.
 
 | Escribes | Qué pasa | Sale en pantalla |
 |---|---|---|
@@ -80,7 +80,7 @@ No hace falta repetir los nombres. «ella», «esa», «ahí», «allí» y «de
 | «crea la carpeta prueba y entra, crea 1.txt» | «entra» a secas entra en la última carpeta. | (nada) |
 | «crea la carpeta fotos, crea a.jpg ahí» | Crea «a.jpg» dentro de «fotos». | (nada) |
 | «crea notas.txt, escribe hola en él, muestra el contenido de él» | Escribe «hola» en «notas.txt» y enseña lo que tiene. | hola |
-| «crea la carpeta prueba»<br>«entra en ella»<br>«crea 1.txt» | Lo mismo en tres órdenes seguidas: «ella» se acuerda de «prueba». | (nada) |
+| «crea la carpeta prueba»<br>«crea 1.txt ahí» | En dos frases de la consola, «ahí» no se acuerda de «prueba»: cada frase empieza de cero. | No sé qué carpeta es «ahí»: no se ha nombrado ninguna antes en la misma orden (cada línea empieza de cero). Di su nombre, por ejemplo: «crea 1.txt en prueba».<br>Escribe «ayuda» para ver lo que sé hacer, o pregúntame: cómo ordeno una lista |
 
 <a id="varios-a-la-vez"></a>
 
@@ -164,39 +164,40 @@ En un nombre, «{n}» se cambia por lo que vale «n» en ese momento (vale con c
 
 ### Si algo falla
 
-Si un paso falla, los de después no se hacen: te dice qué paso ha fallado y cuáles ya estaban hechos. Si no entiende una palabra, te propone la frase corregida, y si contestas «s», la hace entera.
+Si un paso falla, los de después no se hacen: te dice qué paso ha fallado y cuáles ya estaban hechos. Si no entiende una palabra, te propone la frase corregida: escríbela así y la hace.
 
 | Escribes | Qué pasa | Sale en pantalla |
 |---|---|---|
 | «crea carpeta prueba, entra en noexiste, crea 1.txt» | Falla el paso 2: «prueba» ya está creada, pero «1.txt» no se crea. | Error en el paso 2 de 3: No existe el archivo o carpeta «noexiste».<br>» entra en noexiste<br>(El paso 1 ya está hecho; los de después, no.) |
-| «crea carpeta prueba, mustra hola»<br>«s» | No conoce «mustra»: propone «muestra» y, al contestar «s», hace los dos pasos. | No entiendo «mustra» (en el paso 2).<br>¿Querías decir «crea carpeta prueba, muestra hola»?<br>hola |
+| «crea carpeta prueba, mustra hola» | No conoce «mustra»: propone la frase con «muestra» y no hace nada hasta que se escriba bien. | No entiendo «mustra» (en el paso 2).<br>¿Querías decir «crea carpeta prueba, muestra hola»? |
 
 <a id="crear-programas-creame-un-programa-que"></a>
 
 ### Crear programas: «créame un programa que…»
 
-Pide un programa como se lo pedirías a una persona y lo crea en un archivo de Python, en la carpeta en la que estás o en la que digas. No lo pone en marcha: te dice cómo se usa, y con «pruébalo» lo prueba aquí mismo. Lo que describes con pasos sencillos se convierte en órdenes; si es algo que ya sabe hacer entero (una calculadora, un temporizador, un escáner de puertos, una lista de tareas, una agenda, un juego...), lo hace con lo que le pidas además. El programa funciona solo, con Python, sin el transpilador. Nunca enseña el código.
+Pide un programa como se lo pedirías a una persona y lo crea en un archivo de Python, en la carpeta en la que estás o en la que digas. No lo pone en marcha: te dice cómo se usa («ejecuta saludo.py» lo prueba aquí mismo). Lo que describes con pasos sencillos se convierte en órdenes; si es algo que ya sabe hacer entero (una calculadora, un temporizador, un escáner de puertos, una lista de tareas, una agenda, un juego...), lo hace con lo que le pidas además. El programa funciona solo, con Python, sin el transpilador. Nunca enseña el código.
 
 | Escribes | Qué pasa | Sale en pantalla |
 |---|---|---|
 | «créame un programa que cuente del 1 al 3» | Crea «contar.py», que cuenta del 1 al 3. | He creado contar.py, un programa que cuente del 1 al 3.<br>Para usarlo: ejecuta contar.py   (o en la terminal: python3 contar.py)<br>Ejecútalo y verás el resultado. |
-| «crea un programa que pida el nombre y salude»<br>«pruébalo» | Lo crea y, con «pruébalo», lo pone en marcha (aquí se contesta «Ana»). | He creado saludo.py, un programa que pida el nombre y salude.<br>Para usarlo: ejecuta saludo.py   (o en la terminal: python3 saludo.py)<br>Ejecútalo y contesta a lo que te pregunte.<br>Nombre: Ana<br>¡Hola, Ana! |
-| «hazme un programa que calcule el área de un círculo»<br>«pruébalo» | Sabe fórmulas: áreas, perímetros, volúmenes, el IMC, el IVA, descuentos, propinas, grados y millas. Pide lo que falta y da el resultado redondeado. | He creado area.py, un programa que calcule el área de un círculo.<br>Para usarlo: ejecuta area.py   (o en la terminal: python3 area.py)<br>Ejecútalo y contesta a lo que te pregunte.<br>Radio: 5<br>El área del círculo es 78,54 |
+| «crea un programa que pida el nombre y salude»<br>«ejecuta saludo.py» | Lo crea y, con «ejecuta saludo.py», lo pone en marcha aquí mismo (aquí se contesta «Ana»). | He creado saludo.py, un programa que pida el nombre y salude.<br>Para usarlo: ejecuta saludo.py   (o en la terminal: python3 saludo.py)<br>Ejecútalo y contesta a lo que te pregunte.<br>Nombre: Ana<br>¡Hola, Ana! |
+| «hazme un programa que calcule el área de un círculo»<br>«ejecuta area.py» | Sabe fórmulas: áreas, perímetros, volúmenes, el IMC, el IVA, descuentos, propinas, grados y millas. Pide lo que falta y da el resultado redondeado. | He creado area.py, un programa que calcule el área de un círculo.<br>Para usarlo: ejecuta area.py   (o en la terminal: python3 area.py)<br>Ejecútalo y contesta a lo que te pregunte.<br>Radio: 5<br>El área del círculo es 78,54 |
 | «hazme un temporizador de 10 minutos» | Lo que pides además («de 10 minutos», «del 1 al 50», «en el puerto 8080») va dentro del programa. | He creado temporizador.py, un temporizador: cuenta atrás y avisa con un pitido al acabar.<br>(de 10 minutos)<br>Para usarlo: ejecuta temporizador.py   (o en la terminal: python3 temporizador.py)<br>Ejecútalo y espera; también se le puede dar otro tiempo: python3 temporizador.py 90 |
 | «crea en la carpeta juegos un juego de adivinar el número del 1 al 50» | Si la carpeta no está, la crea. | He creado la carpeta juegos.<br>He creado juegos/adivina_el_numero.py, un juego en el que el ordenador piensa un número y tú lo adivinas.<br>(del 1 al 50, con 7 intentos)<br>Para usarlo: ejecuta juegos/adivina_el_numero.py   (o en la terminal: python3 juegos/adivina_el_numero.py)<br>Escribe un número en cada intento; te dice si es más grande o más pequeño. |
-| «hazme un juego»<br>«el ahorcado» | Si falta saber algo, lo pregunta. | ¿Qué juego quieres? Sé hacer estos: adivina el número, dados, piedra, papel o tijera, el ahorcado, tres en raya, preguntas de cultura general, la serpiente.<br>He creado ahorcado.py, el juego del ahorcado.<br>Para usarlo: ejecuta ahorcado.py   (o en la terminal: python3 ahorcado.py)<br>Escribe una letra (o la palabra entera) en cada turno. |
-| «x vale 5»<br>«muestra x por 2»<br>«guarda esto como programa doble.py» | Lo que llevas hecho en la consola, en un programa de Python. | 10<br>He creado doble.py: lo que llevamos (2 órdenes), en Python. Funciona solo, sin el transpilador.<br>Para usarlo: ejecuta doble.py   (o en la terminal: python3 doble.py) |
+| «hazme un juego» | Si falta saber algo, te dice cómo pedirlo entero (no se queda esperando la respuesta). | No me has dicho qué juego quieres. Sé hacer estos: adivina el número, dados, piedra, papel o tijera, el ahorcado, tres en raya, preguntas de cultura general, la serpiente.<br>Pídemelo entero, por ejemplo: hazme el juego del ahorcado |
+| «hazme el juego del ahorcado» | Dicho entero, lo crea. | He creado ahorcado.py, el juego del ahorcado.<br>Para usarlo: ejecuta ahorcado.py   (o en la terminal: python3 ahorcado.py)<br>Escribe una letra (o la palabra entera) en cada turno. |
 
-<a id="ensenarle-frases-nuevas-cuando-diga"></a>
+<a id="cada-frase-empieza-de-cero"></a>
 
-### Enseñarle frases nuevas: «cuando diga…»
+### Cada frase empieza de cero
 
-Le puedes enseñar tus propias frases: «cuando diga X, haz Y». Y si no entiende algo, se lo dices de otra manera y sale bien, «apréndelo» hace que la próxima vez entienda lo primero. Se acuerda también otro día; «¿qué recuerdas?» enseña lo aprendido y «olvida lo de X» lo borra.
+No es una conversación: cada frase se entiende sola, sin acordarse de las anteriores. Tú le pides algo entero y lo hace. De una frase a otra solo queda lo que creas a propósito: los archivos, la carpeta en la que estás y lo que guardas con nombre. «empieza de cero» borra lo guardado con nombre.
 
 | Escribes | Qué pasa | Sale en pantalla |
 |---|---|---|
-| «cuando diga buenos días, haz muestra hola»<br>«buenos días» | Desde ahora, «buenos días» enseña «hola». | Aprendido: cuando digas «buenos días», haré «muestra hola».<br>hola |
-| «haz magia»<br>«muestra 42»<br>«apréndelo»<br>«haz magia» | No entiende «haz magia»; «muestra 42» sí, y con «apréndelo» «haz magia» pasa a querer decir eso. | Entiendo «haz», pero a la frase le falta algo.<br>Por ejemplo: haz una pausa   ·   haz una pausa de 3 segundos<br>Escribe «ayuda haz» para ver todas las maneras de decirlo.<br>42<br>Aprendido: cuando digas «haz magia», haré «muestra 42».<br>42 |
+| «total vale 5»<br>«muestra total más 1» | Lo guardado con nombre se queda para las frases siguientes. | 6 |
+| «crea la carpeta fotos»<br>«entra en fotos»<br>«crea 1.txt» | La carpeta en la que estás también se queda, como en una terminal. | (nada) |
+| «5 más 3»<br>«muestra eso por 2» | «eso» no es lo de la frase anterior: hay que decirlo entero. | 8<br>Cada frase empieza de cero: no me acuerdo de lo anterior, así que no sé qué es «eso».<br>Dime entero lo que quieres que haga, por ejemplo: crea la carpeta fotos |
 
 <a id="dilo-con-tus-palabras"></a>
 

@@ -104,7 +104,6 @@ def test_la_red_solo_se_toca_cuando_la_persona_lo_pide():
 CONVERSACION = """
     import io, os, sys
 
-    os.environ["TRANSPILADOR_MEMORIA"] = ""
     %(antes)s
     from transpilador.consola import Consola
 
@@ -112,15 +111,15 @@ CONVERSACION = """
     consola = Consola(entrada=lambda _pregunta="": "", salida=salida, color=False)
     consola.conversa = True
     for frase in [
-        "hola", "me llamo Ana", "¿quién eres?", "x vale 17", "¿es primo?", "el doble", "guarda eso en total",
-        "recuerda que la capital de Francia es París", "¿cuál es la capital de Francia?", "¿quién descubrió América?",
-        "tira un dado", "¿qué día es hoy?", "muestra la raíz de 16", "lista vale [3, 1, 2]", "ordénala", "deshaz",
-        "muestra 1 entre 0", "¿por qué?", "mustra hola", "sí", "¿qué llevamos?", "cuéntame un chiste", "ayuda",
-        "cómo ordeno una lista", "variables", "función doble con n devuelve n por 2", "muestra doble de 21",
+        "hola", "me llamo Ana", "¿quién eres?", "x vale 17", "¿x es primo?", "el doble de x", "guarda eso en total",
+        "recuerda que la capital de Francia es París", "¿quién descubrió América?", "tira un dado", "¿qué día es hoy?",
+        "muestra la raíz de 16", "lista vale [3, 1, 2]", "ordena lista", "deshaz", "muestra 1 entre 0", "¿por qué?",
+        "mustra hola", "sí", "¿qué llevamos?", "cuéntame un chiste", "ayuda", "cómo ordeno una lista", "variables",
+        "función doble con n devuelve n por 2", "muestra doble de 21",
     ]:
         consola.procesar(frase)
     texto = salida.getvalue()
-    for esperado in ["Encantado, Ana", "Sí.", "34", "La capital de Francia es París.", "Eso no lo sé", "42", "hola"]:
+    for esperado in ["Encantado, Ana", "Sí.", "34", "Eso no lo sé", "42", "Cada frase empieza de cero"]:
         assert esperado in texto, esperado
     cargados = sorted(m for m in sys.modules if m.split(".")[0].lstrip("_") in %(red)r and sys.modules[m] is not None)
     print("RED:" + ",".join(cargados))
@@ -138,7 +137,7 @@ def _conversar(antes: str = "") -> str:
 
 
 def test_conversar_no_carga_ni_una_pieza_de_red():
-    """Arrancar, charlar, programar, recordar y pedir ayuda: sin cargar nada con lo que conectarse."""
+    """Arrancar, charlar, programar y pedir ayuda: sin cargar nada con lo que conectarse."""
     assert _conversar().strip().splitlines()[-1] == "RED:"
 
 
