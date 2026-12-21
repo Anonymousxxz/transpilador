@@ -42,6 +42,12 @@ class ErrorEspanol(Exception):
         self.texto = texto
         self.sugerencias: List[str] = list(sugerencias)
         self.pista = pista
+        #: En una línea de varios pasos, el que no se ha entendido (desde 1) y cómo se escribió.
+        self.paso = 0
+        self.texto_paso = ""
+        #: El mensaje ya dice justo lo que falta («No sé qué carpeta es «ahí»...»):
+        #: la consola no propone otras frases ni pregunta.
+        self.exacto = False
 
     def con_linea(self, linea: int, texto: str) -> "ErrorEspanol":
         if not self.linea:

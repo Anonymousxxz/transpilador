@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from ..nodos import Nodo, Resultado, literal
 from . import Entrada
 from .archivos import con_extension, extension, juntar_extension, preparar_rutas, ruta
-from .sistema import _listar_orden
+from .sistema import _listar_orden, _subir
 
 CATEGORIA = "El ordenador"
 
@@ -45,7 +45,7 @@ def _archivos_de_aqui(v: Valores, p: Any) -> Optional[Nodo]:
     for nombre in ("archivos", "ficheros"):
         if p.sim.buscar(nombre) is not None:
             return None  # la persona tiene una variable que se llama así
-    return p.nodo("sorted(os.listdir())", "list", importa=("os",))
+    return p.nodo("_es.nombres(os.listdir())", "list", importa=("os",))
 
 
 def _con_ruta(plantilla: str, origen_explicito: Optional[bool] = None):
@@ -160,7 +160,7 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[("dónde estoy", "print(os.getcwd())"), ("dime dónde estoy", "print(os.getcwd())")],
     ),
     Entrada(
-        python="print(*sorted(os.listdir()), sep='\\n')",
+        python="print(_es.nombres(os.listdir()))",
         formas=[
             _VER + " [los|las] (archivos|ficheros|cosas) (de|que hay en|dentro de) [la] [<archivos_carpeta>] {r:texto}",
             _VER + " (que|lo que) hay (en|dentro de) [la] [<archivos_carpeta>] {r:texto}",
@@ -174,10 +174,10 @@ ENTRADAS: List[Entrada] = [
         importa=("os",),
         descripcion="Enseña lo que hay en la carpeta en la que se está (o en la que se diga), un nombre en cada línea",
         ejemplos=[
-            ("ver archivos", "print(*sorted(os.listdir()), sep='\\n')"),
-            ("mira qué hay", "print(*sorted(os.listdir()), sep='\\n')"),
-            ("qué hay aquí", "print(*sorted(os.listdir()), sep='\\n')"),
-            ("ver los archivos de la carpeta fotos", "print(*sorted(os.listdir('fotos')), sep='\\n')"),
+            ("ver archivos", "print(_es.nombres(os.listdir()))"),
+            ("mira qué hay", "print(_es.nombres(os.listdir()))"),
+            ("qué hay aquí", "print(_es.nombres(os.listdir()))"),
+            ("ver los archivos de la carpeta fotos", "print(_es.nombres(os.listdir('fotos')))"),
         ],
     ),
     Entrada(
@@ -188,8 +188,8 @@ ENTRADAS: List[Entrada] = [
         importa=("os",),
         descripcion="Los nombres de lo que hay en la carpeta en la que se está, por orden alfabético",
         ejemplos=[
-            ("muestra los archivos", "print(sorted(os.listdir()))"),
-            ("para cada archivo de los archivos muestra archivo", "for archivo in sorted(os.listdir()):\n    print(archivo)"),
+            ("muestra los archivos", "print(_es.nombres(os.listdir()))"),
+            ("para cada archivo de los archivos muestra archivo", "for archivo in _es.nombres(os.listdir()):\n    print(archivo)"),
         ],
     ),
     Entrada(
@@ -198,7 +198,7 @@ ENTRADAS: List[Entrada] = [
             "(vuelve|volver|regresa|regresar|ve|vete|ir) (atras|hacia atras|para atras)",
             "(vuelve|volver|regresa|regresar) a [la] <archivos_carpeta> (anterior|de antes)",
         ],
-        codigo="os.chdir('..')",
+        codigo=_subir,  # como «sal de la carpeta»: luego «ahí» ya no se sabe qué carpeta es
         clase="sentencia",
         importa=("os",),
         descripcion="Vuelve a la carpeta de arriba (la que contiene a la actual)",

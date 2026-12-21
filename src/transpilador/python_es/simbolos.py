@@ -160,6 +160,10 @@ class Simbolos:
         self.bucles: List[str] = []
         #: Nombres que ya existían al entrar en la función en la que estamos.
         self._de_fuera: Set[str] = set()
+        #: La última carpeta y el último archivo que se han nombrado
+        #: (``"carpeta"``/``"archivo"`` → código de la ruta): son «ella», «ahí»,
+        #: «él»... y la carpeta de un «entra» que no dice cuál.
+        self.rutas: Dict[str, str] = {}
 
     def copia(self) -> "Simbolos":
         nueva = Simbolos(self.ns)
@@ -172,6 +176,7 @@ class Simbolos:
         nueva.metodos = self.metodos  # compartido: los métodos se ven desde todas partes
         nueva.del_modulo = self.del_modulo
         nueva.bucles = list(self.bucles)
+        nueva.rutas = dict(self.rutas)
         return nueva
 
     def entrar(self, ambito: str, clase: Optional[str] = None) -> "Simbolos":

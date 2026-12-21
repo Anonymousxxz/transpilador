@@ -24,15 +24,17 @@ como una expresión. Por eso:
 
 from __future__ import annotations
 
+import ast
 import os
 import re
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ...normalizar import normalizar
 from ..formas import RELLENO, definir_macros_py
-from ..lexico import NUMERO, PALABRA, SIMBOLO
+from ..lexico import NUMERO, PALABRA, SIMBOLO, TEXTO
 from ..nodos import Nodo, Resultado, literal
 from . import COMPARACION, Entrada
+from .texto import _caracter, _codigo_texto, _suelto
 
 CATEGORIA = "Archivos"
 
@@ -93,6 +95,21 @@ _RE_EXTENSION = re.compile(r"\w\.[A-Za-z0-9]{1,8}$")
 _RE_ATRIBUTO = re.compile(r"([A-Za-z_]\w*)\.(\w+)")
 #: Lo que no puede ir dentro de un nombre de archivo con espacios («notas.txt y muestra hola»).
 _CORTAN = frozenset([",", ";", ":", "y", "e", "luego", "despues", "entonces"])
+#: Palabras sueltas que no pueden ser el nombre de un archivo («para cada archivo en los...»).
+_NO_SON_NOMBRES = RELLENO | frozenset("de del al en con por para sin que se".split())
+
+#: Lo que señala la última carpeta o el último archivo nombrados: «crea la carpeta
+#: fotos, entra en ella», «crea 1.txt ahí», «escribe hola en él».
+_SENALAN = {
+    "ella": "carpeta", "esa": "carpeta", "la misma": "carpeta", "esa carpeta": "carpeta", "esa misma": "carpeta",
+    "dicha carpeta": "carpeta", "la misma carpeta": "carpeta", "la carpeta de antes": "carpeta",
+    "ahi": "carpeta", "alli": "carpeta", "alla": "carpeta", "ahi dentro": "carpeta", "alli dentro": "carpeta",
+    "dentro": "carpeta", "dentro de ella": "carpeta",
+    "el": "archivo", "ese": "archivo", "el mismo": "archivo", "ese archivo": "archivo", "ese fichero": "archivo",
+    "dicho archivo": "archivo", "el mismo archivo": "archivo", "el archivo de antes": "archivo",
+}
+#: Una ruta con huecos para valores: «{n}.txt», «dia{n}», «fotos/{nombre}.png».
+_RE_PLANTILLA = re.compile(r"(?:[\w.~/\\-]|\{[^{}]+\})+")
 
 
 def parece_archivo(texto: str) -> bool:
@@ -161,6 +178,8 @@ def _cruda(p: Any, i: int, j: int, explicita: bool) -> Optional[Nodo]:
     crudo = p.texto_original(i, j).strip()
     if not crudo or _sigue_la_ruta(p, j):
         return None
+    if j == i + 1 and p.t[i].tipo == PALABRA and p.t[i].clave in _NO_SON_NOMBRES:
+        return None  # «los», «en»: eso no es un nombre, es que la frase sigue
     if " " not in crudo:
         if _RE_RUTA.fullmatch(crudo) and re.search(r"\w", crudo) and (explicita or parece_archivo(crudo)):
             return _literal_ruta(crudo, p, i, j)
@@ -205,6 +224,65 @@ def valor(nodo: Any, p: Any) -> Any:
     return nodo
 
 
+def nodo_de_codigo(codigo: str, p: Any, i: int, j: int) -> Nodo:
+    """El nodo de una ruta guardada como código (``'fotos'``, ``os.getcwd()``, ``f'dia{n}'``)."""
+    try:
+        valor_fijo = ast.literal_eval(codigo)
+    except (ValueError, SyntaxError):
+        valor_fijo = None
+    if isinstance(valor_fijo, str):
+        return literal(valor_fijo, inicio=i, fin=j)
+    modulo = codigo.split(".")[0] if re.match(r"(os|tempfile|pathlib)\.", codigo) else ""
+    return p.nodo(codigo, "str", importa=(modulo,) if modulo else (), inicio=i, fin=j)
+
+
+def senalada(p: Any, i: int, j: int) -> Tuple[bool, Optional[Nodo]]:
+    """¿Es ``i..j`` «ella», «ahí», «él»...? Devuelve (si lo es, la ruta a la que señala).
+
+    Señala la última carpeta (o el último archivo) que se nombró antes; si no
+    se ha nombrado ninguna, la ruta es None.
+    """
+    if j <= i or any(p.t[k].tipo != PALABRA for k in range(i, j)):
+        return False, None
+    texto = " ".join(p.t[k].clave for k in range(i, j))
+    clase = _SENALAN.get(texto)
+    if clase is None:
+        return False, None
+    codigo = p.sim.rutas.get(clase)
+    if not codigo:
+        return True, None
+    return True, nodo_de_codigo(codigo, p, i, j)
+
+
+def _con_huecos(p: Any, i: int, j: int) -> Optional[Nodo]:
+    """«{n}.txt», «dia{n}»: una ruta que lleva valores dentro (o None)."""
+    i = _sin_articulos(p, i, j)
+    crudo = p.texto_original(i, j).strip()
+    if "{" not in crudo or not _RE_PLANTILLA.fullmatch(crudo):
+        return None
+    piezas: List[Tuple[bool, Any]] = []
+    for parte in re.split(r"(\{[^{}]+\})", crudo):
+        if not parte:
+            continue
+        if parte.startswith("{"):
+            interior = p._sub_expresion(parte[1:-1])
+            if interior is None or interior.desconocido or interior.desconocidas:
+                return None
+            piezas.append((True, interior))
+        else:
+            piezas.append((False, parte))
+    return p._fstring(piezas, (), i, j)
+
+
+def _fstring_de_ruta(nodo: Nodo) -> bool:
+    """Un texto con valores dentro que acaba como un nombre de archivo (``f'{n}.txt'``)."""
+    codigo = nodo.codigo
+    if not re.match(r"f['\"]", codigo) or codigo[-1:] != codigo[1:2]:
+        return False
+    cuerpo = codigo[2:-1]
+    return "/" in cuerpo or bool(re.search(r"\.[A-Za-z0-9]{1,8}$", cuerpo))
+
+
 def _variable_de_ruta(nodo: Nodo, p: Any) -> bool:
     """Una variable que guarda una ruta: por su nombre (``ruta``...) o por su valor."""
     nombre = normalizar(nodo.codigo)
@@ -245,6 +323,10 @@ def ruta(nodo: Any, p: Any, explicita: Optional[bool] = None, especiales: bool =
         return None
     if nodo.fin > nodo.inicio and _empieza_pegada(p, nodo.inicio):
         return None
+    if nodo.fin > nodo.inicio:
+        es, senalada_ = senalada(p, nodo.inicio, nodo.fin)
+        if es:
+            return senalada_  # «entra en ella»: la última carpeta nombrada (None si no hay)
     if explicita is None:
         explicita = _explicita(nodo, p)
     if explicita and especiales and nodo.fin > nodo.inicio:
@@ -252,6 +334,9 @@ def ruta(nodo: Any, p: Any, explicita: Optional[bool] = None, especiales: bool =
         if especial is not None:
             return especial
     if _de_hueco_texto(nodo, p):
+        plantilla = _con_huecos(p, nodo.inicio, nodo.fin)
+        if plantilla is not None:
+            return plantilla  # «crea el archivo {n}.txt»
         leido = _leer_expresion(p, nodo.inicio, nodo.fin)
         if leido is None:
             # «salida.txt», «copia.txt»: palabras conocidas que no forman una expresión.
@@ -288,9 +373,51 @@ def _ruta_de_nodo(nodo: Nodo, p: Any, explicita: bool) -> Optional[Nodo]:
             return nodo if explicita or _variable_de_ruta(nodo, p) else None
         # «crea la carpeta datos» aunque haya un diccionario «datos».
         return _cruda(p, nodo.inicio, nodo.fin, True) if explicita else None
-    if nodo.tipo in (None, "str") and (explicita or nodo.codigo.startswith(_CODIGO_RUTA)):
+    if nodo.tipo in (None, "str") and (explicita or nodo.codigo.startswith(_CODIGO_RUTA) or _fstring_de_ruta(nodo)):
         return nodo
     return None
+
+
+def rutas_enumeradas(
+    nodo: Any, p: Any, explicita: Optional[bool] = None, especiales: bool = True
+) -> Optional[List[Nodo]]:
+    """«a.txt, b.txt y c.txt» → las tres rutas (None si no son dos o más rutas).
+
+    Si detrás de una coma o de una «y» empieza otra orden («crea la carpeta
+    fotos y entra»), no es una lista: es que la frase tiene dos pasos.
+    """
+    if not _de_hueco_texto(nodo, p):
+        return None
+    if explicita is None:
+        explicita = _explicita(nodo, p)
+    i, j = nodo.inicio, nodo.fin
+    partes: List[Tuple[int, int]] = []
+    desde = i
+    for k in range(i, j):
+        coma = p.t[k].tipo == SIMBOLO and p.t[k].clave == ","
+        # Una «y» justo detrás de la coma es un nombre («las carpetas x, y, z»).
+        y = p.t[k].tipo == PALABRA and p.t[k].clave in ("y", "e") and k > desde
+        if coma or y:
+            if k == desde or k + 1 >= j or p._abre_paso(k + 1):
+                return None
+            partes.append((desde, k))
+            desde = k + 1
+    partes.append((desde, j))
+    if len(partes) < 2:
+        return None
+    rutas = []
+    for a, b in partes:
+        a = _sin_articulos(p, a, b)
+        entre_comillas = b == a + 1 and p.t[a].tipo == TEXTO
+        if " " in p.texto_original(a, b).strip() and not entre_comillas:
+            # «crea la carpeta prueba, mustra hola»: en una lista, cada nombre es una
+            # sola pieza (o va entre comillas); con espacios, es que sigue otra cosa.
+            return None
+        limpia = ruta(literal(p.texto_original(a, b), inicio=a, fin=b), p, explicita, especiales)
+        if limpia is None or limpia.dudoso:
+            return None
+        rutas.append(limpia)
+    return rutas
 
 
 def preparar_rutas(
@@ -527,6 +654,8 @@ def _cada_linea(v: Valores, p: Any) -> Optional[Resultado]:
     if f is not None:
         contenido = "%s.read()" % f.codigo
     else:
+        if es_carpeta(v.get("r"), p):
+            return None  # «para cada archivo de la carpeta fotos»: eso son sus archivos, no líneas
         if not preparar_rutas(v, p, "r"):
             return None
         contenido = "_es.leer_archivo(%s)" % v["r"].codigo
@@ -545,6 +674,16 @@ def _cada_linea(v: Valores, p: Any) -> Optional[Resultado]:
         asigna=[variable],
         bucle=variable,
     )
+
+
+def es_carpeta(nodo: Any, p: Any) -> bool:
+    """¿Dice el hueco que es una carpeta? («la carpeta fotos», «la carpeta actual», «aquí»)."""
+    if not isinstance(nodo, Nodo) or nodo.fin <= nodo.inicio:
+        return False
+    i = _sin_articulos(p, nodo.inicio, nodo.fin)
+    if _clave(p, i) in ("carpeta", "carpetas", "directorio", "directorios", "aqui"):
+        return True
+    return _carpeta_especial(p, nodo.inicio, nodo.fin) is not None
 
 
 def _siguiente_linea(v: Valores, p: Any) -> Optional[Nodo]:
@@ -573,11 +712,29 @@ def _escribir(anadir: bool):
         especiales = {"json"} if anadir else {"json", "csv"}
         if extension(r) in especiales or especiales & palabras_fijas(p, v):
             return None  # eso lo guardan las entradas de JSON y CSV (a un JSON no se le añaden líneas)
+        nombra = (("archivo", r.codigo),)
         if anadir:
-            return Resultado("_es.archivos_anadir(%s, %s)" % (r.codigo, x.codigo))
-        return Resultado("_es.escribir_archivo(%s, %s)" % (r.codigo, x.codigo))
+            return Resultado("_es.archivos_anadir(%s, %s)" % (r.codigo, x.codigo), nombra=nombra)
+        return Resultado("_es.escribir_archivo(%s, %s)" % (r.codigo, x.codigo), nombra=nombra)
 
     return codigo
+
+
+def _reemplazar_en_archivo(v: Valores, p: Any) -> Optional[Resultado]:
+    """«reemplaza hola por adiós en saludo.txt»: cambia el texto dentro del archivo."""
+    if not juntar_extension(v, p) or not preparar_rutas(v, p, "r"):
+        return None
+    a, b = _caracter(v["a"], p), v["b"]
+    b = literal("", inicio=b.inicio, fin=b.fin) if b.tipo == "none" else _caracter(b, p)
+    if a.tipo not in (None, "str", "int", "float") or b.tipo not in (None, "str", "int", "float"):
+        return None
+    a, b = _suelto(a), _suelto(b)
+    v["a"], v["b"] = a, b  # las palabras sueltas son el texto: ya no son desconocidas
+    r = v["r"]
+    return Resultado(
+        "_es.reemplazar_en_archivo(%s, %s, %s)" % (r.codigo, _codigo_texto(a, p), _codigo_texto(b, p)),
+        nombra=(("archivo", r.codigo),),
+    )
 
 
 def _abrir(modo: str):
@@ -598,6 +755,56 @@ def _abrir(modo: str):
     return codigo
 
 
+def unir_en_carpeta(carpeta: Nodo, nombre: Nodo) -> str:
+    """El código de ``nombre`` dentro de ``carpeta`` (``os.path.join('fotos', 'a.png')``)."""
+    if carpeta.codigo == "os.getcwd()":
+        return nombre.codigo  # en la carpeta en la que se está, el nombre basta
+    return "os.path.join(%s, %s)" % (carpeta.codigo, nombre.codigo)
+
+
+def carpeta_de_destino(v: Valores, p: Any) -> Tuple[bool, Optional[Nodo]]:
+    """La carpeta donde se crea algo: «en prueba», «dentro de la carpeta fotos», «ahí».
+
+    Devuelve (si la frase dice una carpeta, cuál es). Sin hueco ``d`` y sin
+    «ahí»/«dentro», (False, None): se crea en la carpeta en la que se está.
+    """
+    if "d" in v:
+        return True, ruta(v["d"], p, True, especiales=True)
+    fijas = palabras_fijas(p, v)
+    if fijas & {"ahi", "alli", "alla", "dentro"}:
+        codigo = p.sim.rutas.get("carpeta")
+        if not codigo:
+            return True, None
+        inicio, fin = p.actual
+        return True, nodo_de_codigo(codigo, p, inicio, fin)
+    return False, None
+
+
+def _crear_archivo(v: Valores, p: Any) -> Optional[Resultado]:
+    """«crea 1.txt», «crea 1.txt, 2.txt y 3.txt», «crea 1.txt en prueba», «crea 1.txt ahí»."""
+    if not juntar_extension(v, p, "r"):
+        return None
+    hay_carpeta, carpeta = carpeta_de_destino(v, p)
+    if hay_carpeta and carpeta is None:
+        return None
+    nombres = [ruta(v["r"], p, especiales=False)]
+    if nombres[0] is None:
+        nombres = rutas_enumeradas(v["r"], p, especiales=False) or []
+        if not nombres:
+            return None
+    v["r"] = nombres[0]
+    rutas = [unir_en_carpeta(carpeta, x) if carpeta is not None else x.codigo for x in nombres]
+    importa = {"pathlib"} | ({"os"} if any(r.startswith("os.") for r in rutas) else set())
+    nombra = [("archivo", rutas[-1])]
+    if carpeta is not None:
+        nombra.insert(0, ("carpeta", carpeta.codigo))
+    return Resultado(
+        "\n".join("pathlib.Path(%s).touch()" % r for r in rutas),
+        importa=frozenset(importa),
+        nombra=tuple(nombra),
+    )
+
+
 def _ruta_y_plantilla(plantilla: str, tipo: Optional[str] = None, clase: str = "expresion", explicita: Optional[bool] = None):
     """Código sencillo con una ruta ``{r}`` (y otra ``{d}``, el destino, si hace falta)."""
 
@@ -605,6 +812,12 @@ def _ruta_y_plantilla(plantilla: str, tipo: Optional[str] = None, clase: str = "
         if not juntar_extension(v, p, "r", "d"):
             return None
         claves = [c for c in ("r", "d") if c in v]
+        if clase != "expresion" and claves == ["r"] and ruta(v["r"], p, explicita, False) is None:
+            # «borra a.txt, b.txt y c.txt»: lo mismo con cada una, por orden.
+            varias = rutas_enumeradas(v["r"], p, explicita, especiales=False)
+            if varias is None:
+                return None
+            return Resultado("\n".join(p.rellenar(plantilla, {"r": x}) for x in varias))
         if clase == "expresion":
             limpias = {}
             for c in claves:
@@ -1092,16 +1305,47 @@ ENTRADAS: List[Entrada] = [
         python="open(r, 'a').close()",
         formas=[
             "(crea|crear|haz|hacer) [un|el] [nuevo] <archivos_fichero> [vacio|nuevo] [llamado|que se llame|de nombre] {r:texto}",
+            "(crea|crear|haz|hacer) [los|unos] [nuevos] (archivos|ficheros|documentos) [vacios|nuevos] [llamados|que se llamen|de nombre] {r:texto}",
             "(crea|crear) [un|el] <archivos_fichero> {r:texto} vacio",
             "(crea|crear) {r:texto} . {r_ext:texto}",
+            "(crea|crear) {r:texto}",
+            # «crea 1.txt en la carpeta prueba», «crea 1.txt ahí» (en la última carpeta nombrada)
+            "(crea|crear|haz|hacer) [un|el|los|unos] [nuevo|nuevos] [<archivos_fichero>|archivos|ficheros] [vacio|nuevo|vacios|nuevos] [llamado|que se llame|llamados] {r:texto} (en|dentro de) [la] [<archivos_carpeta>] {d:texto}",
+            "(crea|crear) {r:texto} . {r_ext:texto} (en|dentro de) [la] [<archivos_carpeta>] {d:texto}",
+            "(crea|crear|haz|hacer) [un|el|los|unos] [nuevo|nuevos] [<archivos_fichero>|archivos|ficheros] [vacio|nuevo|vacios|nuevos] [llamado|que se llame|llamados] {r:texto} (ahi|alli|alla|dentro|ahi dentro|alli dentro)",
+            "(crea|crear) {r:texto} . {r_ext:texto} (ahi|alli|alla|dentro|ahi dentro|alli dentro)",
         ],
-        codigo=_ruta_y_plantilla("pathlib.Path({r}).touch()", clase="sentencia"),
+        codigo=_crear_archivo,
         clase="sentencia",
         importa=("pathlib",),
         descripcion="Crea un archivo vacío (si ya existía, no lo toca)",
+        nota=(
+            "Varios a la vez: «crea 1.txt, 2.txt y 3.txt». En otra carpeta: «crea 1.txt en prueba» "
+            "o «crea 1.txt ahí» (en la última carpeta que se ha nombrado). Con valores en el nombre: "
+            "«crea el archivo {n}.txt»."
+        ),
         ejemplos=[
             ("crea el archivo notas.txt", "pathlib.Path('notas.txt').touch()"),
             ("crea index.html", "pathlib.Path('index.html').touch()"),
+            ("crea 1.txt", "pathlib.Path('1.txt').touch()"),
+            ("crea 1.txt, 2.txt y 3.txt", "pathlib.Path('1.txt').touch()\npathlib.Path('2.txt').touch()\npathlib.Path('3.txt').touch()"),
+            ("crea 1.txt en la carpeta prueba", "pathlib.Path(os.path.join('prueba', '1.txt')).touch()"),
+            ("crea la carpeta prueba, crea 1.txt ahí", "os.makedirs('prueba', exist_ok=True)\npathlib.Path(os.path.join('prueba', '1.txt')).touch()"),
+        ],
+    ),
+    Entrada(
+        python="open(r).write(open(r).read().replace(a, b))",
+        formas=[
+            "(reemplaza|reemplazar|sustituye|sustituir|cambia|cambiar) [<texto_letra>] {a:valor} por [<texto_letra>] {b:valor} en " + _ARCHIVO + " {r:texto}",
+            "(reemplaza|reemplazar|sustituye|sustituir|cambia|cambiar) en " + _ARCHIVO + " {r:texto} [<texto_letra>] {a:valor} por [<texto_letra>] {b:valor}",
+        ],
+        codigo=_reemplazar_en_archivo,
+        clase="sentencia",
+        texto_en=("a", "b"),
+        descripcion="Cambia, dentro de un archivo, un trozo de texto por otro (todas las veces que salga)",
+        ejemplos=[
+            ("reemplaza hola por adiós en saludo.txt", "_es.reemplazar_en_archivo('saludo.txt', 'hola', 'adiós')"),
+            ("cambia 'rojo' por 'azul' en el archivo colores.txt", "_es.reemplazar_en_archivo('colores.txt', 'rojo', 'azul')"),
         ],
     ),
     Entrada(
@@ -1120,6 +1364,7 @@ ENTRADAS: List[Entrada] = [
         python="os.remove(r)",
         formas=[
             "(borra|elimina|suprime|quita) [el] <archivos_fichero> {r:texto}",
+            "(borra|elimina|suprime|quita) [los] (archivos|ficheros|documentos) {r:texto}",
             "(borra|elimina|suprime) {r:texto} . {r_ext:texto}",
             "(borra|elimina|suprime) {r:texto}",
         ],
@@ -1131,6 +1376,7 @@ ENTRADAS: List[Entrada] = [
             ("borra el archivo viejo.txt", "os.remove('viejo.txt')"),
             ("borra viejo.txt", "os.remove('viejo.txt')"),
             ("borra salida.txt", "os.remove('salida.txt')"),
+            ("borra los archivos a.txt y b.txt", "os.remove('a.txt')\nos.remove('b.txt')"),
         ],
     ),
     Entrada(

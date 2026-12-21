@@ -80,6 +80,8 @@ _RE_NUMERO = re.compile(r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _RE_PALABRA = re.compile(r"[^\W\d]\w*")
 #: Una dirección de internet escrita tal cual: es un texto, aunque no lleve comillas.
 _RE_DIRECCION = re.compile(r"(?:https?|ftp|file)://[^\s'\"«»<>]+", re.IGNORECASE)
+#: La dirección de un aparato de la red («192.168.1.1», «10.0.0.5:8080»): también es un texto.
+_RE_IP = re.compile(r"(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?::\d{1,5})?(?![\w.])")
 
 
 def clave_palabra(palabra: str) -> str:
@@ -140,6 +142,13 @@ def tokenizar(texto: str) -> List[Token]:
             i = j + 1
             pegado = True
             continue
+        if c.isdigit() and not pegado:
+            m = _RE_IP.match(texto, i)
+            if m:
+                tokens.append(Token(TEXTO, m.group(0), m.group(0), i, m.end(), pegado))
+                i = m.end()
+                pegado = True
+                continue
         if c.isdigit():
             m = _RE_DECIMAL_COMA.match(texto, i) or _RE_NUMERO.match(texto, i)
             if m:

@@ -26,9 +26,13 @@ from .archivos import (
     _leer_expresion,
     _literal_ruta,
     _sin_articulos,
+    carpeta_de_destino,
+    nodo_de_codigo,
     palabras_fijas,
     preparar_rutas,
     ruta,
+    rutas_enumeradas,
+    unir_en_carpeta,
 )
 
 CATEGORIA = "Carpetas, sistema y datos"
@@ -93,13 +97,13 @@ def _listar(que: str):
         if carpeta is None:
             return None
         if que == "todo":
-            return p.nodo("sorted(%s)" % _listado(carpeta), "list", [carpeta], importa=("os",))
+            return p.nodo("_es.nombres(%s)" % _listado(carpeta), "list", [carpeta], importa=("os",))
         if que == "cuantos":
             return p.nodo("len(%s)" % _listado(carpeta), "int", [carpeta], importa=("os",))
         aqui = carpeta.codigo == "os.getcwd()"
         if que == "carpetas":
             return p.nodo(
-                "sorted(x.name for x in os.scandir(%s) if x.is_dir())" % ("" if aqui else carpeta.codigo),
+                "_es.nombres(x.name for x in os.scandir(%s) if x.is_dir())" % ("" if aqui else carpeta.codigo),
                 "list", [carpeta], importa=("os",),
             )
         if que == "extension":
@@ -107,12 +111,12 @@ def _listar(que: str):
             if ext is None:
                 return None
             return p.nodo(
-                "sorted(x for x in %s if x.lower().endswith(%r))" % (_listado(carpeta), ext),
+                "_es.nombres(x for x in %s if x.lower().endswith(%r))" % (_listado(carpeta), ext),
                 "list", [carpeta], importa=("os",),
             )
         # También lo que hay dentro de las subcarpetas.
         return p.nodo(
-            "sorted(str(x) for x in pathlib.Path(%s).rglob('*') if x.is_file())" % ("'.'" if aqui else carpeta.codigo),
+            "_es.nombres(x for x in pathlib.Path(%s).rglob('*') if x.is_file())" % ("'.'" if aqui else carpeta.codigo),
             "list", [carpeta], importa=("pathlib",),
         )
 
@@ -127,7 +131,7 @@ def _listar_orden(v: Valores, p: Any) -> Optional[Resultado]:
         carpeta = v["r"]
     else:
         carpeta = p.nodo("os.getcwd()", "str", importa=("os",))
-    return Resultado("print(*sorted(%s), sep='\\n')" % _listado(carpeta))
+    return Resultado("print(_es.nombres(%s))" % _listado(carpeta))  # vacía: «(ninguno)»
 
 
 def con_comillas(formas: List[str]) -> List[str]:
@@ -351,22 +355,86 @@ def _salir(v: Valores, p: Any) -> Optional[Resultado]:
     return Resultado("sys.exit()", importa=frozenset(("sys",)))
 
 
+#: Desde dentro, la carpeta en la que se ha entrado es la actual (para un «ahí» de después).
+_YA_DENTRO = (("carpeta", "os.getcwd()"),)
+
+
 def _entrar(v: Valores, p: Any) -> Optional[Resultado]:
-    if not preparar_rutas(v, p, "r", explicita=True):
+    """«entra en la carpeta fotos»; «entra», «entra ahí»: en la última carpeta nombrada."""
+    if "r" not in v:
+        codigo = p.sim.rutas.get("carpeta")
+        if not codigo or codigo == "os.getcwd()":
+            return None  # «entra» sin haber nombrado ninguna carpeta: ¿en cuál?
+        inicio, fin = p.actual
+        v["r"] = nodo_de_codigo(codigo, p, inicio, fin)
+    elif not preparar_rutas(v, p, "r", explicita=True):
         return None
-    return Resultado("os.chdir(%s)" % v["r"].codigo, importa=frozenset(("os",)))
+    return Resultado("os.chdir(%s)" % v["r"].codigo, importa=frozenset(("os",)), nombra=_YA_DENTRO)
+
+
+def _subir(v: Valores, p: Any) -> Resultado:
+    # Al salir, «ahí» ya no se sabe qué carpeta es: hay que volver a nombrarla.
+    return Resultado("os.chdir('..')", importa=frozenset(("os",)), nombra=(("carpeta", ""),))
+
+
+def _varias_carpetas(v: Valores, p: Any) -> Optional[List[Nodo]]:
+    """La carpeta del hueco ``r``, o varias («crea las carpetas a, b y c»)."""
+    una = ruta(v.get("r"), p, True, especiales=False)
+    if una is not None:
+        return [una]
+    return rutas_enumeradas(v.get("r"), p, True, especiales=False)
 
 
 def _crear_carpeta(v: Valores, p: Any) -> Optional[Resultado]:
-    if not preparar_rutas(v, p, "r", explicita=True, especiales=False):
+    """«crea la carpeta fotos», «crea las carpetas a, b y c», «crea la carpeta fotos en prueba»."""
+    carpetas = _varias_carpetas(v, p)
+    hay_destino, destino = carpeta_de_destino(v, p)
+    if not carpetas or (hay_destino and destino is None):
         return None
-    return Resultado("os.makedirs(%s, exist_ok=True)" % v["r"].codigo, importa=frozenset(("os",)))
+    v["r"] = carpetas[0]
+    rutas = [unir_en_carpeta(destino, x) if destino is not None else x.codigo for x in carpetas]
+    return Resultado(
+        "\n".join("os.makedirs(%s, exist_ok=True)" % r for r in rutas),
+        importa=frozenset(("os",)),
+        nombra=(("carpeta", rutas[-1]),),
+    )
 
 
 def _borrar_carpeta(v: Valores, p: Any) -> Optional[Resultado]:
-    if not preparar_rutas(v, p, "r", explicita=True, especiales=False):
+    carpetas = _varias_carpetas(v, p)
+    if not carpetas:
         return None
-    return Resultado("os.rmdir(%s)" % v["r"].codigo, importa=frozenset(("os",)))
+    v["r"] = carpetas[0]
+    return Resultado("\n".join("os.rmdir(%s)" % x.codigo for x in carpetas), importa=frozenset(("os",)))
+
+
+#: Nombres de la variable de un «para cada» que dicen que se recorren carpetas, no archivos.
+_VARIABLES_CARPETA = frozenset("carpeta carpetas subcarpeta subcarpetas directorio directorios".split())
+
+
+def _cada_archivo(v: Valores, p: Any) -> Optional[Resultado]:
+    """«para cada archivo de la carpeta fotos»: uno a uno, con la carpeta delante («fotos/a.png»)."""
+    variable: str = v.get("var") or "archivo"
+    if "r" in v:
+        if not preparar_rutas(v, p, "r", explicita=True):
+            return None
+        carpeta = v["r"].codigo
+    else:
+        carpeta = ""
+    argumentos = [carpeta] if carpeta and carpeta != "os.getcwd()" else []
+    ext = _extension_pedida(v, p)
+    if "ext" in v and ext is None:
+        return None
+    if ext is not None:
+        argumentos = (argumentos or ["None"]) + [repr(ext)]
+    if normalizar(variable) in _VARIABLES_CARPETA:
+        argumentos.append("carpetas=True")
+    return Resultado(
+        "for %s in _es.archivos_de(%s):" % (variable, ", ".join(argumentos)),
+        define=[(variable, "str")],
+        asigna=[variable],
+        bucle=variable,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -444,10 +512,10 @@ ENTRADAS: List[Entrada] = [
         descripcion="Los nombres de lo que hay en una carpeta (archivos y carpetas), por orden alfabético",
         nota="«los archivos de aquí» o «de la carpeta actual»: los de la carpeta en la que se está.",
         ejemplos=[
-            ("muestra los archivos de la carpeta fotos", "print(sorted(os.listdir('fotos')))"),
-            ("nombres vale los archivos de fotos", "nombres = sorted(os.listdir('fotos'))"),
-            ("muestra los archivos de aquí", "print(sorted(os.listdir()))"),
-            ("para cada archivo en los archivos de la carpeta fotos muestra archivo", "for archivo in sorted(os.listdir('fotos')):\n    print(archivo)"),
+            ("muestra los archivos de la carpeta fotos", "print(_es.nombres(os.listdir('fotos')))"),
+            ("nombres vale los archivos de fotos", "nombres = _es.nombres(os.listdir('fotos'))"),
+            ("muestra los archivos de aquí", "print(_es.nombres(os.listdir()))"),
+            ("para cada archivo en los archivos de la carpeta fotos muestra archivo", "for archivo in _es.nombres(os.listdir('fotos')):\n    print(archivo)"),
         ],
     ),
     Entrada(
@@ -465,8 +533,8 @@ ENTRADAS: List[Entrada] = [
         importa=("os",),
         descripcion="Los archivos de una carpeta que acaban en una extensión («.txt», «.png»...)",
         ejemplos=[
-            ("muestra los archivos .txt de la carpeta notas", "print(sorted(x for x in os.listdir('notas') if x.lower().endswith('.txt')))"),
-            ("fotos vale los archivos con extensión png de la carpeta viaje", "fotos = sorted(x for x in os.listdir('viaje') if x.lower().endswith('.png'))"),
+            ("muestra los archivos .txt de la carpeta notas", "print(_es.nombres(x for x in os.listdir('notas') if x.lower().endswith('.txt')))"),
+            ("fotos vale los archivos con extensión png de la carpeta viaje", "fotos = _es.nombres(x for x in os.listdir('viaje') if x.lower().endswith('.png'))"),
         ],
     ),
     Entrada(
@@ -478,7 +546,7 @@ ENTRADAS: List[Entrada] = [
         tipo="list",
         importa=("os",),
         descripcion="Las carpetas que hay dentro de una carpeta",
-        ejemplos=[("muestra las carpetas de fotos", "print(sorted(x.name for x in os.scandir('fotos') if x.is_dir()))")],
+        ejemplos=[("muestra las carpetas de fotos", "print(_es.nombres(x.name for x in os.scandir('fotos') if x.is_dir()))")],
     ),
     Entrada(
         python="pathlib.Path(r).rglob('*')",
@@ -495,7 +563,7 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[
             (
                 "muestra los archivos de la carpeta fotos y sus subcarpetas",
-                "print(sorted(str(x) for x in pathlib.Path('fotos').rglob('*') if x.is_file()))",
+                "print(_es.nombres(x for x in pathlib.Path('fotos').rglob('*') if x.is_file()))",
             )
         ],
     ),
@@ -524,8 +592,36 @@ ENTRADAS: List[Entrada] = [
         importa=("os",),
         descripcion="Enseña lo que hay en una carpeta, un nombre en cada línea",
         ejemplos=[
-            ("lista los archivos de la carpeta fotos", "print(*sorted(os.listdir('fotos')), sep='\\n')"),
-            ("lista los archivos", "print(*sorted(os.listdir()), sep='\\n')"),
+            ("lista los archivos de la carpeta fotos", "print(_es.nombres(os.listdir('fotos')))"),
+            ("lista los archivos", "print(_es.nombres(os.listdir()))"),
+        ],
+    ),
+    Entrada(
+        python="for archivo in os.listdir(r)",
+        formas=[
+            "(para|por) cada {var:nombre} (de|en|dentro de|que hay en|que hay dentro de) [la] <archivos_carpeta> [llamada|que se llama] {r:texto}",
+            "(para|por) cada {var:nombre} . {ext:texto} (de|en|dentro de|que hay en) [la] <archivos_carpeta> [llamada|que se llama] {r:texto}",
+            "(para|por) cada {var:nombre} (con extension|acabado en|terminado en|de tipo) [.] {ext:texto} (de|en|dentro de|que hay en) [la] <archivos_carpeta> [llamada|que se llama] {r:texto}",
+            "(para|por) cada {var:nombre} (de|en|que hay en) (aqui|esta carpeta|este directorio|la carpeta actual|el directorio actual|la carpeta en la que estoy)",
+            "(para|por) cada {var:nombre} . {ext:texto} (de|en|que hay en) (aqui|esta carpeta|este directorio|la carpeta actual|el directorio actual)",
+            "(para|por) cada {var:nombre} (con extension|acabado en|terminado en|de tipo) [.] {ext:texto} (de|en|que hay en) (aqui|esta carpeta|este directorio|la carpeta actual|el directorio actual)",
+            # «para cada archivo .jpg, …»: sin decir carpeta, los de aquí
+            "(para|por) cada {var:nombre} . {ext:texto}",
+            "(para|por) cada {var:nombre} (con extension|acabado en|terminado en|de tipo) [.] {ext:texto}",
+            "(recorre|recorrer|repasa|repasar) [los] (archivos|ficheros) de [la] <archivos_carpeta> {r:texto}",
+        ],
+        codigo=_cada_archivo,
+        clase="bloque",
+        bloque="para",
+        importa=(),
+        descripcion="Repite algo con cada archivo de una carpeta (o con cada carpeta, si se dice «para cada carpeta»)",
+        nota="Cada archivo lleva delante su carpeta («fotos/a.png»), así se puede copiar, mover o leer desde donde se está.",
+        ejemplos=[
+            ("para cada archivo de la carpeta fotos muestra archivo", "for archivo in _es.archivos_de('fotos'):\n    print(archivo)"),
+            ("para cada archivo de aquí muestra archivo", "for archivo in _es.archivos_de():\n    print(archivo)"),
+            ("para cada foto .png de la carpeta viaje muestra foto", "for foto in _es.archivos_de('viaje', '.png'):\n    print(foto)"),
+            ("para cada archivo .txt muestra archivo", "for archivo in _es.archivos_de(None, '.txt'):\n    print(archivo)"),
+            ("para cada carpeta de la carpeta fotos muestra carpeta", "for carpeta in _es.archivos_de('fotos', carpetas=True):\n    print(carpeta)"),
         ],
     ),
     Entrada(
@@ -536,6 +632,9 @@ ENTRADAS: List[Entrada] = [
             "(cambia|cambiar) [de] <archivos_carpeta> (a|por) " + _CARPETA + " {r:texto}",
             "(cambia|cambiar) la <archivos_carpeta> de trabajo (a|por) " + _CARPETA + " {r:texto}",
             "(trabaja|trabajar) en [la] <archivos_carpeta> [llamada|que se llama] {r:texto}",
+            # «crea la carpeta prueba y entra»: en la última carpeta nombrada
+            "(entra|entrar|metete|meterse|accede|acceder|situate|colocate) [dentro|ahi|alli|alla|ahi dentro|alli dentro]",
+            "(ve|vete|ir|vamos|pasa|pasate|muevete) (ahi|alli|alla)",
         ],
         codigo=_entrar,
         clase="sentencia",
@@ -546,6 +645,8 @@ ENTRADAS: List[Entrada] = [
             ("entra en la carpeta fotos", "os.chdir('fotos')"),
             ("ve a la carpeta personal", "os.chdir(os.path.expanduser('~'))"),
             ("entra en la carpeta de arriba", "os.chdir('..')"),
+            ("crea la carpeta prueba, entra en ella", "os.makedirs('prueba', exist_ok=True)\nos.chdir('prueba')"),
+            ("crea la carpeta prueba y entra", "os.makedirs('prueba', exist_ok=True)\nos.chdir('prueba')"),
         ],
     ),
     Entrada(
@@ -555,7 +656,7 @@ ENTRADAS: List[Entrada] = [
             "(sube|subir|vuelve|volver|regresa|regresar) a [la] <archivos_carpeta> (de arriba|padre|superior|de encima)",
             "(sal|salir|salte) de [la|esta] <archivos_carpeta> [actual|en la que estoy]",
         ],
-        codigo="os.chdir('..')",
+        codigo=_subir,
         clase="sentencia",
         importa=("os",),
         descripcion="Sale de la carpeta actual a la de arriba (la que la contiene)",
@@ -565,7 +666,11 @@ ENTRADAS: List[Entrada] = [
         python="os.makedirs(r, exist_ok=True)",
         formas=[
             "(crea|crear|haz|hacer) [una|la] [nueva] <archivos_carpeta> [nueva|vacia] [llamada|que se llame|de nombre|con el nombre] {r:texto}",
+            "(crea|crear|haz|hacer) [las|unas] [nuevas] (carpetas|directorios) [nuevas|vacias] [llamadas|que se llamen|de nombre|con el nombre] {r:texto}",
             "(crea|crear) [la] <archivos_carpeta> {r:texto} si no (existe|esta)",
+            # «crea la carpeta fotos en prueba», «crea la carpeta fotos ahí»
+            "(crea|crear|haz|hacer) [una|la|las|unas] [nueva|nuevas] (<archivos_carpeta>|carpetas|directorios) [nueva|vacia|nuevas|vacias] [llamada|que se llame|llamadas] {r:texto} (en|dentro de) [la] [<archivos_carpeta>] {d:texto}",
+            "(crea|crear|haz|hacer) [una|la|las|unas] [nueva|nuevas] (<archivos_carpeta>|carpetas|directorios) [nueva|vacia|nuevas|vacias] [llamada|que se llame|llamadas] {r:texto} (ahi|alli|alla|dentro|ahi dentro|alli dentro)",
         ],
         codigo=_crear_carpeta,
         clase="sentencia",
@@ -575,11 +680,16 @@ ENTRADAS: List[Entrada] = [
             ("crea la carpeta fotos", "os.makedirs('fotos', exist_ok=True)"),
             ("haz una carpeta llamada copias", "os.makedirs('copias', exist_ok=True)"),
             ("crea la carpeta fotos/2024", "os.makedirs('fotos/2024', exist_ok=True)"),
+            ("crea las carpetas a, b y c", "os.makedirs('a', exist_ok=True)\nos.makedirs('b', exist_ok=True)\nos.makedirs('c', exist_ok=True)"),
+            ("crea la carpeta fotos en prueba", "os.makedirs(os.path.join('prueba', 'fotos'), exist_ok=True)"),
         ],
     ),
     Entrada(
         python="os.rmdir(r)",
-        formas=["(borra|borrar|elimina|eliminar|suprime|quita) [la] <archivos_carpeta> [vacia] {r:texto}"],
+        formas=[
+            "(borra|borrar|elimina|eliminar|suprime|quita) [la] <archivos_carpeta> [vacia] {r:texto}",
+            "(borra|borrar|elimina|eliminar|suprime|quita) [las] (carpetas|directorios) [vacias] {r:texto}",
+        ],
         codigo=_borrar_carpeta,
         clase="sentencia",
         importa=("os",),

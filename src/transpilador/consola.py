@@ -28,8 +28,11 @@ import contextlib
 import copy
 import os
 import re
+import dataclasses
+import random
 import shutil
 import sys
+import textwrap
 import time
 import types
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, TextIO, Tuple, Union
@@ -39,7 +42,7 @@ from .buscador import Buscador, temas
 from .colores import Colores, soporta_color
 from .conversacion import Conversacion, Memoria, Respuesta, archivo_de_memoria, es_pregunta, llano
 from .normalizar import normalizar
-from .python_es import ErrorEspanol, SesionPython, Traduccion
+from .python_es import ErrorEspanol, SesionPython, Traduccion, Traductor
 from .python_es.ayudas import SIN_ENSENAR
 from .python_es.programa import NO_MANDAN
 from .python_es.diccionario import cargar as cargar_diccionario
@@ -218,6 +221,27 @@ _SI = frozenset(
     ]
 )
 _NO = frozenset(["n", "no", "nop", "nope", "que va", "para nada", "no gracias", "mejor no", "negativo", "no no", "tampoco", "eso no"])
+
+#: «ejecútalo», «pruébalo»: poner en marcha el programa que se acaba de crear.
+_PROBAR = frozenset(
+    [
+        "ejecutalo", "pruebalo", "lanzalo", "abrelo", "arrancalo", "ponlo en marcha", "ejecutalo ahora", "pruebalo ahora",
+        "a ver", "ejecutar", "probar", "probarlo", "ejecutarlo", "ejecuta", "prueba", "ejecuta el programa", "prueba el programa",
+        "pon el programa en marcha", "abre el programa", "lanza el programa",
+    ]
+)
+#: «apréndelo»: lo que no se entendió quiere decir lo último que salió bien.
+_APRENDELO = frozenset(
+    [
+        "aprendelo", "aprende eso", "aprende esto", "aprendetelo", "aprendete eso", "eso es lo que queria decir",
+        "eso queria decir", "a eso me referia", "me referia a eso", "recuerdalo asi", "acuerdate de eso", "apuntalo asi",
+        "eso era", "era eso", "queria decir eso",
+    ]
+)
+#: «el que quieras»: elegir un juego cualquiera.
+_CUALQUIERA = frozenset(
+    ["cualquiera", "el que quieras", "uno cualquiera", "sorprendeme", "elige tu", "da igual", "me da igual", "lo que quieras", "uno"]
+)
 
 #: Cuántos cambios se pueden deshacer.
 _MAX_DESHACER = 30
@@ -491,6 +515,9 @@ class Consola:
         self._hechas_a_medias = 0
         #: Una pregunta de la consola que espera respuesta en la línea siguiente.
         self._pendiente: Optional[Callable[[str], Optional[int]]] = None
+        #: Lo último que no se entendió y la orden que salió bien después (para «apréndelo»).
+        self._sin_entender = ""
+        self._orden_tras_fallo = ""
 
     def nueva_sesion(self) -> SesionPython:
         """Una sesión vacía (sin variables) que escribe y pregunta por esta consola."""
@@ -636,6 +663,12 @@ class Consola:
         dicho = llano(texto)
         if dicho in _POR_QUE and (self.ultimo_fallo is not None or dicho.startswith(("por que", "que ha", "que he"))):
             return self.por_que()
+        aprendida = self._ensenar_o_recordar(texto)
+        if aprendida is not None:
+            return aprendida  # «cuando diga X, haz Y», «apréndelo», o algo que ya se aprendió
+        pedido = self._pedido_de_programa(texto)
+        if pedido is not None:
+            return self.crear_programa(pedido)  # «créame un programa que…», «hazme un juego»
         respuesta = self.charla.contestar(texto, list(self.python.variables()))
         if respuesta is not None:
             codigo = self._decir(respuesta)
@@ -716,8 +749,22 @@ class Consola:
                 traduccion = self.traducir(texto)
             else:
                 texto, traduccion = self._esto_es_eso(texto, traduccion)
+                if traduccion.desconocidas:
+                    # «muestra mis archivos»: sin entenderla entera, se tomaría como un texto. Si dicha de otra
+                    # manera se entiende entera («muestra los archivos»), es eso.
+                    entendido = self._interpretar(texto)
+                    if entendido is not None:
+                        return self._hacer_entendido(*entendido)
         except ErrorEspanol as error:
-            entendido = self._con_el_tema(texto)
+            pedido = self._pedido_de_programa(texto, relajado=True)
+            if pedido is not None:
+                return self.crear_programa(pedido)  # «créame una calculadora»: no es una orden, es pedir un programa
+            # Dicho de otra manera, ¿se entiende entero y sin dudas? («pon la fecha de hoy» → «muestra la fecha
+            # de hoy»). Si no, se prueba con aquello de lo que se está hablando («súmale 3», «el doble»).
+            interpretado = self._interpretar(texto)
+            if interpretado is not None and interpretado[1].dudas == 0:
+                return self._hacer_entendido(*interpretado)
+            entendido = self._con_el_tema(texto) or interpretado
             if entendido is not None:
                 return self._hacer_entendido(*entendido)
             return self.no_entendido(error, texto)
@@ -809,24 +856,94 @@ class Consola:
             return 1
         if texto:
             self.ultimo_fallo = (texto, lineas)
-        if una_linea and (self._proponer_correccion(error, texto) or self._preguntar_lo_que_falta(texto)):
+            if una_linea:
+                self._sin_entender, self._orden_tras_fallo = texto, ""
+        if getattr(error, "exacto", False):
+            pass  # «crea 1.txt ahí» sin carpeta de antes: el mensaje ya dice lo que falta
+        elif una_linea and getattr(error, "texto_paso", ""):
+            # «crea 1.txt, mustra hola»: se corrige el paso que falla y se propone la línea entera.
+            if self._proponer_correccion(error, error.texto_paso, entera=texto):
+                return 1
+        elif una_linea and (self._proponer_correccion(error, texto) or self._preguntar_lo_que_falta(texto)):
             return 1
         for linea in lineas:
             self.error(linea)
         self.nota("Escribe «ayuda» para ver lo que sé hacer, o pregúntame: cómo ordeno una lista")
+        if self.conversa and una_linea:
+            self.nota("(Si me lo dices de otra manera y sale bien, di «apréndelo» y la próxima vez lo entenderé.)")
         return 1
 
-    def _proponer_correccion(self, error: ErrorEspanol, texto: str) -> bool:
-        """«mustra hola»: si con una palabra parecida se entiende, se pregunta si era eso."""
+    # ------------------------------------------------------------------
+    # Entender lo que se dice con libertad, y aprender de la persona
+    # ------------------------------------------------------------------
+    def _interpretar(self, texto: str) -> Optional[Tuple[str, Traduccion]]:
+        """«quiero ver mis puertos cercanos» → «muestra los puertos…», si dicho así se entiende entero."""
+        from .mente.entender import interpretar
+
+        return interpretar(texto, self.traducir, conocidos=self.python.ns.keys())
+
+    def _ensenar_o_recordar(self, texto: str) -> Optional[int]:
+        """«cuando diga X, haz Y» (se aprende), «apréndelo», o una frase que ya se aprendió. None si no es nada de eso."""
+        from .mente.entender import ensenanza
+
+        ensenado = ensenanza(texto)
+        if ensenado is not None:
+            return self._aprender(*ensenado)
+        dicho = llano(texto)
+        if dicho in _APRENDELO:
+            if not self._sin_entender or not self._orden_tras_fallo:
+                self.escribir("No sé qué tengo que aprender: dímelo así: " + self.c.cian("cuando diga buenos días, haz muestra la hora"))
+                return 1
+            codigo = self._aprender(self._sin_entender, self._orden_tras_fallo)
+            self._sin_entender = self._orden_tras_fallo = ""
+            return codigo
+        orden = self.charla.memoria.aprendida(texto)
+        if orden is None or llano(orden) == dicho:
+            return None
+        if self.conversa:
+            self.nota("(Entiendo: %s)" % orden)
+        return self.hacer(orden)
+
+    def _aprender(self, dicho: str, orden: str) -> int:
+        """Apunta en la memoria que ``dicho`` quiere decir ``orden`` (si ``orden`` se entiende)."""
+        from .mente.entender import se_puede_hacer
+
+        encontrada = self._la_mejor([orden])
+        if encontrada is None or not se_puede_hacer(encontrada[1], self.python.ns.keys()):
+            self.error("No entiendo «%s», así que no lo puedo aprender." % orden)
+            self.nota("Dímelo con una orden que funcione, por ejemplo: cuando diga buenos días, haz muestra la hora")
+            return 1
+        memoria = self.charla.memoria
+        dicho = memoria.aprender(dicho, orden)
+        guardado = memoria.guardar()
+        self.escribir("Aprendido: cuando digas «%s», haré «%s»." % (dicho, orden))
+        if not guardado:
+            self.nota("(No he podido guardarlo en el archivo de mi memoria: me acordaré mientras esté abierta.)")
+        return 0
+
+    def _proponer_correccion(self, error: ErrorEspanol, texto: str, entera: str = "") -> bool:
+        """«mustra hola»: si con una palabra parecida se entiende, se pregunta si era eso.
+
+        Con ``entera``, ``texto`` es uno de sus pasos: se corrige ese paso y se
+        propone la línea entera con el paso corregido.
+        """
         palabras = texto.split()
         if not error.sugerencias or not palabras:
             return False
         resto = " ".join(palabras[1:])
-        encontrada = self._la_mejor([("%s %s" % (sugerencia, resto)).strip() for sugerencia in error.sugerencias])
+        candidatas = [("%s %s" % (sugerencia, resto)).strip() for sugerencia in error.sugerencias]
+        if entera:
+            if texto not in entera:
+                return False
+            candidatas = [entera.replace(texto, candidata, 1) for candidata in candidatas]
+        encontrada = self._la_mejor(candidatas)
         if encontrada is None:
             return False
         frase = encontrada[0]
-        self.error("No entiendo «%s»." % palabras[0])
+        if entera:
+            self.error("No entiendo «%s» (en el paso %d)." % (palabras[0], error.paso))
+        else:
+            self.error("No entiendo «%s»." % palabras[0])
         self.escribir("¿Querías decir «%s»?" % self.c.cian(frase))
         if self.conversa:
             self.nota("(Contesta «sí» y lo hago.)")
@@ -994,6 +1111,8 @@ class Consola:
             return 1
         self.ultimo_fallo = None
         self.ultima_orden = texto
+        if self._sin_entender and not callado:
+            self._orden_tras_fallo = texto  # puede que sea lo que se quería decir (para «apréndelo»)
         cambios = bool(nuevos or cambiados or borrados)
         ensenado_eso = False
         if eso_antes is not _NADA and not cambios and self.escrito == escrito and ayudas is not None and not callado:
@@ -1359,6 +1478,8 @@ class Consola:
             self.error("«%s» no me sirve como nombre de programa." % nombre)
             self.nota("Usa letras, números y guiones, por ejemplo: guarda esto como programa agenda")
             return 1
+        if ruta.lower().endswith(".py"):
+            return self._guardar_en_python(ruta)
         if not ruta.lower().endswith(".es"):
             ruta += ".es"
         if os.path.isdir(ruta):
@@ -1394,6 +1515,199 @@ class Consola:
                 % ("una orden usaba" if self._hechas_a_medias == 1 else "%d órdenes usaban" % self._hechas_a_medias)
             )
         return 0
+
+    def _guardar_en_python(self, ruta: str) -> int:
+        """«guarda esto como programa agenda.py»: lo que llevamos, en un programa de Python que funciona solo."""
+        from .mente.crear import programa_de_lineas
+        from .mente.exportar import NoSePuedeExportar
+
+        lineas = "\n".join(self.hechas).splitlines()
+        try:
+            traduccion = Traductor().traducir("\n".join(lineas))
+            programa = programa_de_lineas(lineas, "el programa de una conversación con el Transpilador", traduccion=traduccion)
+        except ErrorEspanol:
+            self.error("No he podido pasarlo a Python: alguna orden ya no se entiende sola, fuera de la conversación.")
+            self.nota("Guárdalo en español, que sí se puede repetir: guarda esto como programa %s" % ruta[:-3])
+            return 1
+        except NoSePuedeExportar as error:
+            self.error("No lo puedo pasar a Python: %s." % error)
+            self.nota("Guárdalo en español, que sí se puede repetir: guarda esto como programa %s" % ruta[:-3])
+            return 1
+        if os.path.isdir(ruta):
+            self.error("«%s» es una carpeta: dime otro nombre para el programa." % ruta)
+            return 1
+        if os.path.exists(ruta):
+            try:
+                respuesta = llano(self.leer("Ya existe «%s». ¿Lo sustituyo? [s/N] " % ruta))
+            except (EOFError, KeyboardInterrupt):
+                self.escribir("")
+                respuesta = ""
+            if respuesta not in _SI:
+                self.escribir("Vale, no lo toco. Dime otro nombre si quieres guardarlo.")
+                return 1
+        try:
+            with open(ruta, "w", encoding="utf-8", newline="\n") as archivo:
+                archivo.write(programa.codigo(ruta))
+            with contextlib.suppress(OSError):
+                os.chmod(ruta, os.stat(ruta).st_mode | 0o111)
+        except OSError as error:
+            self.error("No he podido guardar «%s»: %s." % (ruta, _motivo(error)))
+            return 1
+        self.escribir(
+            "He creado %s: lo que llevamos (%s), en Python. Funciona solo, sin el transpilador."
+            % (self.c.cian(ruta), _cuantas_ordenes(len(self.hechas)))
+        )
+        self._decir_como_se_usa(ruta)
+        return 0
+
+    # ------------------------------------------------------------------
+    # Crear programas: «créame un programa que…», «hazme una calculadora»
+    # ------------------------------------------------------------------
+    def _pedido_de_programa(self, texto: str, relajado: bool = False) -> Any:
+        """El pedido de un programa que hay en la frase (None si no pide ningún programa)."""
+        from .mente.crear import entender_pedido
+
+        palabras = normalizar(texto).strip(" ¿?¡!").split()
+        if not palabras or (len(palabras) > 1 and palabras[1] in _ASIGNAN) or self._es_nombre_propio(palabras[0]):
+            return None  # «programa vale 5»: es guardar algo con ese nombre
+        return entender_pedido(texto, relajado=relajado)
+
+    def crear_programa(self, pedido: Any) -> int:
+        """Crea el programa que se pide (o pregunta lo que falta para saber cuál)."""
+        from .mente.crear import Pregunta, programa_para
+
+        if pedido.bloque:
+            return self._crear_programa_escrito(pedido)
+        resultado = programa_para(pedido)
+        if isinstance(resultado, Pregunta):
+            return self._preguntar_por_el_programa(pedido, resultado)
+        return self._escribir_programa(resultado, pedido)
+
+    def _escribir_programa(self, programa: Any, pedido: Any) -> int:
+        from .mente.crear import escribir_programa
+
+        try:
+            creado = escribir_programa(programa, pedido)
+        except OSError as error:
+            self.error("No he podido crear el programa: %s." % _motivo(error))
+            return 1
+        if creado.carpeta_nueva:
+            self.escribir("He creado la carpeta %s." % self.c.cian(os.path.dirname(creado.ruta)))
+        self.escribir("He creado %s, %s." % (self.c.cian(creado.ruta), programa.descripcion.rstrip(".")))
+        if programa.detalle:
+            self.nota("(%s)" % programa.detalle)
+        if creado.ocupado:
+            self.nota("(Ya había un %s, y no lo he tocado: el nuevo se llama %s.)" % (creado.ocupado, creado.ruta))
+        self._decir_como_se_usa(creado.ruta, programa.uso)
+        self.ultimo_fallo = None
+        return 0
+
+    def _decir_como_se_usa(self, ruta: str, uso: str = "") -> None:
+        """«Para usarlo: ejecuta hola.py», y se queda esperando un «pruébalo»."""
+        self.escribir("Para usarlo: %s   (o en la terminal: python3 %s)" % (self.c.cian("ejecuta " + ruta), ruta))
+        if uso:
+            self.nota(uso)
+        if self.conversa:
+            self.nota("(Di «pruébalo» y lo pongo en marcha ahora.)")
+
+        def probar(respuesta: str) -> Optional[int]:
+            if llano(respuesta) in _PROBAR:
+                llevaba = len(self.hechas)
+                codigo = self.hacer("ejecuta %s" % ruta)
+                del self.hechas[llevaba:]  # probarlo no es parte de lo que se está programando
+                return codigo
+            return None
+
+        self._pendiente = probar
+
+    def _preguntar_por_el_programa(self, pedido: Any, pregunta: Any) -> int:
+        """Falta saber qué juego, o qué tiene que hacer el programa: se pregunta y se sigue con la respuesta."""
+        from .mente.catalogo import buscar_plantilla, cifras, juegos_que_se_saben
+        from .mente.crear import Pregunta, programa_para
+
+        if pregunta.tipo == "no_entendido":
+            self.error(pregunta.texto)
+            self.escribir("Dímelo con pasos sencillos, por ejemplo: " + "   ·   ".join(self.c.cian(e) for e in pregunta.ejemplos))
+            self.ultimo_fallo = (pedido.texto, [pregunta.texto])
+        elif pregunta.tipo == "juego":
+            self.escribir(pregunta.texto + " Sé hacer estos: " + ", ".join(pregunta.ejemplos) + ".")
+        else:
+            self.escribir(pregunta.texto + " Por ejemplo: " + "   ·   ".join(self.c.cian(e) for e in pregunta.ejemplos))
+
+        def contestar(respuesta: str) -> Optional[int]:
+            dicho = llano(respuesta)
+            if not dicho or "?" in respuesta or "¿" in respuesta:
+                return None  # (no «es_pregunta»: «que cuente del 1 al 10» es la respuesta, no una pregunta)
+            if dicho in _NO or dicho in ("nada", "dejalo", "olvidalo", "ninguno", "ninguna"):
+                self.escribir("Vale, no creo nada.")
+                return 0
+            otro = self._pedido_de_programa(respuesta) or self._pedido_de_programa(respuesta, relajado=True)
+            if otro is not None:  # ha vuelto a pedirlo entero
+                otro.archivo = otro.archivo or pedido.archivo
+                otro.carpeta = otro.carpeta or pedido.carpeta
+                return self.crear_programa(otro)
+            if pregunta.tipo == "juego":
+                if dicho in _CUALQUIERA:
+                    respuesta = random.choice(juegos_que_se_saben()).nombres[0]
+                elif buscar_plantilla(llano(cifras(respuesta)), con_pistas=True) is None:
+                    if len(dicho.split()) > 4:
+                        return None  # es otra cosa: se hace como siempre
+                    self.escribir("Ese juego no lo sé hacer todavía. Sé hacer estos: " + ", ".join(pregunta.ejemplos) + ".")
+                    self._pendiente = contestar
+                    return 1
+                nuevo = dataclasses.replace(pedido, resto=llano(cifras(respuesta)), descripcion="")
+            else:
+                descripcion = re.sub(r"^\s*(?:que|para que|para)\s+", "", respuesta.strip(), flags=re.IGNORECASE)
+                nuevo = dataclasses.replace(
+                    pedido, descripcion=descripcion.strip(" ."), resto=llano(cifras("que " + descripcion)),
+                    texto=pedido.texto + " que " + descripcion,
+                )
+            resultado = programa_para(nuevo)
+            if isinstance(resultado, Pregunta):
+                return self._preguntar_por_el_programa(nuevo, resultado)
+            return self._escribir_programa(resultado, nuevo)
+
+        self._pendiente = contestar
+        return 1 if pregunta.tipo == "no_entendido" else 0
+
+    def _crear_programa_escrito(self, pedido: Any) -> int:
+        """«crea el programa saludo.py:» y debajo sus líneas en español: se escribe en Python."""
+        from .mente.crear import programa_de_lineas
+        from .mente.exportar import NoSePuedeExportar
+
+        lineas: List[str] = []
+        while True:
+            try:
+                linea = self.leer(self.prompt_continuacion())
+            except EOFError:
+                break
+            if not linea.strip():
+                break
+            fin = llano(linea)
+            if fin == "fin del programa" or (fin == "fin" and not self.python.bloque_abierto("\n".join(lineas))):
+                break
+            lineas.append(linea.rstrip("\n"))
+        lineas = textwrap.dedent("\n".join(lineas)).splitlines()
+        if not lineas:
+            self.escribir("No me has dicho ninguna línea, así que no creo nada.")
+            self.nota("Escribe las órdenes debajo, una por línea, y una línea vacía para acabar.")
+            return 1
+        try:
+            traduccion = Traductor().traducir("\n".join(lineas))
+        except ErrorEspanol as error:
+            for linea in error.lineas():
+                self.error(linea)
+            self.nota("No he creado el programa. Corrige esa línea y vuelve a pedírmelo.")
+            return 1
+        try:
+            programa = programa_de_lineas(lineas, "un programa escrito en español", traduccion=traduccion)
+        except NoSePuedeExportar as error:
+            self.error("No lo puedo pasar a Python: %s." % error)
+            return 1
+        if traduccion.desconocidas:
+            palabras = list(dict.fromkeys(traduccion.desconocidas))[:4]
+            self.nota("(No conozco %s: lo he tomado como texto.)" % " ni ".join("«%s»" % p for p in palabras))
+        return self._escribir_programa(programa, pedido)
 
     def empezar_de_cero(self) -> int:
         """«empieza de cero»: se borra lo guardado en esta conversación (no lo que se pidió recordar)."""
@@ -1592,6 +1906,8 @@ class Consola:
         e("      " + c.cian("para cada n de 1 a 5 muestra n al cuadrado"))
         e("    o en varias: escribe lo de dentro y acaba con una línea vacía o con «fin».")
         e("  · Los programas largos se guardan en un archivo .es:  " + c.cian("ejecuta juego.es"))
+        e("  · Pide un programa de Python y lo creo en la carpeta (sin ponerlo en marcha):")
+        e("      " + c.cian("créame un programa que pida el nombre y salude") + "   ·   " + c.cian("hazme un juego"))
         e("")
         e(c.negrita("Se puede ir hablando:"))
         self._tabla(
@@ -1603,14 +1919,16 @@ class Consola:
                 ("deshaz", "lo guardado vuelve a estar como antes del último cambio"),
                 ("¿por qué?", "te explico el último fallo y qué se puede hacer"),
                 ("recuerda que el wifi es abc123", "me lo apunto, también para otro día"),
+                ("cuando diga buenos días, haz muestra la hora", "aprendo tu frase (y «apréndelo», la que no entendí)"),
+                ("quiero ver mis puertos cercanos", "dilo con tus palabras: si así lo entiendo entero, lo hago"),
                 ("¿qué recuerdas?", "lo que me has pedido recordar (se borra con: olvida lo del wifi)"),
                 ("¿qué llevamos?", "las órdenes que han salido bien: el programa que llevas escrito"),
                 ("guarda esto como programa agenda", "lo guardo en agenda.es, para volver a ejecutarlo cuando quieras"),
                 ("empieza de cero", "borro lo guardado en esta conversación (antes pregunto)"),
             ]
         )
-        e("  Si no te entiendo, te lo digo y te propongo otra manera. No soy una persona ni una")
-        e("  inteligencia artificial: soy un programa, y funciono sin internet.")
+        e("  Si no te entiendo, te lo digo y te propongo otra manera. Soy una inteligencia artificial")
+        e("  propia, hecha solo con código: no uso modelos de nadie y funciono sin internet.")
         e("")
         e(c.negrita("Órdenes de la consola:"))
         self._tabla(
