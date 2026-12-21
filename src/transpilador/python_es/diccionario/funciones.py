@@ -681,6 +681,15 @@ def _como_numero(v: Valores, p: Any) -> Nodo:
     return p.nodo("_es.numero(%s)" % x.codigo, None, [x])
 
 
+def _a_numero(v: Valores, p: Any) -> Optional[Nodo]:
+    """«respuesta a número». Pero si hay una variable «numero», «de 1 a numero» cuenta hasta ella: no es esto."""
+    x: Nodo = v["x"]
+    variable = p.sim.buscar("numero")
+    if variable is not None and variable[1] in NUMEROS + (None,) and x.tipo in NUMEROS + (None,):
+        return None
+    return _como_numero(v, p)
+
+
 def _ordenado(al_reves: bool):
     def codigo(v: Valores, p: Any) -> Nodo:
         x: Nodo = v["x"]
@@ -1354,12 +1363,22 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="número desde un texto",
-        formas=["{x} (como numero|en numero|convertido a numero|a numero)", "(convierte|pasa|convertir) {x} a numero"],
+        formas=["{x} (como numero|en numero|convertido a numero)", "(convierte|pasa|convertir) {x} a numero"],
         codigo=_como_numero,
         precedencia=POSTFIJO,
         sufijo=ADJETIVO,
         descripcion="Convierte un texto en número («7» → 7, «3,5» → 3,5)",
         ejemplos=[("n vale respuesta como número", "n = _es.numero(respuesta)")],
+    ),
+    Entrada(
+        python="número desde un texto",
+        formas=["{x} a numero"],
+        codigo=_a_numero,
+        precedencia=POSTFIJO,
+        sufijo=ADJETIVO,
+        descripcion="Convierte un texto en número, dicho más corto",
+        nota="Si tienes una variable que se llama «número», «de 1 a número» cuenta hasta ella.",
+        ejemplos=[('n vale "3,5" a número', "n = _es.numero('3,5')")],
     ),
     Entrada(
         python="str(x)",

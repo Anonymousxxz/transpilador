@@ -4,7 +4,7 @@
 
 Cada palabra de Python tiene su forma en español, y casi siempre varias: `range` puede ser «rango», «entre», «de 1 a 10» o «desde 1 hasta 10». Se escribe como un telegrama: frases cortas, sin adornos.
 
-Hay 891 entradas. Para leer las tablas:
+Hay 892 entradas. Para leer las tablas:
 
 - **‹x›** es el sitio de lo tuyo: un número, un texto, una variable...
 - **[palabra]** se puede poner o quitar: «muestra [el] total».
@@ -514,7 +514,8 @@ Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro 
 | `bool(x)` | ‹x› (como / en / a) (verdadero o falso / booleano / valor logico / logico / valor de verdad)<br>(valor de verdad / valor logico / booleano) de ‹x›<br>(convierte / pasa / convertir / pasar) ‹x› a (verdadero o falso / booleano / valor logico) | «muestra x como verdadero o falso» · «muestra lista vacía como verdadero o falso» | Verdadero o falso según el valor: el cero, el texto vacío y la lista vacía son falso |
 | `int(x)` | (parte entera de / entero de / número entero de / quita los decimales a / sin decimales) ‹x›<br>‹x› (como entero / en entero / sin decimales / a entero / convertido a entero / pasado a entero)<br>(convierte / pasa / convertir / pasar) ‹x› a (entero / número entero) | «muestra entero de 7,9» · «muestra convierte 7,9 a entero» | Convierte en número entero (quitando los decimales) |
 | `float(x)` | ‹x› (como decimal / en decimal / con decimales / a decimal / convertido a decimal / pasado a decimal)<br>(decimal de / número decimal de) ‹x›<br>(convierte / pasa / convertir / pasar) ‹x› a (decimal / número decimal) | «muestra 5 como decimal» | Convierte en número decimal |
-| `número desde un texto` | ‹x› (como número / en número / convertido a número / a número)<br>(convierte / pasa / convertir) ‹x› a número | «n vale respuesta como número» | Convierte un texto en número («7» → 7, «3,5» → 3,5) |
+| `número desde un texto` | ‹x› (como número / en número / convertido a número)<br>(convierte / pasa / convertir) ‹x› a número | «n vale respuesta como número» | Convierte un texto en número («7» → 7, «3,5» → 3,5) |
+| `número desde un texto` | ‹x› a número | «n vale "3,5" a número» | Convierte un texto en número, dicho más corto |
 | `str(x)` | ‹x› (como texto / en texto / convertido a texto / a texto)<br>(convierte / pasa / convertir) ‹x› a texto<br>texto de ‹x› | «mensaje vale edad como texto» | Convierte en texto (para unirlo a otro texto) |
 | `sorted(x)` | ‹x› (ordenado / ordenada / ordenados / ordenadas) [de menor a mayor / alfabéticamente / por orden]<br>‹x› de menor a mayor<br>‹x› (en orden alfabetico / por orden alfabetico / alfabéticamente / en orden ascendente / de menos a más)<br>(ordenado / ordenada / versión ordenada de / la versión ordenada de) ‹x› | «muestra numeros ordenados» · «muestra frutas en orden alfabético» | Una copia ordenada (de menor a mayor, o por orden alfabético) |
 | `sorted(x, reverse=True)` | ‹x› (ordenado / ordenada / ordenados / ordenadas) (de mayor a menor / al revés / del revés / al contrario / de más a menos / en orden descendente / en orden inverso / descendente)<br>‹x› (de mayor a menor / de más a menos / en orden descendente) | «muestra numeros de mayor a menor» · «muestra numeros en orden descendente» | Una copia ordenada de mayor a menor |
