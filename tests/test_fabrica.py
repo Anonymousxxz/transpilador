@@ -229,6 +229,10 @@ def test_entiende_con_faltas_de_ortografia():
         ("un temporizador de 25 minutos", "plan", "temporizador.py"),
         ("una calculadora", "plantilla", "calculadora.py"),
         ("el juego del ahorcado", "plantilla", "ahorcado.py"),
+        # Si mira varias cosas del ordenador, el nombre las dice todas
+        ("un monitor del uso del procesador y la memoria ram", "plan", "vigilar_procesador_y_memoria.py"),
+        ("cada 10 minutos muestra la cpu, la memoria y el disco", "plan", "vigilar_ordenador.py"),
+        ("muestra el uso del procesador", "plan", "vigilar_procesador.py"),
     ],
 )
 def test_elige_que_herramienta_crear(pedido, origen, archivo):

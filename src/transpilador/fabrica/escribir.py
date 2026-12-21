@@ -138,6 +138,8 @@ def titulo_de(nombre: str) -> str:
 
 #: Pasos que no dicen qué hace la herramienta (de dónde coge las cosas, quitar las ya vistas...).
 _GENERICOS = {"seleccionar", "solo_nuevos", "filtrar_lineas", "huellas", "codigo"}
+#: Lo que se mide del ordenador: si se piden varias cosas, el nombre las dice todas.
+_MEDIDAS = ("cpu", "memoria", "disco", "bateria", "temperatura")
 
 
 def nombre_de(plan: Plan) -> str:
@@ -154,6 +156,16 @@ def nombre_de(plan: Plan) -> str:
     paso = principales[0]
     if paso.clave == "codigo":
         return _corto(paso.valores.get("_frase", "")) or "herramienta"
+    if paso.clave in _MEDIDAS:
+        medidas: List[str] = []
+        for p in explicitos:
+            nombre_medida = "procesador" if p.clave == "cpu" else p.clave
+            if p.clave in _MEDIDAS and nombre_medida not in medidas:
+                medidas.append(nombre_medida)
+        if len(medidas) >= 3:
+            return "vigilar_ordenador"
+        if len(medidas) == 2:
+            return "vigilar_%s_y_%s" % (medidas[0], medidas[1])
     claves = {p.clave for p in plan.pasos}
     if paso.clave == "borrar" and "carpetas_vacias" in claves:
         return "borrar_carpetas_vacias"
