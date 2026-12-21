@@ -554,11 +554,21 @@ def _pasa_a_valer(v: Valores, p: Any) -> Optional[Resultado]:
 
 
 def _sumar_a(v: Valores, p: Any) -> Optional[Resultado]:
+    """«suma 1 a contador», «suma a y b a total» (las dos cosas) y «suma los precios al total» (todos)."""
     destino: Destino = v["destino"]
-    valor: Nodo = v["valor"]
-    if destino.tipo == "list" and valor.tipo not in ("list", "tuple"):
-        return Resultado("%s.append(%s)" % (destino.codigo, valor.codigo))
-    return Resultado("%s += %s" % (destino.codigo, valor.codigo), asigna=list(destino.nombres))
+    dicho = v["valor"]
+    valores: List[Nodo] = [dicho] if isinstance(dicho, Nodo) else list(dicho)
+    if len(valores) == 1:
+        valor = valores[0]
+        if destino.tipo == "list" and valor.tipo not in ("list", "tuple"):
+            return Resultado("%s.append(%s)" % (destino.codigo, valor.codigo))
+        if destino.tipo in ("int", "float") and valor.tipo in ("list", "tuple", "set"):
+            return Resultado("%s += sum(%s)" % (destino.codigo, valor.codigo), asigna=list(destino.nombres))
+        return Resultado("%s += %s" % (destino.codigo, valor.codigo), asigna=list(destino.nombres))
+    if destino.tipo == "list":
+        return Resultado("%s.extend([%s])" % (destino.codigo, ", ".join(valor.codigo for valor in valores)))
+    suma = " + ".join(p.envolver(valor) for valor in valores)
+    return Resultado("%s += %s" % (destino.codigo, suma), asigna=list(destino.nombres))
 
 
 def _restar_a(v: Valores, p: Any) -> Optional[Resultado]:
@@ -1773,13 +1783,17 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x += n",
         formas=[
-            "(suma|sumale|sumar) {valor:expr} a {destino:destino}",
+            "(suma|sumale|sumar) {valor:lista} a {destino:destino}",
             "{destino:destino} +=  {valor:expr}",
         ],
         codigo=_sumar_a,
         clase="sentencia",
-        descripcion="Suma una cantidad a una variable",
-        ejemplos=[("suma 1 a contador", "contador += 1"), ("suma precio a total", "total += precio")],
+        descripcion="Suma una cantidad a una variable (o varias: «suma a y b a total»)",
+        ejemplos=[
+            ("suma 1 a contador", "contador += 1"),
+            ("suma precio a total", "total += precio"),
+            ("suma 2 y 3 a total", "total += 2 + 3"),
+        ],
     ),
     Entrada(
         python="x -= n",

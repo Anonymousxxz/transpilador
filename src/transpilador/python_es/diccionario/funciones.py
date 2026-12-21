@@ -868,6 +868,7 @@ ENTRADAS: List[Entrada] = [
             "(cuanto suman|cuanto suma|lo que suman|lo que suma) {xs:lista}",
             "(suma|sumar) [de] (todos|todas) [los numeros|los elementos|los valores|las cantidades] (de|en) {xs:lista}",
             "(suma|sumar) [de] (todos|todas) {xs:lista}",
+            "(suma|sumar) {xs:lista}",
             "{xs} (sumados|sumadas|sumado|sumada|todos sumados|todas sumadas)",
         ],
         codigo=_suma,
@@ -880,6 +881,7 @@ ENTRADAS: List[Entrada] = [
             ("muestra la suma de todos los números de lista", "print(sum(lista))"),
             ("muestra numeros sumados", "print(sum(numeros))"),
             ("muestra cuánto suman numeros", "print(sum(numeros))"),
+            ("suma 5 y 7", "_es.ver(5 + 7)"),
         ],
     ),
     Entrada(
