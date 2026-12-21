@@ -546,7 +546,48 @@ class _Estado:
             return contado  # «leo notas.txt y lo muestro»: contado se entiende mejor
         if entendido:
             return analisis
-        raise self._no_entiendo(contenido, tokens, sim)
+        raise self._paso_que_falla(contenido, tokens, parser) or self._no_entiendo(contenido, tokens, sim)
+
+    def _paso_que_falla(self, contenido: str, tokens: Sequence[Any], parser: Parser) -> Optional[ErrorEspanol]:
+        """En una línea de varios pasos, el primero que no se entiende (o None).
+
+        «crea la carpeta x, reemplaza hola en a.txt, entra en x»: los pasos se
+        hacen uno detrás de otro, así que se dice cuál es el que falla, en vez
+        de decir que no se entiende la línea entera.
+        """
+        pasos = parser.pasos(0, len(tokens))
+        if len(pasos) < 2:
+            return None
+        actual = parser
+        for numero, (i, j) in enumerate(pasos, 1):
+            try:
+                analisis = actual.sentencias(i, j)
+            except ErrorEspanol:
+                analisis = None
+            texto = contenido[tokens[i].inicio:tokens[j - 1].fin].strip()
+            if analisis is None or not analisis.lista:
+                try:
+                    piezas = _sin_cortesia_final(tokenizar(texto))
+                except ErrorLexico:
+                    piezas = []
+                detalle = self._no_entiendo(texto, piezas, actual.sim) if piezas else ErrorEspanol("")
+                pista = detalle.pista
+                if detalle.mensaje and not detalle.mensaje.startswith("No entiendo esta frase"):
+                    pista = detalle.mensaje
+                error = ErrorEspanol(
+                    "No entiendo el paso %d de %d: «%s»." % (numero, len(pasos), texto),
+                    sugerencias=detalle.sugerencias,
+                    pista=pista,
+                )
+                error.paso = numero
+                error.texto_paso = texto
+                return error
+            actual = actual._tras(analisis)
+            primera = analisis.lista[0]
+            if primera.clase == "bloque" and not primera.cuerpo:
+                # «para cada n de 1 a 3, crea {n}.txt»: los pasos que siguen van dentro.
+                actual = Parser(self.dic, actual.simbolos_dentro(primera), contenido, tokens)
+        return None
 
     # ------------------------------------------------------------------
     # Preguntas con el verbo delante: «¿es 17 primo?», «¿está vacía la lista?»

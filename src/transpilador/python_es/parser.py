@@ -61,6 +61,33 @@ CONECTORES_LARGOS = (
     ("y", "ahora"),
     ("al", "principio"),
 )
+#: Lo que separa los pasos de una línea, que se hacen uno detrás de otro y en
+#: ese orden: «crea la carpeta prueba, crea 1.txt». Separa si detrás viene otra
+#: orden; si no, es una enumeración («lista con pan, leche y huevos»).
+SEPARAN_PASOS = frozenset([",", ";", "."])
+#: Palabras que también separan pasos si detrás viene otra orden: «crea x luego entra en x».
+_PALABRAS_DE_PASO = frozenset(["luego", "despues"])
+#: Palabras con las que empiezan frases del diccionario, pero que tras una coma no
+#: empiezan otra orden: artículos, preguntas, nombres de cosas...
+_NO_ABREN_PASO = frozenset(
+    """a al el la las lo los un una unos unas de del en con por sin desde hasta hacia que cual cuales cuanto cuanta
+    cuantos cuantas donde cuando como quien es son sea se me te le no nada muy solo todo toda todas todos otro otra
+    tiene tienen tienes puede puedes sabe sabes sabrias necesito accion adelante arco atras boli boligrafo bucle
+    circulo circunferencia semicirculo semicircunferencia color cuarto dato decorada decorado dependiendo derecha
+    izquierda direccion dibujo enumeracion estructura ficha fondo forma foto giro grosor imagen lapiz linea
+    mayusculas minusculas media medio nueva nuevo opciones orientacion pantalla pincel pluma punto raya recordando
+    registro relleno rellenando resultado rotulador rumbo semilla siguiente tamano titulo tortuga trazo usando
+    velocidad ventana apuntando suponiendo programa siempre o u
+    break continue def for global if import nonlocal pass raise return try while yield create printea""".split()
+)
+#: Verbos que también son nombres de cosas: solos, sin nada detrás, pueden ser parte
+#: de una enumeración («pan, sal y aceite», «las carpetas fotos, prueba y datos»).
+_VERBOS_QUE_SON_NOMBRES = frozenset(
+    """sal copia suma resta cuenta lista pausa corta marca llama toma pinta gira baja sube carga parte pasa tira
+    rota fija traza prueba muestra guarda limpia espera descarga vacia sella busca baraja""".split()
+)
+#: Lo que puede ir detrás de una palabra de una enumeración («fotos, prueba y datos»).
+_SIGUE_ENUMERACION = frozenset([",", ";", ".", "y", "e", "o", "u", ")", "]", "}"])
 #: Palabras pequeñas que nunca se toman como variables dentro de un texto.
 PALABRAS_FUNCION = frozenset(
     """de del a al el la los las lo un una unos unas y e o u en con por para que es son se su sus
@@ -325,6 +352,8 @@ class Parser:
         self._propias: Optional[Tuple[str, ...]] = None
         self._verbos_propios: Dict[Tuple[str, ...], str] = {}
         self._analizadores_tras: Dict[Tuple[Tuple[str, Optional[str]], ...], "Parser"] = {}
+        #: Dónde acaba un paso y empieza el siguiente (se calcula al pedirlo).
+        self._cortes_duros: Optional[Tuple[int, ...]] = None
         #: Piezas de la orden que se está construyendo (para las funciones de código).
         self.actual: Tuple[int, int] = (0, self.n)
 
@@ -422,6 +451,160 @@ class Parser:
             if self.t[k].tipo != PALABRA:
                 break
         return self._empieza_orden_propia(p)
+
+    # ------------------------------------------------------------------
+    # Pasos: «crea la carpeta prueba, entra en ella, crea 1.txt»
+    # ------------------------------------------------------------------
+    def cortes_duros(self) -> Tuple[int, ...]:
+        """Las piezas donde acaba un paso y empieza otro, en orden.
+
+        Una coma (o un punto y coma, un punto, «luego», «después») seguida de
+        otra orden separa dos pasos: se hacen uno detrás de otro, en ese orden,
+        y nada de un paso se puede leer como parte del anterior. Si detrás no
+        viene una orden, la coma es de una enumeración («lista con pan, leche
+        y huevos»).
+        """
+        if self._cortes_duros is None:
+            cortes: List[int] = []
+            inicio = 0  # dónde empieza el paso en el que se está
+            for p in self._posiciones(0, self.n):
+                if not self._separa_aqui(p):
+                    continue
+                q = self._tras_enlaces(p + 1)
+                if q >= self.n or not self._abre_paso(q):
+                    continue
+                if self._solo_un_nombre(inicio, p):
+                    continue  # «tortuga, gira a la izquierda»: se le habla a alguien
+                cortes.append(p)
+                inicio = p + 1
+            self._cortes_duros = tuple(cortes)
+        return self._cortes_duros
+
+    def _separa_aqui(self, p: int) -> bool:
+        """¿Hay en ``p`` algo que puede separar dos pasos? (coma, punto y coma, punto, «luego»...)."""
+        if self.t[p].tipo == TEXTO:
+            return False
+        clave = self._clave(p)
+        if clave in SEPARAN_PASOS:
+            return not (clave == "." and p + 1 < self.n and self.t[p + 1].pegado)  # «notas.txt»
+        anterior = self._clave(p - 1) if p > 0 else None
+        if clave in _PALABRAS_DE_PASO and self.t[p].tipo == PALABRA:
+            return anterior not in SEPARAN_PASOS and anterior not in ("y", "e")  # si no, el corte va delante
+        if clave in ("y", "e") and self._clave(p + 1) in _PALABRAS_DE_PASO:
+            return anterior not in SEPARAN_PASOS  # «crea x y luego entra en x»
+        return False
+
+    def _fin_de_trozo(self, q: int) -> int:
+        """Hasta dónde llega lo que empieza en ``q`` si nada lo une a lo de detrás."""
+        for p in self._posiciones(q, self.n):
+            if p > q and self._separa_aqui(p):
+                return p
+        return self.n
+
+    def _solo_un_nombre(self, i: int, j: int) -> bool:
+        """«tortuga, gira...»: lo de delante de la coma es una sola palabra que no manda nada."""
+        i = self._tras_enlaces(i) if i < j else i
+        return j - i == 1 and self.t[i].tipo == PALABRA and not self._abre_paso(i)
+
+    def _tras_enlaces(self, q: int) -> int:
+        """Lo primero que no es una palabra de enlace («y luego», «después de eso», «también»...)."""
+        cambiado = True
+        while cambiado and q < self.n:
+            cambiado = False
+            for largo in CONECTORES_LARGOS:
+                fin = self._casar_claves(largo, q, self.n)
+                if fin is not None and fin < self.n:
+                    q = fin
+                    cambiado = True
+                    break
+            if not cambiado and self._clave(q) in CONECTORES and q + 1 < self.n and not self._letra_con_valor(q):
+                q += 1
+                cambiado = True
+        return q
+
+    def _asigna_en(self, q: int) -> bool:
+        """¿Se guarda algo en lo que empieza en ``q``? («b vale 3», «el total vale 0»)."""
+        for k in range(q + 1, min(q + 4, self.n)):
+            if self._clave(k) == "vale":
+                return True
+            if self.t[k].tipo != PALABRA:
+                break
+        return False
+
+    def _abre_paso(self, q: int) -> bool:
+        """¿Empieza en ``q`` otra orden? (un verbo, un bloque, «fin», «x vale ...»)."""
+        if self.t[q].tipo != PALABRA:
+            return False
+        clave = self.t[q].clave
+        if q + 2 < self.n and self._clave(q + 1) == "." and self.t[q + 1].pegado and self.t[q + 2].pegado:
+            return False  # «borra.txt»: es el nombre de un archivo
+        if self._asigna_en(q):
+            return True
+        if self._empieza_cierre(q):
+            return True
+        siguiente = self._clave(q + 1) if q + 1 < self.n else None
+        if clave == "para":
+            return siguiente == "cada"  # «para cada n de 1 a 3»; «para» suelto enlaza
+        if clave == "sino" or (clave == "si" and siguiente == "no" and self._es_si_no(q)):
+            return False  # «..., si no, b»: es el «si no» de lo de antes, no otra orden
+        if clave in _NO_ABREN_PASO:
+            return False
+        orden = clave in self.dic.claves_sentencia or clave in self.dic.claves_bloque
+        if not orden and not self._empieza_orden_propia(q):
+            return False
+        if clave in _VERBOS_QUE_SON_NOMBRES:
+            # «pan, sal y aceite», «color rojo, marca Seat»: también es una cosa.
+            # Es otra orden solo si lo que empieza ahí se entiende como orden.
+            return not self._cosa_de_enumeracion(q) and self._orden_suelta(q)
+        return True
+
+    def _es_si_no(self, q: int) -> bool:
+        """En ``q`` hay «si no» y es el «si no» de un bloque («si no, ...», «si no muestra b»), no otro «si»."""
+        if q + 2 >= self.n:
+            return True
+        tras = self._clave(q + 2)
+        if tras in (",", ":", ";", ".", "entonces", "haz", "->"):
+            return True
+        return self._abre_paso(q + 2)  # «si no muestra b»; pero «si no existe la carpeta x» es otro «si»
+
+    def _cosa_de_enumeracion(self, q: int) -> bool:
+        """«pan, sal y aceite», «las carpetas fotos, prueba y datos»: ahí «sal» y «prueba» son cosas, no órdenes."""
+        if self._clave(q) not in _VERBOS_QUE_SON_NOMBRES or self.t[q].tipo != PALABRA:
+            return False
+        return q + 1 >= self.n or self._clave(q + 1) in _SIGUE_ENUMERACION
+
+    def _orden_suelta(self, q: int) -> bool:
+        """¿Lo que empieza en ``q`` (hasta la coma siguiente) se entiende, solo, como una orden?"""
+        piezas = self.t[q:self._fin_de_trozo(q)]
+        try:
+            analisis = Parser(self.dic, self.sim, self.linea, piezas).sentencias(0, len(piezas))
+        except ErrorEspanol:
+            return False
+        return analisis is not None and bool(analisis.lista) and analisis.lista[0].clase in ("sentencia", "bloque", "cierre")
+
+    def primer_corte_duro(self, i: int, j: int) -> Optional[int]:
+        """El primer corte entre pasos que hay en ``i..j`` (o None)."""
+        for p in self.cortes_duros():
+            if p >= j:
+                return None
+            if p >= i:
+                return p
+        return None
+
+    def pasos(self, i: int, j: int) -> List[Tuple[int, int]]:
+        """Los pasos que hay en ``i..j``, en orden (sin los separadores)."""
+        trozos: List[Tuple[int, int]] = []
+        inicio = i
+        for p in self.cortes_duros():
+            if i <= p < j:
+                trozos.append((inicio, p))
+                inicio = p + 1
+        trozos.append((inicio, j))
+        return [(a, b) for a, b in trozos if a < b]
+
+    def paso_de(self, pos: int) -> int:
+        """En qué paso de la línea (desde 1) está la pieza ``pos``."""
+        return 1 + sum(1 for p in self.cortes_duros() if p < pos)
 
     # ------------------------------------------------------------------
     # Ayudas para las funciones de código del diccionario
@@ -783,6 +966,16 @@ class Parser:
                 if entrada.precedencia == COMPARACION:
                     return True
         return False
+
+    def _numero_escrito(self, nodo: Nodo) -> bool:
+        """True si ``nodo`` es un número entero escrito tal cual con cifras («1», «2024»)."""
+        return (
+            nodo.es_literal
+            and type(nodo.valor) is int
+            and nodo.fin == nodo.inicio + 1
+            and 0 <= nodo.inicio < self.n
+            and self.t[nodo.inicio].tipo == NUMERO
+        )
 
     def _numero(self, t: Token, pos: int) -> Nodo:
         if re.fullmatch(r"\d+", t.clave):
@@ -1175,14 +1368,28 @@ class Parser:
             return self.nodo("%s[%s]" % (self.envolver(izq), texto), None, [izq] + nodos, inicio=izq.inicio, fin=j + 1), j + 1
         if c == "." and pos + 1 < limite and self.t[pos + 1].tipo == PALABRA and self.t[pos + 1].pegado:
             atributo = self.t[pos + 1].original
-            if izq.tipo not in ("modulo", "objeto", "clase") and atributo.lower() in EXTENSIONES and (
-                izq.desconocido or izq.nombre_simple
+            if self._numero_escrito(izq) or (
+                izq.tipo not in ("modulo", "objeto", "clase")
+                and atributo.lower() in EXTENSIONES
+                and (izq.desconocido or izq.nombre_simple)
             ):
-                texto = self.texto_original(izq.inicio, pos + 2)
-                palabras = tuple(self.t[k].original for k in range(izq.inicio, pos + 2) if self.t[k].tipo == PALABRA)
+                # «notas.txt», «1.txt», «2024.csv»: un nombre de archivo. A un número
+                # escrito con cifras no se le puede pedir nada con un punto: «1.txt»
+                # nunca es Python, siempre es un nombre.
+                fin = pos + 2
+                while (
+                    fin + 1 < limite
+                    and self._clave(fin) in (".", "-")
+                    and self.t[fin].pegado
+                    and self.t[fin + 1].pegado
+                    and self.t[fin + 1].tipo in (PALABRA, NUMERO)
+                ):
+                    fin += 2  # «copia.tar.gz», «1.tar.gz»
+                texto = self.texto_original(izq.inicio, fin)
+                palabras = tuple(self.t[k].original for k in range(izq.inicio, fin) if self.t[k].tipo == PALABRA)
                 return (
-                    literal(texto, desconocido=True, desconocidas=palabras, inicio=izq.inicio, fin=pos + 2),
-                    pos + 2,
+                    literal(texto, desconocido=True, desconocidas=palabras or (texto,), inicio=izq.inicio, fin=fin),
+                    fin,
                 )
             return self.nodo("%s.%s" % (self.envolver(izq), atributo), None, [izq], inicio=izq.inicio, fin=pos + 2), pos + 2
         return None
@@ -1488,6 +1695,9 @@ class Parser:
         modo: str,
         rbp: int,
     ) -> Iterator[Tuple[int, Any]]:
+        corte = self.primer_corte_duro(pos, limite)
+        if corte is not None:
+            limite = corte  # lo que va detrás de la coma es otro paso: ningún hueco llega ahí
         if pos >= limite:
             return
         claves, puede_acabar, hueco_detras = self._siguientes(elementos, indice + 1, pila)
@@ -2143,6 +2353,8 @@ class Parser:
             q = p + 1
             while q < b and self._clave(q) in CONECTORES and not self._empieza_sentencia(q):
                 q += 1
+            if q < b and self._clave(p) in (",", ";") and self._cosa_de_enumeracion(q):
+                continue  # «lista con pan, sal y aceite»
             if q < b and self._empieza_sentencia(q):
                 yield p, q
             elif q < b and self._clave(p) in (".", ";") and self._empieza_cierre(q):
@@ -2162,6 +2374,20 @@ class Parser:
         return analisis
 
     def _una_sentencia(self, a: int, b: int, pregunta: bool) -> Optional[Analisis]:
+        if self.primer_corte_duro(a, b) is None:
+            return self._una_sentencia_sin_cortes(a, b, pregunta)
+        # Hay varios pasos: como UNA orden solo vale un bloque que los lleva
+        # dentro («si x es 5, muestra a, muestra b»), nunca una orden que se
+        # trague el paso siguiente como si fuera un texto.
+        analisis = self._una_sentencia_sin_cortes(a, b, pregunta)
+        if analisis is None or not analisis.lista:
+            return None
+        primera = analisis.lista[0]
+        if primera.clase in ("bloque", "continuacion") and primera.cuerpo:
+            return analisis
+        return None
+
+    def _una_sentencia_sin_cortes(self, a: int, b: int, pregunta: bool) -> Optional[Analisis]:
         candidatos: List[Tuple[Tuple[int, int, int, int], Analisis]] = []
 
         def anadir(analisis: Analisis, especificidad: int) -> None:
