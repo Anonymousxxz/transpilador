@@ -294,6 +294,7 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "(los|mis) (programas|procesos|aplicaciones) (abiertos|abiertas|en marcha|activos|activas|en ejecucion"
             "|que estan funcionando|que se estan ejecutando|que estan abiertos|que estan abiertas)",
+            "(los|mis|todos los) procesos [del ordenador|del sistema|que hay]",
         ],
         codigo=_PROGRAMAS,
         tipo="list",
@@ -324,7 +325,10 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="print(_es.memoria())",
-        formas=["(cuanta|que) memoria [ram] (queda|tengo|hay|me queda|tiene el ordenador) [libre]"],
+        formas=[
+            "(cuanta|que) memoria [ram] (queda|tengo|hay|me queda|tiene el ordenador) [libre]",
+            "(cuanta|que) ram (queda|tengo|hay|me queda|tiene el ordenador) [libre]",
+        ],
         codigo="print(_es.memoria())",
         clase="sentencia",
         descripcion="Dice cuánta memoria queda libre",

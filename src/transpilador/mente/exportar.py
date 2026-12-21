@@ -147,18 +147,29 @@ class _Recogida:
 
     def __init__(self) -> None:
         self.ayudas = _modulo("python_es.ayudas")
+        #: Las tareas del día a día (``class Ayudas(Tareas)``): sus métodos van dentro de la clase copiada.
+        self.tareas = _modulo("python_es.tareas")
         self.clase = self.ayudas.definiciones["Ayudas"]
         assert isinstance(self.clase, ast.ClassDef)
         self.metodos: Dict[str, ast.stmt] = {}
-        for nodo in self.clase.body:
-            if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self.metodos[nodo.name] = nodo
-            elif isinstance(nodo, ast.Assign):
-                for objetivo in nodo.targets:
-                    if isinstance(objetivo, ast.Name):
-                        self.metodos[objetivo.id] = nodo
+        #: De qué archivo es cada método (los de Ayudas tapan a los de Tareas, como al heredar).
+        self.origen: Dict[str, _Modulo] = {}
+        for modulo, clase in ((self.tareas, self.tareas.definiciones.get("Tareas")), (self.ayudas, self.clase)):
+            if not isinstance(clase, ast.ClassDef):
+                continue
+            for nodo in clase.body:
+                if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    self.metodos[nodo.name] = nodo
+                    self.origen[nodo.name] = modulo
+                elif isinstance(nodo, ast.Assign):
+                    for objetivo in nodo.targets:
+                        if isinstance(objetivo, ast.Name):
+                            self.metodos[objetivo.id] = nodo
+                            self.origen[objetivo.id] = modulo
         self.metodos_usados: Set[str] = set()
         self.definiciones_usadas: Set[str] = set()
+        #: Lo de fuera de la clase en tareas.py que usan sus métodos.
+        self.definiciones_tareas: Set[str] = set()
         self.modulos: List[str] = []
 
     def metodo(self, nombre: str) -> None:
@@ -167,7 +178,11 @@ class _Recogida:
         if nombre not in self.metodos:
             raise NoSePuedeExportar("usa «%s», que no es una de las ayudas" % nombre)
         self.metodos_usados.add(nombre)
-        self._seguir(self.ayudas, self.metodos[nombre], nombre)
+        self._seguir(self.origen[nombre], self.metodos[nombre], nombre)
+
+    @property
+    def usa_tareas(self) -> bool:
+        return any(self.origen[nombre] is self.tareas for nombre in self.metodos_usados)
 
     def definicion(self, nombre: str) -> None:
         if nombre in self.definiciones_usadas or nombre == "Ayudas":
@@ -175,10 +190,19 @@ class _Recogida:
         self.definiciones_usadas.add(nombre)
         self._seguir(self.ayudas, self.ayudas.definiciones[nombre], nombre)
 
+    def definicion_de_tareas(self, nombre: str) -> None:
+        if nombre in self.definiciones_tareas or nombre == "Tareas":
+            return
+        self.definiciones_tareas.add(nombre)
+        self._seguir(self.tareas, self.tareas.definiciones[nombre], nombre)
+
     def _seguir(self, modulo: _Modulo, nodo: ast.AST, quien: str) -> None:
         nombres, atributos = _usados(nodo)
         for nombre in sorted(nombres):
-            if nombre in self.ayudas.definiciones:
+            if modulo is self.tareas:
+                if nombre in self.tareas.definiciones:
+                    self.definicion_de_tareas(nombre)
+            elif nombre in self.ayudas.definiciones:
                 self.definicion(nombre)
         for nombre in sorted(atributos):
             if nombre in self.metodos and not nombre.startswith("__"):
@@ -291,13 +315,23 @@ def programa_python(codigo: str, titulo: str = "", explicacion: str = "", en_esp
     partes = list(cabecera)
     partes.append("# --- Ayudas para enseñar y pedir datos en español (no hace falta tocarlas) ---\n\n")
     importaciones = set()
-    for nodo in ayudas.importaciones:
-        if isinstance(nodo, ast.ImportFrom) and nodo.level:
-            continue
-        importaciones.add(_texto(ayudas, nodo).strip())
+    for modulo in (ayudas, recogida.tareas) if recogida.usa_tareas else (ayudas,):
+        for nodo in modulo.importaciones:
+            if isinstance(nodo, ast.ImportFrom) and nodo.level:
+                continue
+            importaciones.add(_texto(modulo, nodo).strip())
     if recogida.modulos:
         importaciones.update(("import sys", "import types"))
     partes.append("\n".join(sorted(importaciones, key=lambda t: (t.startswith("from"), t))) + "\n\n")
+    # Lo de tareas.py que usan sus métodos (va antes: ayudas.py la hereda).
+    for nodo in recogida.tareas.arbol.body:
+        nombre = getattr(nodo, "name", None)
+        if isinstance(nodo, (ast.Assign, ast.AnnAssign)):
+            objetivos = nodo.targets if isinstance(nodo, ast.Assign) else [nodo.target]
+            if any(isinstance(o, ast.Name) and o.id in recogida.definiciones_tareas for o in objetivos):
+                partes.append(_texto(recogida.tareas, nodo) + "\n")
+        elif nombre in recogida.definiciones_tareas:
+            partes.append(_texto(recogida.tareas, nodo) + "\n\n")
     # Lo de ayudas.py que hace falta, en el orden en que está escrito (la clase, recortada, en su sitio).
     for nodo in ayudas.arbol.body:
         nombre = getattr(nodo, "name", None)
@@ -331,18 +365,21 @@ def _clase_recortada(recogida: _Recogida) -> str:
     ayudas = recogida.ayudas
     clase = recogida.clase
     assert isinstance(clase, ast.ClassDef)
-    cabeza = ayudas.lineas[clase.lineno - 1]
+    cabeza = re.sub(r"\(\s*Tareas\s*\)", "", ayudas.lineas[clase.lineno - 1])  # sus métodos van dentro
     trozos = [cabeza]
     cuerpo = clase.body
     if cuerpo and isinstance(cuerpo[0], ast.Expr) and isinstance(getattr(cuerpo[0], "value", None), ast.Constant):
         trozos.append(_texto(ayudas, cuerpo[0]) + "\n")
-    for nodo in cuerpo:
-        nombre = getattr(nodo, "name", None)
-        if isinstance(nodo, ast.Assign):
-            nombres = [o.id for o in nodo.targets if isinstance(o, ast.Name)]
-            if any(n in recogida.metodos_usados or n in recogida.definiciones_usadas for n in nombres):
-                trozos.append(_texto(ayudas, nodo) + "\n")
-            continue
-        if nombre in recogida.metodos_usados:
-            trozos.append(_sin_relativas(ayudas, nodo, _texto(ayudas, nodo), _primera(nodo)) + "\n")
+    base = recogida.tareas.definiciones.get("Tareas")
+    for modulo, nodos in ((ayudas, cuerpo), (recogida.tareas, base.body if isinstance(base, ast.ClassDef) else [])):
+        for nodo in nodos:
+            nombre = getattr(nodo, "name", None)
+            if isinstance(nodo, ast.Assign):
+                nombres = [o.id for o in nodo.targets if isinstance(o, ast.Name)]
+                if any(recogida.origen.get(n) is modulo and (n in recogida.metodos_usados or n in recogida.definiciones_usadas)
+                       for n in nombres):
+                    trozos.append(_texto(modulo, nodo) + "\n")
+                continue
+            if nombre in recogida.metodos_usados and recogida.origen.get(nombre) is modulo:
+                trozos.append(_sin_relativas(modulo, nodo, _texto(modulo, nodo), _primera(nodo)) + "\n")
     return "".join(trozos).rstrip() + "\n"

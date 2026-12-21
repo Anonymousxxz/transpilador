@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "transpilador"
-version = "0.2.0"
-description = "Programa en español: escribe lo que quieres que haga el ordenador, con tus palabras, y lo hace. Si sabes español, ya sabes programar."
+version = "0.3.0"
+description = "Fábrica de herramientas en español: le pides una herramienta con tus palabras y te crea un programa que funciona solo, con menú, ajustes y modo automático. Sin modelos, sin APIs y sin internet."
 readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "Propietaria: todos los derechos reservados (ver LICENSE)" }

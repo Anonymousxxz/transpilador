@@ -456,7 +456,7 @@ _NO_ES_NOMBRE = frozenset(
 )
 
 _RE_COMO_ME_LLAMO = re.compile(
-    r"como me llamo(?: yo)?|cual es mi nombre|sabes (?:como me llamo|mi nombre|quien soy|ya mi nombre)|quien soy(?: yo)?|"
+    r"como me llamo(?: yo)?|cual es mi nombre|sabes (?:como me llamo|mi nombre|quien soy|ya mi nombre)|"
     r"te acuerdas de mi(?: nombre)?|recuerdas mi nombre|me conoces|como me llamaba|sabes quien soy|te acuerdas de como me llamo|"
     r"recuerdas como me llamo|como dije que me llamaba|mi nombre"
 )

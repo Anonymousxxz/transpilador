@@ -365,7 +365,8 @@ class Consola:
         escribió la persona (nunca el código).
         """
         self.escribir(self.c.pintar("⚠  Vas a %s." % _enumerar(cosas), "amarillo", "negrita"))
-        self.escribir("   No va a la papelera: no se puede deshacer.")
+        if any(cosa.startswith(("borrar", "vaciar")) for cosa in cosas):
+            self.escribir("   No va a la papelera: no se puede deshacer.")
         self.escribir("   Has pedido: %s" % self.c.cian(orden.strip().splitlines()[0] if orden.strip() else ""))
         try:
             respuesta = normalizar(self.leer("   ¿Continuar? [s/N] ").strip())
@@ -511,6 +512,8 @@ class Consola:
             if traduccion.pendiente:
                 texto = self._leer_bloque(texto)
                 traduccion = self.traducir(texto)
+                if "\n" not in texto.strip():
+                    traduccion = self._sin_nada_dentro(traduccion)  # «cuenta de 1 a 5» y nada más
             elif self._nombra_lo_de_antes(texto, traduccion):
                 return self._sin_lo_de_antes(self._nombra_lo_de_antes(texto, traduccion))  # «guarda eso en total»
             elif traduccion.desconocidas:
@@ -523,7 +526,7 @@ class Consola:
             pedido = self._pedido_de_programa(texto, relajado=True)
             if pedido is not None:
                 return self.crear_programa(pedido)  # «créame una calculadora»: no es una orden, es pedir un programa
-            entendido = self._interpretar(texto)  # dicho de otra manera: «pon la fecha de hoy» → «muestra la fecha…»
+            entendido = self._interpretar(texto, sin_traduccion=True)  # «pon la fecha de hoy» → «muestra la fecha…»
             if entendido is not None:
                 return self._hacer_entendido(*entendido)
             return self.no_entendido(error, texto)
@@ -535,6 +538,36 @@ class Consola:
         if cosas and not self.confirmar(cosas, texto):
             return 1
         return self._correr(texto, traduccion)
+
+    @staticmethod
+    def _sin_nada_dentro(traduccion: Traduccion) -> Traduccion:
+        """Un bloque dicho solo, sin nada dentro, hace lo que se espera de él.
+
+        «cuenta de 1 a 5» dice los números; «abre notas.txt» lo abre con su
+        programa (sin escritorio, enseña lo que tiene).
+        """
+        try:
+            arbol = ast.parse(traduccion.codigo)
+        except SyntaxError:
+            return traduccion
+        if len(arbol.body) != 1 or not all(isinstance(n, ast.Pass) for n in getattr(arbol.body[0], "body", [None])):
+            return traduccion
+        bloque = arbol.body[0]
+        codigo = ""
+        if isinstance(bloque, ast.For) and isinstance(bloque.target, ast.Name) and not bloque.orelse:
+            codigo = traduccion.codigo.replace("    pass\n", "    print(%s)\n" % bloque.target.id, 1)
+        elif isinstance(bloque, ast.With) and len(bloque.items) == 1:
+            abre = bloque.items[0].context_expr
+            if isinstance(abre, ast.Call) and isinstance(abre.func, ast.Name) and abre.func.id == "open" and len(abre.args) == 1:
+                ruta = ast.get_source_segment(traduccion.codigo, abre.args[0])
+                if ruta:
+                    codigo = "_es.abrir(%s)\n" % ruta
+        if not codigo:
+            return traduccion
+        nueva = copy.copy(traduccion)
+        nueva.codigo = codigo
+        nueva.pendiente = False
+        return nueva
 
     def _nombra_lo_de_antes(self, texto: str, traduccion: Optional[Traduccion] = None) -> str:
         """«guarda eso en total», «¿eso es par?»: lo que nombra algo de una línea anterior ("" si nada).
@@ -627,11 +660,36 @@ class Consola:
     # ------------------------------------------------------------------
     # Entender lo que se dice con libertad
     # ------------------------------------------------------------------
-    def _interpretar(self, texto: str) -> Optional[Tuple[str, Traduccion]]:
-        """«quiero ver mis puertos cercanos» → «muestra los puertos…», si dicho así se entiende entero."""
-        from .mente.entender import interpretar
+    def _interpretar(self, texto: str, sin_traduccion: bool = False) -> Optional[Tuple[str, Traduccion]]:
+        """«quiero ver mis puertos cercanos» → «muestra los puertos…», si dicho así se entiende entero.
 
-        return interpretar(texto, self.traducir, conocidos=self.python.ns.keys())
+        :param sin_traduccion: la frase tal cual no se ha podido traducir (no es que tenga
+            palabras sueltas que se tomarían como texto).
+        """
+        from .mente.entender import interpretar
+        from .mente.faltas import corregir
+
+        conocidos = list(self.python.ns.keys())
+        entendido = interpretar(texto, self.traducir, conocidos=conocidos)
+        if entendido is not None:
+            return entendido
+        corregido = corregir(texto, conocidos)  # «muestrame los archibos», «que ora es»: escrito como suena
+        if corregido == texto:
+            return None
+        entendido = interpretar(corregido, self.traducir, conocidos=conocidos, tal_cual=True)
+        if entendido is not None or not sin_traduccion:
+            return entendido
+        # «escrive hola» → «escribe hola»: como si se hubiera escrito bien («hola» es el texto que se escribe),
+        # siempre que lo corregido se entienda (no se quede como texto).
+        try:
+            traduccion = self.traducir(corregido)
+        except ErrorEspanol:
+            return None
+        cambiadas = {normalizar(p) for p in corregido.split()} - {normalizar(p) for p in texto.split()}
+        sueltas = {normalizar(str(d)) for d in traduccion.desconocidas}
+        if traduccion.pendiente or not traduccion.codigo.strip() or cambiadas & sueltas:
+            return None
+        return corregido, traduccion
 
     def _pronombre_pegado(self, texto: str, aunque_se_conozca: bool = False) -> str:
         """«muéstralo» → «lo»: el pronombre pegado a una orden, que hablaría de algo dicho antes ("" si no lleva).
@@ -648,6 +706,8 @@ class Consola:
         m = _RE_PRONOMBRE_PEGADO.fullmatch(primera)
         if m is None or m.group("verbo") not in self.diccionario.claves_sentencia:
             return ""
+        if m.group("pron") in ("le", "les") and re.search(r"\s(?:a|al)\s", " %s " % " ".join(palabras[1:])):
+            return ""  # «cámbiale el nombre a notas.txt», «dale la vuelta a hola»: el «le» es lo que viene detrás
         return m.group("pron")
 
     def _proponer_correccion(self, error: ErrorEspanol, texto: str, entera: str = "") -> bool:

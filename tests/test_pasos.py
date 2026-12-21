@@ -287,11 +287,18 @@ def test_en_un_programa_dice_la_linea_y_el_paso(carpeta: Path) -> None:
     ]
 
 
+def test_una_falta_de_una_letra_en_un_paso_se_corrige_y_se_hacen_todos(carpeta: Path) -> None:
+    consola, salida = consola_de_prueba()
+    assert consola.procesar("crea carpeta prueba, mustra hola") == 0
+    assert salida.getvalue() == "hola\n"
+    assert [p.name for p in carpeta.iterdir()] == ["prueba"]
+
+
 def test_la_consola_corrige_el_paso_que_falla(carpeta: Path) -> None:
     consola, salida = consola_de_prueba()
-    assert consola.procesar("crea carpeta prueba, mustra hola") == 1
+    assert consola.procesar("crea carpeta prueba, mstra hola") == 1
     assert salida.getvalue() == (
-        "No entiendo «mustra» (en el paso 2).\n¿Querías decir «crea carpeta prueba, muestra hola»?\n"
+        "No entiendo «mstra» (en el paso 2).\n¿Querías decir «crea carpeta prueba, muestra hola»?\n"
     )
     assert list(carpeta.iterdir()) == []
     assert consola.procesar("sí") == 0  # no es la respuesta a nada: cada línea empieza de cero

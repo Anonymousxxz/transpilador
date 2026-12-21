@@ -12,6 +12,9 @@ sabe hacer, por temas.
 docs/DICCIONARIO_PYTHON.md: cada palabra de Python y cómo se dice en español
 telegráfico (con todos sus sinónimos).
 
+docs/HERRAMIENTAS.md: lo que se le puede pedir a la fábrica de herramientas
+(cada pieza con sus ejemplos, cómo se dice cuándo y los programas completos).
+
 Todo sale del propio programa (las formas y los ejemplos de cada entrada),
 así que siempre coincide con lo que de verdad entiende; las pruebas
 comprueban esos ejemplos, y también los de las reglas y las recetas de aquí
@@ -155,7 +158,7 @@ def diccionario_python() -> str:
         "- **palabra…** admite todos los sinónimos de la [tabla de sinónimos](#sinonimos).",
         "- Da igual escribir con tildes o sin ellas, en mayúsculas o en minúsculas.",
         "",
-        "Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro"
+        "Se escribe tal cual en la consola del español telegráfico (`transpilador --consola`), o dentro"
         " de un programa `.es` que se ejecuta con «ejecuta programa.es».",
         "",
         "## Índice",
@@ -475,7 +478,9 @@ REGLAS: Tuple[Regla, ...] = (
     Regla(
         "Si algo falla",
         "Si un paso falla, los de después no se hacen: te dice qué paso ha fallado y cuáles ya estaban"
-        " hechos. Si no entiende una palabra, te propone la frase corregida: escríbela así y la hace.",
+        " hechos. Si una palabra está mal escrita pero suena igual o solo le sobra o le falta una letra («mustra»,"
+        " «archibo», «ora»), la corrige, te dice cómo lo ha entendido y lo hace. Si no está seguro, te propone la"
+        " frase corregida: escríbela así y la hace.",
         (
             Ejemplo(
                 "crea carpeta prueba, entra en noexiste, crea 1.txt",
@@ -487,8 +492,15 @@ REGLAS: Tuple[Regla, ...] = (
             ),
             Ejemplo(
                 "crea carpeta prueba, mustra hola",
-                "No conoce «mustra»: propone la frase con «muestra» y no hace nada hasta que se escriba bien.",
-                "No entiendo «mustra» (en el paso 2).\n¿Querías decir «crea carpeta prueba, muestra hola»?",
+                "«mustra» está a una letra de «muestra»: lo corrige (en la consola dice «Entiendo: …» con la frase"
+                " corregida) y hace los dos pasos.",
+                "hola",
+                ("prueba/",),
+            ),
+            Ejemplo(
+                "crea carpeta prueba, mstra hola",
+                "«mstra» está más lejos: propone la frase con «muestra» y no hace nada hasta que se escriba bien.",
+                "No entiendo «mstra» (en el paso 2).\n¿Querías decir «crea carpeta prueba, muestra hola»?",
             ),
         ),
     ),
@@ -688,9 +700,10 @@ def diccionario() -> str:
         " español telegráfico. Cada frase significa siempre lo mismo y hace siempre lo mismo: no se"
         " inventa nada ni se adivina.",
         "",
-        "Se escribe en la consola del transpilador («muestra hola»), o en un programa `.es`, que se"
-        " ejecuta con «ejecuta programa.es». Primero vienen las reglas para juntar órdenes y unas"
-        " recetas; después, todo lo que sé hacer, por temas.",
+        "Se escribe en la consola del español telegráfico (`transpilador --consola`), o en un programa"
+        " `.es`, que se ejecuta con «ejecuta programa.es». Primero vienen las reglas para juntar órdenes y"
+        " unas recetas; después, todo lo que sé hacer, por temas. Lo que se le puede pedir a la fábrica de"
+        " herramientas está en [HERRAMIENTAS.md](HERRAMIENTAS.md).",
         "",
         "## Índice",
         "",
@@ -764,9 +777,93 @@ def diccionario() -> str:
     return "\n".join(partes) + "\n"
 
 
+# ---------------------------------------------------------------------------
+# docs/HERRAMIENTAS.md: lo que se le puede pedir a la fábrica de herramientas
+# ---------------------------------------------------------------------------
+#: Cómo se dice cuándo lo hace, con un pedido de ejemplo de cada forma (las pruebas los comprueban).
+CUANDO = [
+    ("cada 5 minutos", "cada 5 minutos apunta la memoria usada en memoria.csv"),
+    ("cada día a las 22:00", "haz una copia de seguridad de documentos cada día a las 22:00 en /media/usb/copias"),
+    ("de lunes a viernes a las 7:30", 'una alarma a las 7:30 de lunes a viernes que diga "levántate"'),
+    ("cada lunes a las 9", "cada lunes a las 9 vacía la papelera"),
+    ("cada vez que llegue un archivo a…", "cada vez que llegue un pdf a descargas, muévelo a documentos"),
+    ("dentro de 10 minutos", "dentro de 10 minutos recuérdame sacar la pizza"),
+    ("a las 23:30", "apaga el ordenador a las 23:30"),
+    ("hasta que…", "comprueba cada minuto si https://mi-web.es funciona hasta que funcione"),
+    ("avísame si… / avísame cuando…", "avísame cuando la batería pase del 80%"),
+    ("sin preguntar", "organiza mis descargas por tipo cada hora sin preguntar"),
+]
+
+#: Programas que se describen con tus palabras (se escriben en español telegráfico por dentro).
+DESCRITOS = [
+    "un programa que pida dos números y muestre la suma",
+    "un programa que pida un número y muestre su doble",
+]
+
+
+def _titulo(seccion: str) -> List[str]:
+    return ['<a id="%s"></a>' % _ancla(seccion), "", "## %s" % seccion, ""]
+
+
+def lo_que_puedes_pedir() -> str:
+    from transpilador.fabrica import _SUSTITUIDAS, proponer
+    from transpilador.fabrica.acciones import ACCIONES
+    from transpilador.fabrica.consola import _CATEGORIAS
+    from transpilador.mente.catalogo import PLANTILLAS
+
+    secciones = [nombre for _, nombre in _CATEGORIAS] + ["Cuándo lo hace", "Programas completos"]
+    partes = [
+        AVISO,
+        "",
+        "# Lo que puedes pedir",
+        "",
+        "Esto es lo que sabe hacer la fábrica de herramientas. Cada pedido es una herramienta nueva: un"
+        " archivo `.py` que funciona solo, con su menú, sus ajustes y su modo automático. Junta estas"
+        " piezas en el orden que digas (con comas, «y», «luego»...) y dile cuándo. Si algo no lo entiende,"
+        " te dice qué parte y cómo pedirlo.",
+        "",
+        "Los ejemplos se pueden decir de muchas maneras: con otras palabras, con faltas de ortografía o"
+        " sin tildes.",
+        "",
+        "## Índice",
+        "",
+    ]
+    partes += ["- [%s](#%s)" % (seccion, _ancla(seccion)) for seccion in secciones]
+    for clave, nombre in _CATEGORIAS:
+        partes += [""] + _titulo(nombre) + ["| Qué hace | Cómo se pide (por ejemplo) |", "|---|---|"]
+        for accion in ACCIONES:
+            if accion.categoria == clave and accion.reglas:
+                ejemplos = "<br>".join("«%s»" % _celda(e) for e in accion.ejemplos) or "—"
+                partes.append("| %s | %s |" % (_celda(accion.titulo), ejemplos))
+    partes += [""] + _titulo("Cuándo lo hace") + ["| Dices | Por ejemplo | Cuándo lo hace |", "|---|---|---|"]
+    for dices, ejemplo in CUANDO:
+        partes.append("| «%s» | «%s» | %s |" % (_celda(dices), _celda(ejemplo), _celda(proponer(ejemplo).cuando)))
+    partes += [
+        "",
+        "Antes de lo que no se puede deshacer (borrar para siempre, cerrar programas, apagar...) pregunta; cuando"
+        " va sola, no lo hace sin permiso. Con «sin preguntar» en el pedido (o `--si` al usarla), lo hace sin"
+        " preguntar.",
+        "",
+    ]
+    partes += _titulo("Programas completos") + [
+        "También crea programas enteros, que te preguntan lo que necesitan mientras los usas:",
+        "",
+        "| Pides | Qué es |",
+        "|---|---|",
+    ]
+    for plantilla in PLANTILLAS:
+        if plantilla.clave not in _SUSTITUIDAS:
+            pedido = plantilla.titulo[:1].lower() + plantilla.titulo[1:]
+            descripcion = plantilla.descripcion[:1].upper() + plantilla.descripcion[1:]
+            partes.append("| «%s» | %s |" % (_celda(pedido), _celda(descripcion.rstrip(".") + ".")))
+    partes += ["", "Y los que describes con tus palabras: %s." % ", ".join("«%s»" % d for d in DESCRITOS)]
+    return "\n".join(partes) + "\n"
+
+
 ARCHIVOS: Dict[str, Callable[[], str]] = {
     "DICCIONARIO.md": diccionario,
     "DICCIONARIO_PYTHON.md": diccionario_python,
+    "HERRAMIENTAS.md": lo_que_puedes_pedir,
 }
 
 

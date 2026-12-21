@@ -16,6 +16,8 @@ import sys
 import types
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from .tareas import Tareas
+
 __all__ = ["Ayudas", "crear_espacio"]
 
 _RE_ENTERO = re.compile(r"^[-+]?\d+$")
@@ -144,8 +146,8 @@ class _Pantalla:
 SIN_ENSENAR: Any = object()
 
 
-class Ayudas:
-    """El objeto ``_es`` que ve el código traducido.
+class Ayudas(Tareas):
+    """El objeto ``_es`` que ve el código traducido (con las tareas del día a día de :class:`.tareas.Tareas`).
 
     :param salida: función que escribe texto tal cual, sin añadir saltos de
         línea (por defecto, en la salida estándar).
@@ -153,6 +155,11 @@ class Ayudas:
     """
 
     ErrorEs = ErrorEs
+    Tabla = Tabla
+    Nombres = Nombres
+    _numero_de_texto = staticmethod(_numero_de_texto)
+    _lista_de_procesos = staticmethod(lambda: _procesos())
+    _memoria_total = staticmethod(lambda: _memoria_del_sistema())
 
     def __init__(
         self,

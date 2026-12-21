@@ -1192,6 +1192,7 @@ ENTRADAS: List[Entrada] = [
         python="random.choice([a, b, c])",
         formas=[
             "<modulos_elegir> [uno|una] (entre|de entre) {xs:lista}",
+            "<modulos_elegir> [uno|una] (al azar|aleatoriamente|a suertes|a boleo|a voleo|cualquiera) (entre|de entre|de) {xs:lista}",
             "(uno al azar entre|una al azar entre|al azar entre|cualquiera entre) {xs:lista}",
         ],
         codigo=_elegir_entre,

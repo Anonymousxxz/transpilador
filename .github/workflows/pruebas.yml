@@ -32,3 +32,7 @@ jobs:
         run: |
           test "$(./transpilador -c 'muestra 2 más 3 por 4')" = "14"
           echo 7 | ./transpilador ejemplos/tabla.es | grep -q "7 x 10 = 70"
+      - name: La fábrica crea una herramienta que funciona
+        run: |
+          ./transpilador --sin-color --carpeta "$RUNNER_TEMP/herramientas" organiza mis descargas por tipo < /dev/null
+          python "$RUNNER_TEMP/herramientas/organizar_descargas.py" --ayuda > /dev/null

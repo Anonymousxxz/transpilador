@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from ..nodos import Nodo, Resultado, literal
 from . import Entrada
-from .archivos import con_extension, extension, juntar_extension, preparar_rutas, ruta
+from .archivos import con_extension, extension, juntar_extension, parece_archivo, preparar_rutas, ruta
 from .sistema import _listar_orden, _subir
 
 CATEGORIA = "El ordenador"
@@ -26,6 +26,20 @@ _EXTENSIONES_PROGRAMA = ("es", "py")
 
 _VER = "(ver|ve|mira|mirar|ensena|ensename|muestrame|dime|a ver)"
 _EJECUTAR = "(ejecuta|ejecutar|lanza|lanzar|arranca|arrancar|corre|correr|pon en marcha|poner en marcha|juega a|jugar a)"
+
+
+def _listar_si_es_carpeta(v: Valores, p: Any) -> Optional[Resultado]:
+    """«muestra lo que hay en fotos»: si el nombre no es de un archivo (eso es leerlo), es ver la carpeta."""
+    r = v.get("r")
+    if isinstance(r, Nodo) and r.fin > r.inicio:
+        texto = p.texto_original(r.inicio, r.fin).strip()
+        if parece_archivo(texto) or len(texto.split()) != 1:
+            return None  # «lo que hay en la posición 2 de frutas» es otra cosa
+        conocido = p.sim.buscar(texto) if texto.isidentifier() else None
+        if conocido is not None and conocido[1] not in (None, "str"):
+            v["r"] = p.nodo(conocido[0], conocido[1])
+            return Resultado("print(%s)" % conocido[0])  # «qué hay en lista»: lo que tiene la lista
+    return _listar_orden(v, p)
 
 
 def _programa(v: Valores, p: Any) -> Optional[Resultado]:
@@ -181,6 +195,21 @@ ENTRADAS: List[Entrada] = [
         ],
     ),
     Entrada(
+        python="print(_es.nombres(os.listdir(r)))",
+        formas=[
+            "(muestra|mostrar|ensena|muestrame|ensename) [todo] (lo que hay|que hay|lo que tiene|que tiene) (en|dentro de) {r:texto}",
+            "(que|lo que) hay (en|dentro de) {r:texto}",
+        ],
+        codigo=_listar_si_es_carpeta,
+        clase="sentencia",
+        importa=("os",),
+        descripcion="Enseña lo que hay dentro de una carpeta dicha por su nombre (si es un archivo, lo que pone)",
+        ejemplos=[
+            ("muestra lo que hay en fotos", "print(_es.nombres(os.listdir('fotos')))"),
+            ("qué hay en fotos", "print(_es.nombres(os.listdir('fotos')))"),
+        ],
+    ),
+    Entrada(
         python="sorted(os.listdir())",
         formas=["(los|las) (archivos|ficheros)"],
         codigo=_archivos_de_aqui,
@@ -268,6 +297,10 @@ ENTRADAS: List[Entrada] = [
         + [
             "(comprime|comprimir|empaqueta|empaquetar) [el|la] [<archivos_carpeta>|<archivos_fichero>] {r:texto} . {r_ext:texto}",
             "(comprime|comprimir|empaqueta|empaquetar) [el|la] [<archivos_carpeta>|<archivos_fichero>] {r:texto}",
+            "(haz|hazme|crea|creame|genera|prepara) un (zip|comprimido|archivo comprimido) (de|con) [el|la] "
+            "[<archivos_carpeta>|<archivos_fichero>] {r:texto} . {r_ext:texto}",
+            "(haz|hazme|crea|creame|genera|prepara) un (zip|comprimido|archivo comprimido) (de|con) [el|la] "
+            "[<archivos_carpeta>|<archivos_fichero>] {r:texto}",
         ],
         codigo=_con_ruta("_es.comprimir(%s)", origen_explicito=True),
         clase="sentencia",
@@ -325,6 +358,7 @@ ENTRADAS: List[Entrada] = [
         python="print(shutil.disk_usage('.').free)",
         formas=[
             "(cuanto|que) (espacio|sitio) (queda|hay|tengo|me queda) [libre] [(en el|del) (disco|ordenador)]",
+            "(cuanto|cuanta) (disco|disco duro) (queda|hay|tengo|me queda) [libre]",
             "(dime|muestra|muestrame|ensename|mira) (cuanto|que) (espacio|sitio) (queda|hay|tengo|me queda) [libre] [(en el|del) (disco|ordenador)]",
             "(dime|muestra|muestrame|ensename|mira) (el espacio libre|el sitio libre) [(del|en el) (disco|ordenador)]",
         ],

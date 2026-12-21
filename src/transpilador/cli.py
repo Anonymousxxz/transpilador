@@ -44,24 +44,36 @@ class _Parser(argparse.ArgumentParser):
 def crear_parser() -> argparse.ArgumentParser:
     parser = _Parser(
         prog="transpilador",
-        description="Programa en español. Sin argumentos abre la consola interactiva.",
+        description=(
+            "Fábrica de herramientas: pídele una herramienta en español y te la crea en la carpeta «herramientas»\n"
+            "(un archivo .py que funciona solo, con menú, ajustes y modo automático). Sin argumentos abre la fábrica,\n"
+            "para pedirle herramientas una detrás de otra."
+        ),
         epilog=(
             "Ejemplos:\n"
-            "  transpilador                         abre la consola\n"
-            "  transpilador juego.es                ejecuta un programa escrito en español\n"
-            "  transpilador juego.es Ana 7          lo mismo, pasándole datos al programa\n"
-            "  transpilador muestra 2 más 2         hace lo que dice la frase y termina\n"
-            "  transpilador -f programa.txt         ejecuta un programa aunque no acabe en .es"
+            "  transpilador                                   abre la consola de la fábrica\n"
+            "  transpilador organiza mis descargas por tipo   crea esa herramienta\n"
+            "  transpilador --carpeta ~/utiles avísame si la batería baja del 20%\n"
+            "                                                 la guarda en otra carpeta\n"
+            "  transpilador juego.es                          ejecuta un programa escrito en español\n"
+            "  transpilador -c \"muestra 2 más 2\"              hace una frase en español y termina\n"
+            "  transpilador -f programa.txt                   ejecuta un programa aunque no acabe en .es\n"
+            "  transpilador --consola                         escribe frases en español una detrás de otra"
         ),
         formatter_class=_Formato,
         add_help=False,
     )
     frase = parser.add_argument_group("frase")
-    frase.add_argument("frase", nargs=argparse.REMAINDER, help="programa .es, o frase que hacer directamente (opcional)")
+    frase.add_argument("frase", nargs=argparse.REMAINDER, help="la herramienta que quieres, o un programa .es (opcional)")
     opciones = parser.add_argument_group("opciones")
     opciones.add_argument("-h", "--ayuda", "--help", action="help", help="muestra esta ayuda y termina")
-    opciones.add_argument("-c", "--comando", metavar="FRASE", help="hace una sola frase y termina")
-    opciones.add_argument("-f", "--archivo", metavar="ARCHIVO", help="ejecuta el programa de un archivo")
+    opciones.add_argument("--carpeta", metavar="CARPETA",
+                          help="dónde se guardan las herramientas (por defecto, «herramientas» aquí)")
+    opciones.add_argument("--sin-prueba", action="store_true", help="guarda la herramienta sin preguntar si quieres probarla")
+    opciones.add_argument("-c", "--comando", metavar="FRASE", help="hace una sola frase en español y termina")
+    opciones.add_argument("--consola", action="store_true",
+                          help="abre la consola del español telegráfico (frases y programas a mano), no la fábrica")
+    opciones.add_argument("-f", "--archivo", metavar="ARCHIVO", help="ejecuta el programa de un archivo («-»: el que llega por la entrada)")
     opciones.add_argument("--sin-color", action="store_true", help="no usar colores")
     opciones.add_argument("--sin-banner", action="store_true", help="no mostrar el cartel de bienvenida")
     opciones.add_argument(
@@ -104,17 +116,26 @@ def _principal(argv: Optional[List[str]] = None) -> int:
             print()
             return 130
 
-    from .consola import Consola  # importación tardía: --help y --version van más rápido
-
-    consola = Consola(color=False if args.sin_color else None)
+    color = False if args.sin_color else None
     try:
-        if args.comando is not None:
-            return consola.ejecutar_una(args.comando)
-        if args.archivo:
-            return consola.ejecutar_archivo(args.archivo, args.frase)
+        if args.comando is not None or args.archivo or args.consola:
+            from .consola import Consola  # importación tardía: --help y --version van más rápido
+
+            consola = Consola(color=color)
+            if args.comando is not None:
+                return consola.ejecutar_una(args.comando)
+            if args.archivo == "-":
+                return consola._programa_por_la_entrada()
+            if args.archivo:
+                return consola.ejecutar_archivo(args.archivo, args.frase)
+            return consola.bucle(banner=not args.sin_banner)
+
+        from .fabrica.consola import Fabrica
+
+        fabrica = Fabrica(carpeta=args.carpeta or "", color=color)
         if args.frase:
-            return consola.ejecutar_una(" ".join(args.frase))
-        return consola.bucle(banner=not args.sin_banner)
+            return fabrica.crear(" ".join(args.frase), preguntar=fabrica.preguntas and not args.sin_prueba)
+        return fabrica.bucle(banner=not args.sin_banner)
     except KeyboardInterrupt:
         print()
         return 130

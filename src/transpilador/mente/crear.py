@@ -127,6 +127,7 @@ _COSAS = (
 _RE_PEDIDO = re.compile(
     r"^(?:(?P<verbo>%s)\s+)?(?P<det>(?:(?:%s)\s+)*)(?P<cosa>%s)(?![\w.\-])(?P<resto>.*)$" % (_VERBOS, _DETERMINANTES, _COSAS)
 )
+_RE_SOLO_EN_PYTHON = re.compile(r"^(?:(?:%s)\s+)*(?P<resto>.+?\s+en python)$" % _DETERMINANTES)
 _RE_PEDIDO_RELAJADO = re.compile(r"^(?P<verbo>\w+)\s+(?P<det>(?:(?:%s)\s+)+)(?P<resto>.+)$" % _DETERMINANTES)
 
 _RE_LLAMADO = re.compile(
@@ -179,8 +180,18 @@ def entender_pedido(texto: str, relajado: bool = False) -> Optional[Pedido]:
             # «programa que pida el nombre»: sin verbo ni artículo solo vale si queda claro
             if not m.group("resto").strip():
                 return None
+            if m.group("cosa").endswith("s") and not re.match(r"\s*(?:,\s*)?(?:que|para|en python)\b", m.group("resto")):
+                return None  # «programas abiertos», «aplicaciones activas»: es ver los que funcionan, no pedir uno
         cosa = re.sub(r"\s+", " ", m.group("cosa"))
         pedido = Pedido(texto=texto, cosa=cosa)
+        resto_original, resto_normal = original[m.start("resto"):], normal[m.start("resto"):]
+    elif relajado and _RE_SOLO_EN_PYTHON.match(normal):
+        # «una calculadora en python», «(quiero) un juego del ahorcado en python»: sin verbo, pero dice «en python»
+        m = _RE_SOLO_EN_PYTHON.match(normal)
+        assert m is not None
+        if buscar_plantilla(llano(m.group("resto"))) is None:
+            return None
+        pedido = Pedido(texto=texto, cosa="")
         resto_original, resto_normal = original[m.start("resto"):], normal[m.start("resto"):]
     elif relajado:
         m = _RE_PEDIDO_RELAJADO.match(normal)
