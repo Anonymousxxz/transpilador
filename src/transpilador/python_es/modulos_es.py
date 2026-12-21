@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import contextlib
 import importlib
-import importlib.abc
 import importlib.machinery
 import importlib.util
 import keyword
@@ -261,7 +260,9 @@ def es_de_un_programa(clase: type) -> bool:
 # ---------------------------------------------------------------------------
 
 
-class _Cargador(importlib.abc.Loader):
+# Sin heredar de importlib.abc: Python solo necesita estos métodos, y en Python 3.12
+# importlib.abc carga pathlib, que carga urllib (una pieza de red) nada más arrancar.
+class _Cargador:
     def __init__(self, ruta: str) -> None:
         self.ruta = ruta
 
@@ -328,7 +329,7 @@ def _fallo_al_traducir(archivo: str, error: Any) -> str:
     return fallo
 
 
-class _Buscador(importlib.abc.MetaPathFinder):
+class _Buscador:
     """Va el último: solo se mira si Python no tiene un módulo con ese nombre."""
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:

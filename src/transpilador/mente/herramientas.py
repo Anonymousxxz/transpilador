@@ -636,7 +636,9 @@ actualiza cada ${cada} segundos. Para pararlo: Ctrl+C.
 """
 
 import os
+import re
 import shutil
+import subprocess
 import sys
 import time
 
@@ -674,16 +676,44 @@ def uso_del_procesador(antes, ahora):
 
 
 def memoria():
-    try:
-        valores = {}
-        with open("/proc/meminfo") as datos:
-            for linea in datos:
-                nombre, _, resto = linea.partition(":")
-                valores[nombre] = int(resto.split()[0]) * 1024
-        total = valores["MemTotal"]
-        return total - valores.get("MemAvailable", valores.get("MemFree", 0)), total
-    except (OSError, KeyError, ValueError, IndexError):
-        return None
+    """(usada, total) en bytes: Linux, Mac o Windows."""
+    if os.path.exists("/proc/meminfo"):
+        try:
+            valores = {}
+            with open("/proc/meminfo") as datos:
+                for linea in datos:
+                    nombre, _, resto = linea.partition(":")
+                    valores[nombre] = int(resto.split()[0]) * 1024
+            total = valores["MemTotal"]
+            return total - valores.get("MemAvailable", valores.get("MemFree", 0)), total
+        except (OSError, KeyError, ValueError, IndexError):
+            return None
+    if sys.platform == "darwin":
+        try:
+            total = int(subprocess.run(["sysctl", "-n", "hw.memsize"], stdout=subprocess.PIPE,
+                                       universal_newlines=True, timeout=5).stdout.strip())
+            texto = subprocess.run(["vm_stat"], stdout=subprocess.PIPE, universal_newlines=True, timeout=5).stdout
+            pagina = int(re.search(r"page size of (\d+)", texto).group(1))
+            libres = sum(int(re.search(r"%s:\s+(\d+)" % nombre, texto).group(1))
+                         for nombre in ("Pages free", "Pages inactive", "Pages speculative"))
+            return total - libres * pagina, total
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            return None
+    if os.name == "nt":
+        import ctypes
+
+        class Estado(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+        estado = Estado()
+        estado.dwLength = ctypes.sizeof(Estado)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(estado)):
+            return estado.ullTotalPhys - estado.ullAvailPhys, estado.ullTotalPhys
+    return None
 
 
 def main():
