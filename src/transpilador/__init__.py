@@ -1,11 +1,13 @@
-"""Transpilador: programa en español.
+"""Transpilador: fábrica de herramientas en español.
 
-Escribes en español, con frases cortas («muestra hola», «edad vale 20», «para
-cada n de 1 a 5 muestra n»), y el transpilador lo convierte por dentro en
-Python —el único lenguaje al que traduce— y lo ejecuta. Nunca enseña el
-código: solo hace lo que has pedido.
+Le pides una herramienta con tus palabras («organiza mis descargas por tipo»,
+«avísame si la batería baja del 20%») y te la crea en la carpeta
+«herramientas»: un archivo .py que funciona solo, con menú, ajustes y modo
+automático (:mod:`.fabrica`). Entiende los pedidos con reglas propias, sin
+modelos ni servicios de nadie, y escribe los programas que describes en
+español telegráfico, que por dentro se convierte en Python.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = ["__version__"]

@@ -12,7 +12,7 @@ Hay 973 entradas. Para leer las tablas:
 - **palabra…** admite todos los sinónimos de la [tabla de sinónimos](#sinonimos).
 - Da igual escribir con tildes o sin ellas, en mayúsculas o en minúsculas.
 
-Se escribe tal cual en la consola del transpilador («muestra hola»), o dentro de un programa `.es` que se ejecuta con «ejecuta programa.es».
+Se escribe tal cual en la consola del español telegráfico (`transpilador --consola`), o dentro de un programa `.es` que se ejecuta con «ejecuta programa.es».
 
 ## Índice
 

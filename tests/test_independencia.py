@@ -98,7 +98,9 @@ def test_la_red_solo_se_toca_cuando_la_persona_lo_pide():
                 dentro.add(os.path.relpath(ruta, PAQUETE))
     assert not arriba, "se cargan piezas de red al arrancar: %r" % arriba
     # «descarga...», «lee la página...», «haz ping a...», «abre youtube»...: solo las órdenes que salen a la red.
-    assert dentro <= {os.path.join("python_es", "ayudas.py"), os.path.join("python_es", "tareas.py")}
+    # Y las ayudas que la fábrica copia en las herramientas que se piden para eso (mirar una web, los puertos...).
+    assert dentro <= {os.path.join("python_es", "ayudas.py"), os.path.join("python_es", "tareas.py"),
+                      os.path.join("fabrica", "utiles.py")}
 
 
 CONVERSACION = """

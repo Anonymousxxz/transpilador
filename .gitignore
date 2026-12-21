@@ -6,3 +6,6 @@ dist/
 .pytest_cache/
 .venv/
 venv/
+
+# Las herramientas que crea la fábrica, si se usa desde esta carpeta
+herramientas/

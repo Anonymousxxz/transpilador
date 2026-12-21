@@ -4,7 +4,7 @@
 
 Este es el diccionario del transpilador: lo que puedes hacer y cómo se dice cada cosa en español telegráfico. Cada frase significa siempre lo mismo y hace siempre lo mismo: no se inventa nada ni se adivina.
 
-Se escribe en la consola del transpilador («muestra hola»), o en un programa `.es`, que se ejecuta con «ejecuta programa.es». Primero vienen las reglas para juntar órdenes y unas recetas; después, todo lo que sé hacer, por temas.
+Se escribe en la consola del español telegráfico (`transpilador --consola`), o en un programa `.es`, que se ejecuta con «ejecuta programa.es». Primero vienen las reglas para juntar órdenes y unas recetas; después, todo lo que sé hacer, por temas. Lo que se le puede pedir a la fábrica de herramientas está en [HERRAMIENTAS.md](HERRAMIENTAS.md).
 
 ## Índice
 

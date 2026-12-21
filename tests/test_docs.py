@@ -35,8 +35,27 @@ def test_el_diccionario_de_docs_esta_al_dia(capsys):
 
 
 def test_los_diccionarios_de_docs():
-    assert list(GENERADOR.ARCHIVOS) == ["DICCIONARIO.md", "DICCIONARIO_PYTHON.md"]
-    assert sorted(os.listdir(os.path.join(RAIZ, "docs"))) == ["DICCIONARIO.md", "DICCIONARIO_PYTHON.md"]
+    assert list(GENERADOR.ARCHIVOS) == ["DICCIONARIO.md", "DICCIONARIO_PYTHON.md", "HERRAMIENTAS.md"]
+    # LENGUAJE.md no se genera: es la explicación del español telegráfico, escrita a mano
+    assert sorted(os.listdir(os.path.join(RAIZ, "docs"))) == [
+        "DICCIONARIO.md", "DICCIONARIO_PYTHON.md", "HERRAMIENTAS.md", "LENGUAJE.md"]
+
+
+def test_lo_que_puedes_pedir_se_entiende():
+    """Cada ejemplo de docs/HERRAMIENTAS.md da una herramienta (o un programa) de verdad."""
+    from transpilador.fabrica import _SUSTITUIDAS, Propuesta, proponer
+    from transpilador.fabrica.acciones import ACCIONES
+    from transpilador.mente.catalogo import PLANTILLAS
+
+    pedidos = [e for a in ACCIONES if a.reglas for e in a.ejemplos]
+    pedidos += [ejemplo for _, ejemplo in GENERADOR.CUANDO] + list(GENERADOR.DESCRITOS)
+    pedidos += [p.titulo[:1].lower() + p.titulo[1:] for p in PLANTILLAS if p.clave not in _SUSTITUIDAS]
+    assert len(pedidos) > 80
+    for pedido in pedidos:
+        assert isinstance(proponer(pedido), Propuesta), pedido
+    with open(os.path.join(RAIZ, "docs", "HERRAMIENTAS.md"), encoding="utf-8") as archivo:
+        texto = archivo.read()
+    assert "«organiza mis descargas por tipo»" in texto and "| «calculadora» |" in texto
 
 
 def test_el_diccionario_de_uso_no_ensena_python():
