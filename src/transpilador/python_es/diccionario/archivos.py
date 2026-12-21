@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ...normalizar import normalizar
 from ..formas import RELLENO, definir_macros_py
-from ..lexico import NUMERO, PALABRA, SIMBOLO
+from ..lexico import NUMERO, PALABRA, SIMBOLO, TEXTO
 from ..nodos import Nodo, Resultado, literal
 from . import COMPARACION, Entrada
 from .texto import _caracter, _codigo_texto, _suelto
@@ -407,8 +407,14 @@ def rutas_enumeradas(
         return None
     rutas = []
     for a, b in partes:
+        a = _sin_articulos(p, a, b)
+        entre_comillas = b == a + 1 and p.t[a].tipo == TEXTO
+        if " " in p.texto_original(a, b).strip() and not entre_comillas:
+            # «crea la carpeta prueba, mustra hola»: en una lista, cada nombre es una
+            # sola pieza (o va entre comillas); con espacios, es que sigue otra cosa.
+            return None
         limpia = ruta(literal(p.texto_original(a, b), inicio=a, fin=b), p, explicita, especiales)
-        if limpia is None:
+        if limpia is None or limpia.dudoso:
             return None
         rutas.append(limpia)
     return rutas

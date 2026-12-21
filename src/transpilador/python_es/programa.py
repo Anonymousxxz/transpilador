@@ -121,9 +121,16 @@ class Traduccion:
     #: La última carpeta y el último archivo nombrados al acabar (ver :attr:`Simbolos.rutas`):
     #: la orden siguiente de la consola los entiende como «ella», «ahí», «él»...
     rutas: Dict[str, str] = field(default_factory=dict)
+    #: Línea de Python → (paso, cuántos pasos tiene su línea, lo que dice el paso),
+    #: solo en las líneas de varios pasos («crea la carpeta x, entra en x»).
+    pasos: Dict[int, Tuple[int, int, str]] = field(default_factory=dict)
 
     def linea_espanol(self, linea_python: int) -> int:
         return self.origen.get(linea_python, 0)
+
+    def paso_espanol(self, linea_python: int) -> Optional[Tuple[int, int, str]]:
+        """El paso de la línea en español del que sale esa línea de Python (o None)."""
+        return self.pasos.get(linea_python)
 
 
 @dataclass
@@ -131,6 +138,8 @@ class _LineaPy:
     codigo: str
     nivel: int
     origen: int
+    #: El paso de la línea en español (desde 1; 0 si la línea tiene uno solo).
+    paso: int = 0
 
 
 class _Bloque:
@@ -182,6 +191,23 @@ def _sin_cortesia_final(tokens: List[Any]) -> List[Any]:
     while fin > 1 and tokens[fin - 1].clave == ",":
         fin -= 1
     return tokens[:fin]
+
+
+def _leer_paso(parser: Parser, i: int, j: int) -> Optional[Analisis]:
+    """Las órdenes de un paso (o None si no se entiende)."""
+    try:
+        analisis = parser.sentencias(i, j)
+    except ErrorEspanol:
+        return None
+    return analisis if analisis is not None and analisis.lista else None
+
+
+def _corte_antes_del_fallo(parser: Parser, i: int, j: int) -> Optional[int]:
+    """La primera coma de ``i..j`` tal que lo de antes se entiende solo (o None)."""
+    for p in parser._posiciones(i, j):
+        if p > i and parser._clave(p) in (",", ";") and _leer_paso(parser, i, p) is not None:
+            return p
+    return None
 
 
 @contextlib.contextmanager
@@ -255,6 +281,10 @@ class _Estado:
         self.clases: List[str] = []
         self.pregunta = False
         self.desconocidas: List[str] = []
+        #: Los pasos de la línea que se está poniendo (su analizador) y lo que dice cada uno.
+        self._analizador_pasos: Optional[Parser] = None
+        self._textos_pasos: Dict[int, List[str]] = {}
+        self._paso = 0
 
     # ------------------------------------------------------------------
     # Bucle principal
@@ -289,6 +319,13 @@ class _Estado:
         sim = self.pila[-1].sim if self.pila else self.sim_modulo
         analisis = self.analizar(contenido, numero, sim, continuables)
         self.dudas += analisis.penalizacion
+        self._analizador_pasos, self._paso = None, 0
+        if analisis.parser is not None:
+            pasos = analisis.parser.pasos(0, analisis.parser.n)
+            if len(pasos) > 1:
+                t = analisis.parser.t
+                self._textos_pasos[numero] = [contenido[t[i].inicio:t[j - 1].fin].strip() for i, j in pasos]
+                self._analizador_pasos = analisis.parser
         for sentencia in analisis.lista:
             self.clases.append(sentencia.clase)
             self.pregunta = self.pregunta or sentencia.pregunta
@@ -352,7 +389,7 @@ class _Estado:
         nivel = self._nivel()
         for i, trozo in enumerate(codigo.split("\n")):
             extra = len(trozo) - len(trozo.lstrip(" "))
-            self.salida.append(_LineaPy(trozo.strip(), nivel + extra // len(SANGRIA), origen))
+            self.salida.append(_LineaPy(trozo.strip(), nivel + extra // len(SANGRIA), origen, self._paso))
         if self.pila:
             self.pila[-1].cuerpo += 1
 
@@ -401,6 +438,8 @@ class _Estado:
             sim.definir(nombre, tipo)
 
     def _poner(self, s: Sentencia, numero: int, sangria: int, cerrado_ahora: bool) -> None:
+        if self._analizador_pasos is not None:
+            self._paso = self._analizador_pasos.paso_de(s.inicio)
         if s.nombra:
             # Lo que nombra esta orden es el «ella», «ahí»... de las líneas siguientes.
             (self.pila[-1].sim if self.pila else self.sim_modulo).rutas.update(s.nombra)
@@ -485,7 +524,7 @@ class _Estado:
             self._cerrar(self.pila.pop())
         fuera = self.pila[-1].sim if self.pila else self.sim_modulo
         nivel = objetivo.nivel
-        self.salida.append(_LineaPy(s.codigo, nivel, numero))
+        self.salida.append(_LineaPy(s.codigo, nivel, numero, self._paso))
         if self.pila:
             self.pila[-1].cuerpo += 1
         self._definir(fuera, s.define)
@@ -542,6 +581,8 @@ class _Estado:
             if python.valido:
                 return python.analisis()
             raise
+        if analisis is not None:
+            analisis.parser = parser
         if analisis is not None and analisis.penalizacion == 0:
             return analisis
         al_reves = self._verbo_delante(contenido, tokens, sim, continuables)
@@ -563,19 +604,24 @@ class _Estado:
 
         «crea la carpeta x, reemplaza hola en a.txt, entra en x»: los pasos se
         hacen uno detrás de otro, así que se dice cuál es el que falla, en vez
-        de decir que no se entiende la línea entera.
+        de decir que no se entiende la línea entera. Si un paso no se entiende
+        pero lo de antes de una de sus comas sí («crea la carpeta x, mustra
+        hola»), el fallo está detrás de esa coma: ahí empieza otro paso.
         """
-        pasos = parser.pasos(0, len(tokens))
-        if len(pasos) < 2:
-            return None
+        pasos = list(parser.pasos(0, len(tokens)))
         actual = parser
-        for numero, (i, j) in enumerate(pasos, 1):
-            try:
-                analisis = actual.sentencias(i, j)
-            except ErrorEspanol:
-                analisis = None
-            texto = contenido[tokens[i].inicio:tokens[j - 1].fin].strip()
-            if analisis is None or not analisis.lista:
+        k = 0
+        while k < len(pasos):
+            i, j = pasos[k]
+            analisis = _leer_paso(actual, i, j)
+            if analisis is None:
+                corte = _corte_antes_del_fallo(actual, i, j)
+                if corte is not None:
+                    pasos[k:k + 1] = [(i, corte), (corte + 1, j)]
+                    continue
+                if len(pasos) < 2:
+                    return None
+                texto = contenido[tokens[i].inicio:tokens[j - 1].fin].strip()
                 try:
                     piezas = _sin_cortesia_final(tokenizar(texto))
                 except ErrorLexico:
@@ -585,11 +631,11 @@ class _Estado:
                 if detalle.mensaje and not detalle.mensaje.startswith("No entiendo esta frase"):
                     pista = detalle.mensaje
                 error = ErrorEspanol(
-                    "No entiendo el paso %d de %d: «%s»." % (numero, len(pasos), texto),
+                    "No entiendo el paso %d de %d: «%s»." % (k + 1, len(pasos), texto),
                     sugerencias=detalle.sugerencias,
                     pista=pista,
                 )
-                error.paso = numero
+                error.paso = k + 1
                 error.texto_paso = texto
                 return error
             actual = actual._tras(analisis)
@@ -597,6 +643,7 @@ class _Estado:
             if primera.clase == "bloque" and not primera.cuerpo:
                 # «para cada n de 1 a 3, crea {n}.txt»: los pasos que siguen van dentro.
                 actual = Parser(self.dic, actual.simbolos_dentro(primera), contenido, tokens)
+            k += 1
         return None
 
     # ------------------------------------------------------------------
@@ -789,9 +836,13 @@ class _Estado:
         for modulo in sorted(self.importa):
             lineas_py.append("import %s" % modulo)
             origen[len(lineas_py)] = 0
+        pasos: Dict[int, Tuple[int, int, str]] = {}
         for linea in self.salida:
             lineas_py.append(SANGRIA * linea.nivel + linea.codigo)
             origen[len(lineas_py)] = linea.origen
+            textos = self._textos_pasos.get(linea.origen)
+            if linea.paso and textos and linea.paso <= len(textos):
+                pasos[len(lineas_py)] = (linea.paso, len(textos), textos[linea.paso - 1])
         return Traduccion(
             codigo="\n".join(lineas_py) + ("\n" if lineas_py else ""),
             origen=origen,
@@ -806,6 +857,7 @@ class _Estado:
             pregunta=self.pregunta,
             desconocidas=list(self.desconocidas),
             rutas=dict(self.sim_modulo.rutas),
+            pasos=pasos,
         )
 
 

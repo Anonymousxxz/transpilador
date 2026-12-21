@@ -148,7 +148,18 @@ class SesionPython:
                 self.escribir("  (se llegó ahí desde la línea %d: «%s»)" % (linea, traduccion.lineas[linea - 1].strip()))
             return
         varias = len([x for x in traduccion.lineas if x.strip()]) > 1
-        if linea and varias:
+        paso = traduccion.paso_espanol(linea_python) if linea_python else None
+        if paso is not None:
+            # «crea la carpeta x, entra en y, crea 1.txt»: se dice qué paso ha fallado
+            # y que los de antes ya están hechos (y los de después, no).
+            numero, total, texto = paso
+            donde = "en la línea %d, paso %d de %d" % (linea, numero, total) if varias and linea else "en el paso %d de %d" % (numero, total)
+            self.escribir("Error %s: %s" % (donde, mensaje))
+            self.escribir("  » " + texto)
+            hechos = _pasos_hechos(numero, total)
+            if hechos:
+                self.escribir("  (%s)" % hechos)
+        elif linea and varias:
             self.escribir("Error en la línea %d: %s" % (linea, mensaje))
             texto = traduccion.lineas[linea - 1].strip() if linea - 1 < len(traduccion.lineas) else ""
             if texto:
@@ -163,6 +174,21 @@ class SesionPython:
             for k, v in self.ns.items()
             if not k.startswith("_") and k not in ("print", "input")
         }
+
+
+def _pasos_hechos(numero: int, total: int) -> str:
+    """Qué se ha hecho ya cuando falla el paso ``numero`` de ``total``."""
+    if numero <= 1:
+        return "No se ha hecho ningún paso."
+    if numero == 2:
+        antes = "El paso 1 ya está hecho"
+    elif numero == 3:
+        antes = "Los pasos 1 y 2 ya están hechos"
+    else:
+        antes = "Los pasos del 1 al %d ya están hechos" % (numero - 1)
+    if numero < total:
+        return antes + "; los de después, no."
+    return antes + "."
 
 
 def _linea_del_error(error: BaseException, archivo: str = NOMBRE_ARCHIVO) -> int:

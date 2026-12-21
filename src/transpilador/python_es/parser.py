@@ -241,6 +241,8 @@ class Analisis:
     """Una o varias sentencias que salen de un trozo de frase."""
 
     lista: List[Sentencia]
+    #: El analizador de la línea entera (para saber en qué paso está cada orden).
+    parser: Any = None
 
     @property
     def penalizacion(self) -> int:
@@ -356,6 +358,7 @@ class Parser:
         self._analizadores_tras: Dict[Any, "Parser"] = {}
         #: Dónde acaba un paso y empieza el siguiente (se calcula al pedirlo).
         self._cortes_duros: Optional[Tuple[int, ...]] = None
+        self._cortes_arriba: Tuple[int, ...] = ()
         #: Piezas de la orden que se está construyendo (para las funciones de código).
         self.actual: Tuple[int, int] = (0, self.n)
 
@@ -468,19 +471,37 @@ class Parser:
         """
         if self._cortes_duros is None:
             cortes: List[int] = []
-            inicio = 0  # dónde empieza el paso en el que se está
-            for p in self._posiciones(0, self.n):
-                if not self._separa_aqui(p):
-                    continue
-                q = self._tras_enlaces(p + 1)
-                if q >= self.n or not self._abre_paso(q):
-                    continue
-                if self._solo_un_nombre(inicio, p):
-                    continue  # «tortuga, gira a la izquierda»: se le habla a alguien
-                cortes.append(p)
-                inicio = p + 1
-            self._cortes_duros = tuple(cortes)
+            self._cortar(0, self.n, cortes)
+            self._cortes_duros = tuple(sorted(cortes))
+            fuera = set(self._posiciones(0, self.n))
+            self._cortes_arriba = tuple(p for p in self._cortes_duros if p in fuera)
         return self._cortes_duros
+
+    def _cortar(self, a: int, b: int, cortes: List[int]) -> None:
+        """Los cortes entre pasos de ``a..b`` y, también, los de dentro de sus paréntesis.
+
+        «bucle (muestra hola, espera 1 segundo)»: lo de dentro también son pasos.
+        """
+        inicio = a  # dónde empieza el paso en el que se está
+        for p in self._posiciones(a, b):
+            pareja = self.pareja.get(p)
+            if pareja is not None and pareja > p and self.t[p].clave in _ABREN:
+                self._cortar(p + 1, pareja, cortes)
+                continue
+            if not self._separa_aqui(p):
+                continue
+            q = self._tras_enlaces(p + 1)
+            if q >= b or not self._abre_paso(q):
+                continue
+            if self._solo_un_nombre(inicio, p):
+                continue  # «tortuga, gira a la izquierda»: se le habla a alguien
+            cortes.append(p)
+            inicio = p + 1
+
+    def cortes_de_arriba(self) -> Tuple[int, ...]:
+        """Los cortes que no están dentro de paréntesis: los que separan los pasos de la línea."""
+        self.cortes_duros()
+        return self._cortes_arriba
 
     def _separa_aqui(self, p: int) -> bool:
         """¿Hay en ``p`` algo que puede separar dos pasos? (coma, punto y coma, punto, «luego»...)."""
@@ -501,6 +522,9 @@ class Parser:
         for p in self._posiciones(q, self.n):
             if p > q and self._separa_aqui(p):
                 return p
+            pareja = self.pareja.get(p)
+            if pareja is not None and pareja < q:
+                return p  # el «)» del paréntesis en el que está: ahí acaba
         return self.n
 
     def _solo_un_nombre(self, i: int, j: int) -> bool:
@@ -597,7 +621,7 @@ class Parser:
         """Los pasos que hay en ``i..j``, en orden (sin los separadores)."""
         trozos: List[Tuple[int, int]] = []
         inicio = i
-        for p in self.cortes_duros():
+        for p in self.cortes_de_arriba():
             if i <= p < j:
                 trozos.append((inicio, p))
                 inicio = p + 1
@@ -606,7 +630,7 @@ class Parser:
 
     def paso_de(self, pos: int) -> int:
         """En qué paso de la línea (desde 1) está la pieza ``pos``."""
-        return 1 + sum(1 for p in self.cortes_duros() if p < pos)
+        return 1 + sum(1 for p in self.cortes_de_arriba() if p < pos)
 
     # ------------------------------------------------------------------
     # Ayudas para las funciones de código del diccionario
@@ -2645,6 +2669,10 @@ class Parser:
             if q >= b:
                 yield Analisis([cabecera])
                 continue
+            entre = self._entre_parentesis(cabecera, q, b)
+            if entre is not None:
+                yield entre
+                continue
             r = self._cuerpo_en_linea(cabecera, q, b)
             if r is None:
                 continue
@@ -2659,6 +2687,76 @@ class Parser:
                 continue
             cabecera.cuerpo = cuerpo.lista
             yield Analisis([cabecera]) + siguientes
+
+    def _entre_parentesis(self, cabecera: Sentencia, q: int, b: int) -> Optional[Analisis]:
+        """«bucle (A, B, parar si C)»: lo de dentro del paréntesis es lo que hace el bloque.
+
+        Detrás del paréntesis puede ir «hasta que C» (se repite hasta que se
+        cumpla), «N veces» (si el bloque es un «bucle» sin más) y, tras una
+        coma o un «luego», lo que viene después del bloque, ya fuera de él.
+        """
+        if self._clave(q) != "(":
+            return None
+        cierre = self.pareja.get(q)
+        if cierre is None or cierre <= q + 1 or cierre >= b:
+            return None
+        dentro = Parser(self.dic, self.simbolos_dentro(cabecera), self.linea, self.t)
+        cuerpo = dentro.sentencias(q + 1, cierre)
+        if cuerpo is None or not cuerpo.lista or any(s.clase == "cierre" for s in cuerpo.lista):
+            return None
+        lista = list(cuerpo.lista)
+        k = cierre + 1
+        # Lo que va justo detrás del paréntesis llega hasta la coma (o el «y luego») de después.
+        fin_cola = b
+        for p in self._posiciones(k, b):
+            if self._separa_aqui(p) or (
+                self._clave(p) in ("y", "e") and p + 1 < b and self._abre_paso(self._tras_enlaces(p + 1))
+            ):
+                fin_cola = p
+                break
+        if k < fin_cola and self._clave(k) == "hasta":
+            # «repite (A, B) hasta que C»: después de cada vuelta, si se cumple C, se sale.
+            desde = k + 2 if self._clave(k + 1) == "que" else k + 1
+            condicion = dentro._hueco("cond", desde, fin_cola)
+            if condicion is None or condicion.desconocido or condicion.dudoso:
+                return None
+            lista.append(
+                Sentencia(
+                    codigo="if %s:\n    break" % condicion.codigo,
+                    importa=condicion.importa,
+                    avisos=condicion.avisos,
+                    desconocidas=condicion.desconocidas,
+                    inicio=k,
+                    fin=fin_cola,
+                )
+            )
+        elif k < fin_cola and self._clave(fin_cola - 1) in ("veces", "vez") and cabecera.codigo == "while True:":
+            # «bucle (A, B) 3 veces»
+            veces = self._hueco("expr", k, fin_cola - 1)
+            if veces is None or veces.desconocido or veces.tipo not in (None, "int"):
+                return None
+            variable = "vuelta" if self.sim.buscar("vuelta") is None else "_"
+            cabecera = replace(
+                cabecera,
+                codigo="for %s in range(1, %s):" % (variable, self.desplazar(veces, 1)),
+                bloque="para",
+                define=[(variable, "int")] if variable != "_" else [],
+                asigna=[variable] if variable != "_" else [],
+                bucle=variable if variable != "_" else "",
+                importa=cabecera.importa | veces.importa,
+            )
+        elif k < fin_cola:
+            return None  # detrás del paréntesis hay algo que no es del bloque ni otro paso
+        cabecera = replace(cabecera, cuerpo=lista, fin=fin_cola)
+        if fin_cola >= b:
+            return Analisis([cabecera])
+        siguiente = self._tras_enlaces(fin_cola + 1)
+        if siguiente >= b:
+            return Analisis([cabecera])  # «bucle (A, B).»
+        resto = self._tras(Analisis([cabecera])).sentencias(siguiente, b)
+        if resto is None or not resto.lista:
+            return None
+        return Analisis([cabecera]) + resto
 
     def simbolos_dentro(self, cabecera: Sentencia) -> Simbolos:
         """Las variables que se ven dentro del bloque que abre ``cabecera``."""

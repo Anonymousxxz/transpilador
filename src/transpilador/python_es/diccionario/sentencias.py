@@ -1355,6 +1355,14 @@ def _sino_detras(p: Any) -> bool:
     return "sino" in resto or any(x == "si" and y == "no" for x, y in zip(resto, resto[1:]))
 
 
+def _siempre(v: Valores, p: Any) -> Optional[str]:
+    """«repite siempre», «bucle»; «repite» a secas solo si lo que se repite va entre paréntesis."""
+    inicio, fin = p.actual
+    if fin - inicio == 1 and p.t[inicio].clave in ("repite", "repetir") and (fin >= p.n or p.t[fin].clave != "("):
+        return None  # «repite» sin decir qué ni cuántas veces: le falta algo
+    return "while True:"
+
+
 def _si_detras(cuerpo: Callable[[Valores, Any], Optional[str]]):
     """«rompe si x es 5» → ``if x == 5: break`` (la condición va detrás)."""
 
@@ -1362,6 +1370,8 @@ def _si_detras(cuerpo: Callable[[Valores, Any], Optional[str]]):
         condicion: Nodo = v["cond"]
         if condicion.desconocido or _sino_detras(p):
             return None
+        if p.t[p.actual[0] + 1].clave not in ("si", "cuando", "en", "una", "nada") and condicion.dudoso:
+            return None  # «para x»: sin «si» delante, tiene que ser una condición de verdad
         texto = cuerpo(v, p)
         if texto is None:
             return None
@@ -2475,12 +2485,29 @@ ENTRADAS: List[Entrada] = [
         formas=[
             "(repite|repetir|haz) (siempre|para siempre|sin parar|sin fin|todo el rato|indefinidamente|eternamente|en bucle|sin descanso|una y otra vez)",
             "(siempre|para siempre|bucle infinito|todo el rato|en bucle|un bucle infinito|en un bucle infinito|bucle sin fin|una y otra vez)",
+            "[haz|crea] [un|el] bucle",
+            "(repite|repetir|repetir esto|repite esto)",
         ],
-        codigo="while True:",
+        codigo=_siempre,
         clase="bloque",
         bloque="mientras",
         descripcion="Repite para siempre (hasta un «para» o «rompe»)",
-        ejemplos=[("repite siempre", "while True:\n    pass")],
+        nota=(
+            "Lo que se repite puede ir entre paréntesis, y lo de después del paréntesis ya va fuera: "
+            "«bucle (suma 1 a x, para si x vale 10), muestra x». También «repite (...) hasta que ...»."
+        ),
+        ejemplos=[
+            ("repite siempre", "while True:\n    pass"),
+            (
+                "x vale 0, bucle (suma 1 a x, para si x vale 3), muestra x",
+                "x = 0\nwhile True:\n    x += 1\n    if x == 3:\n        break\nprint(x)",
+            ),
+            (
+                "x vale 0, repite (suma 1 a x, muestra x) hasta que x valga 3",
+                "x = 0\nwhile True:\n    x += 1\n    print(x)\n    if x == 3:\n        break",
+            ),
+            ("bucle (muestra hola) 3 veces", "for vuelta in range(1, 4):\n    print('hola')"),
+        ],
     ),
     Entrada(
         python="while",
@@ -2712,11 +2739,20 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="if ...: break",
-        formas=["<romper> si {cond:cond}", "<sentencias_romper> si {cond:cond}"],
+        formas=[
+            "<romper> (si|cuando|en cuanto|una vez que|nada mas) {cond:cond}",
+            "<sentencias_romper> (si|cuando|en cuanto) {cond:cond}",
+            # «parar x vale 10»: la condición justo detrás
+            "(parar|para|termina|terminar|acaba|acabar|detente|sal del bucle) {cond:cond}",
+        ],
         codigo=_si_detras(_cuerpo_romper),
         clase="sentencia",
-        descripcion="Sale del bucle si se cumple una condición",
-        ejemplos=[("rompe si x es 5", "if x == 5:\n    break")],
+        descripcion="Sale del bucle si se cumple una condición (y sigue con lo que va después del bucle)",
+        ejemplos=[
+            ("rompe si x es 5", "if x == 5:\n    break"),
+            ("para cuando x valga 5", "if x == 5:\n    break"),
+            ("parar x mayor que 10", "if x > 10:\n    break"),
+        ],
     ),
     Entrada(
         python="if ...: continue",

@@ -809,24 +809,40 @@ class Consola:
             return 1
         if texto:
             self.ultimo_fallo = (texto, lineas)
-        if una_linea and (self._proponer_correccion(error, texto) or self._preguntar_lo_que_falta(texto)):
+        if una_linea and getattr(error, "texto_paso", ""):
+            # «crea 1.txt, mustra hola»: se corrige el paso que falla y se propone la línea entera.
+            if self._proponer_correccion(error, error.texto_paso, entera=texto):
+                return 1
+        elif una_linea and (self._proponer_correccion(error, texto) or self._preguntar_lo_que_falta(texto)):
             return 1
         for linea in lineas:
             self.error(linea)
         self.nota("Escribe «ayuda» para ver lo que sé hacer, o pregúntame: cómo ordeno una lista")
         return 1
 
-    def _proponer_correccion(self, error: ErrorEspanol, texto: str) -> bool:
-        """«mustra hola»: si con una palabra parecida se entiende, se pregunta si era eso."""
+    def _proponer_correccion(self, error: ErrorEspanol, texto: str, entera: str = "") -> bool:
+        """«mustra hola»: si con una palabra parecida se entiende, se pregunta si era eso.
+
+        Con ``entera``, ``texto`` es uno de sus pasos: se corrige ese paso y se
+        propone la línea entera con el paso corregido.
+        """
         palabras = texto.split()
         if not error.sugerencias or not palabras:
             return False
         resto = " ".join(palabras[1:])
-        encontrada = self._la_mejor([("%s %s" % (sugerencia, resto)).strip() for sugerencia in error.sugerencias])
+        candidatas = [("%s %s" % (sugerencia, resto)).strip() for sugerencia in error.sugerencias]
+        if entera:
+            if texto not in entera:
+                return False
+            candidatas = [entera.replace(texto, candidata, 1) for candidata in candidatas]
+        encontrada = self._la_mejor(candidatas)
         if encontrada is None:
             return False
         frase = encontrada[0]
-        self.error("No entiendo «%s»." % palabras[0])
+        if entera:
+            self.error("No entiendo «%s» (en el paso %d)." % (palabras[0], error.paso))
+        else:
+            self.error("No entiendo «%s»." % palabras[0])
         self.escribir("¿Querías decir «%s»?" % self.c.cian(frase))
         if self.conversa:
             self.nota("(Contesta «sí» y lo hago.)")
