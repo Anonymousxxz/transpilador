@@ -246,3 +246,7 @@ class Resultado:
     lineas_dentro: List[str] = field(default_factory=list)
     #: La variable del bucle (para entender «cada uno», «cada número»...).
     bucle: str = ""
+    #: Las carpetas y archivos que nombra la orden («crea la carpeta fotos»):
+    #: pares ``(clase, código)`` con clase ``"carpeta"`` o ``"archivo"``. Así la
+    #: orden de después entiende «entra en ella», «entra», «crea 1.txt ahí».
+    nombra: Tuple[Tuple[str, str], ...] = ()

@@ -45,7 +45,7 @@ def _archivos_de_aqui(v: Valores, p: Any) -> Optional[Nodo]:
     for nombre in ("archivos", "ficheros"):
         if p.sim.buscar(nombre) is not None:
             return None  # la persona tiene una variable que se llama así
-    return p.nodo("sorted(os.listdir())", "list", importa=("os",))
+    return p.nodo("_es.nombres(os.listdir())", "list", importa=("os",))
 
 
 def _con_ruta(plantilla: str, origen_explicito: Optional[bool] = None):
@@ -188,8 +188,8 @@ ENTRADAS: List[Entrada] = [
         importa=("os",),
         descripcion="Los nombres de lo que hay en la carpeta en la que se está, por orden alfabético",
         ejemplos=[
-            ("muestra los archivos", "print(sorted(os.listdir()))"),
-            ("para cada archivo de los archivos muestra archivo", "for archivo in sorted(os.listdir()):\n    print(archivo)"),
+            ("muestra los archivos", "print(_es.nombres(os.listdir()))"),
+            ("para cada archivo de los archivos muestra archivo", "for archivo in _es.nombres(os.listdir()):\n    print(archivo)"),
         ],
     ),
     Entrada(

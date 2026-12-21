@@ -118,6 +118,9 @@ class Traduccion:
     pregunta: bool = False
     #: Palabras que no se conocen y se han tomado como texto («muestra hola»: hola).
     desconocidas: List[str] = field(default_factory=list)
+    #: La última carpeta y el último archivo nombrados al acabar (ver :attr:`Simbolos.rutas`):
+    #: la orden siguiente de la consola los entiende como «ella», «ahí», «él»...
+    rutas: Dict[str, str] = field(default_factory=dict)
 
     def linea_espanol(self, linea_python: int) -> int:
         return self.origen.get(linea_python, 0)
@@ -208,6 +211,9 @@ class Traductor:
     def __init__(self, ns: Optional[Dict[str, Any]] = None, dic: Optional[Diccionario] = None) -> None:
         self.dic = dic or cargar()
         self.ns = ns if ns is not None else {}
+        #: La última carpeta y el último archivo nombrados en lo ya ejecutado
+        #: («crea la carpeta fotos» y luego, en otra orden, «entra en ella»).
+        self.rutas: Dict[str, str] = {}
 
     # ------------------------------------------------------------------
     def traducir(self, texto: str) -> Traduccion:
@@ -220,7 +226,7 @@ class Traductor:
         """Las órdenes de una sola línea (sin bloques de varias líneas)."""
         estado = _Estado(self, linea)
         with sin_avisos():
-            return estado.analizar(linea, 1, sim or Simbolos(self.ns), frozenset())
+            return estado.analizar(linea, 1, sim or estado.sim_modulo, frozenset())
 
 
 class _Estado:
@@ -231,6 +237,7 @@ class _Estado:
         self.dic = traductor.dic
         self.lineas = texto.splitlines() or [""]
         self.sim_modulo = Simbolos(traductor.ns)
+        self.sim_modulo.rutas = dict(traductor.rutas)
         self.pila: List[_Bloque] = []
         self.salida: List[_LineaPy] = []
         self.importa: Set[str] = set()
@@ -394,6 +401,9 @@ class _Estado:
             sim.definir(nombre, tipo)
 
     def _poner(self, s: Sentencia, numero: int, sangria: int, cerrado_ahora: bool) -> None:
+        if s.nombra:
+            # Lo que nombra esta orden es el «ella», «ahí»... de las líneas siguientes.
+            (self.pila[-1].sim if self.pila else self.sim_modulo).rutas.update(s.nombra)
         es_decorador = s.clase == "sentencia" and s.codigo.startswith("@") and "\n" not in s.codigo
         if self.decorador and not es_decorador and not _RE_DECORABLE.match(s.codigo):
             raise ErrorEspanol("Después de un decorador tiene que venir la función (o la clase) a la que se le pone.")
@@ -795,6 +805,7 @@ class _Estado:
             clases=list(self.clases),
             pregunta=self.pregunta,
             desconocidas=list(self.desconocidas),
+            rutas=dict(self.sim_modulo.rutas),
         )
 
 

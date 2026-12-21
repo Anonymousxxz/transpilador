@@ -111,6 +111,8 @@ class SesionPython:
         except SyntaxError as error:
             self._explicar(error, traduccion, error.lineno or 0)
             return False
+        # Lo que se ha nombrado en esta orden es el «ella», «ahí»... de la siguiente.
+        self.traductor.rutas = dict(traduccion.rutas)
         modulos_es.refrescar(self.ns["_es"])
         modulos_es.activar(self.ns["_es"])
         try:

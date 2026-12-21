@@ -270,37 +270,37 @@ SISTEMA = [
     ("muestra en qué carpeta estoy", "print(os.getcwd())"),
     ("muestra la carpeta personal", "print(os.path.expanduser('~'))"),
     ("muestra la carpeta temporal", "print(tempfile.gettempdir())"),
-    ("muestra los archivos de la carpeta fotos", "print(sorted(os.listdir('fotos')))"),
-    ("nombres vale los archivos de fotos", "nombres = sorted(os.listdir('fotos'))"),
-    ("muestra los archivos de aquí", "print(sorted(os.listdir()))"),
-    ("muestra los archivos de la carpeta actual", "print(sorted(os.listdir()))"),
-    ("muestra los archivos de esta carpeta", "print(sorted(os.listdir()))"),
-    ("muestra lo que hay en la carpeta fotos", "print(sorted(os.listdir('fotos')))"),
-    ("muestra qué hay en la carpeta fotos", "print(sorted(os.listdir('fotos')))"),
-    ("muestra el contenido de la carpeta fotos", "print(sorted(os.listdir('fotos')))"),
-    ("muestra archivos de fotos", "print(sorted(os.listdir('fotos')))"),
-    ("muestra las carpetas de la carpeta actual", "print(sorted(x.name for x in os.scandir() if x.is_dir()))"),
+    ("muestra los archivos de la carpeta fotos", "print(_es.nombres(os.listdir('fotos')))"),
+    ("nombres vale los archivos de fotos", "nombres = _es.nombres(os.listdir('fotos'))"),
+    ("muestra los archivos de aquí", "print(_es.nombres(os.listdir()))"),
+    ("muestra los archivos de la carpeta actual", "print(_es.nombres(os.listdir()))"),
+    ("muestra los archivos de esta carpeta", "print(_es.nombres(os.listdir()))"),
+    ("muestra lo que hay en la carpeta fotos", "print(_es.nombres(os.listdir('fotos')))"),
+    ("muestra qué hay en la carpeta fotos", "print(_es.nombres(os.listdir('fotos')))"),
+    ("muestra el contenido de la carpeta fotos", "print(_es.nombres(os.listdir('fotos')))"),
+    ("muestra archivos de fotos", "print(_es.nombres(os.listdir('fotos')))"),
+    ("muestra las carpetas de la carpeta actual", "print(_es.nombres(x.name for x in os.scandir() if x.is_dir()))"),
     (
         "muestra los archivos .txt de la carpeta actual",
-        "print(sorted(x for x in os.listdir() if x.lower().endswith('.txt')))",
+        "print(_es.nombres(x for x in os.listdir() if x.lower().endswith('.txt')))",
     ),
-    ("muestra los archivos de la carpeta copia", "print(sorted(os.listdir('copia')))"),
+    ("muestra los archivos de la carpeta copia", "print(_es.nombres(os.listdir('copia')))"),
     (
         "para cada archivo en los archivos de la carpeta fotos muestra archivo",
-        "for archivo in sorted(os.listdir('fotos')):\n    print(archivo)",
+        "for archivo in _es.nombres(os.listdir('fotos')):\n    print(archivo)",
     ),
     (
         "muestra los archivos .txt de la carpeta notas",
-        "print(sorted(x for x in os.listdir('notas') if x.lower().endswith('.txt')))",
+        "print(_es.nombres(x for x in os.listdir('notas') if x.lower().endswith('.txt')))",
     ),
     (
         "fotos vale los archivos con extensión png de la carpeta viaje",
-        "fotos = sorted(x for x in os.listdir('viaje') if x.lower().endswith('.png'))",
+        "fotos = _es.nombres(x for x in os.listdir('viaje') if x.lower().endswith('.png'))",
     ),
-    ("muestra las carpetas de fotos", "print(sorted(x.name for x in os.scandir('fotos') if x.is_dir()))"),
+    ("muestra las carpetas de fotos", "print(_es.nombres(x.name for x in os.scandir('fotos') if x.is_dir()))"),
     (
         "muestra los archivos de la carpeta fotos y sus subcarpetas",
-        "print(sorted(str(x) for x in pathlib.Path('fotos').rglob('*') if x.is_file()))",
+        "print(_es.nombres(x for x in pathlib.Path('fotos').rglob('*') if x.is_file()))",
     ),
     ("muestra cuántos archivos hay en la carpeta fotos", "print(len(os.listdir('fotos')))"),
     ("lista los archivos de la carpeta fotos", "print(*sorted(os.listdir('fotos')), sep='\\n')"),
@@ -530,7 +530,7 @@ borra viejos/diario.txt
 borra la carpeta viejos
 si no existe el archivo viejos muestra borrado
 """
-    assert correr(programa) == ["hay copia", "ya no", "sí", "['diario.txt']", "borrado"]
+    assert correr(programa) == ["hay copia", "ya no", "sí", "diario.txt", "borrado"]
     assert sorted(os.listdir(carpeta)) == ["notas.txt"]
     assert (carpeta / "notas.txt").read_text(encoding="utf-8") == "uno\ndos\n"
 
@@ -560,16 +560,21 @@ muestra los archivos de la carpeta fotos y sus subcarpetas
 borra la carpeta fotos/2024
 muestra los archivos de la carpeta fotos
 """
+    # Los nombres de una carpeta salen uno debajo de otro, como en una terminal.
     assert correr(programa) == [
-        "['2024', 'a.png', 'b.txt']",
         "2024",
         "a.png",
         "b.txt",
-        "['2024']",
-        "['a.png']",
+        "2024",
+        "a.png",
+        "b.txt",
+        "2024",
+        "a.png",
         "3",
-        "['%s', '%s']" % (os.path.join("fotos", "a.png"), os.path.join("fotos", "b.txt")),
-        "['a.png', 'b.txt']",
+        os.path.join("fotos", "a.png"),
+        os.path.join("fotos", "b.txt"),
+        "a.png",
+        "b.txt",
     ]
     assert Path.cwd() == carpeta
 

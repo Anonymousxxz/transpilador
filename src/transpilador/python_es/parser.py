@@ -220,6 +220,8 @@ class Sentencia:
     fin: int = 0
     #: Se dijo como una pregunta («¿17 es primo?»): no se enseña, se contesta.
     pregunta: bool = False
+    #: Carpetas y archivos que nombra (ver :class:`Resultado`).
+    nombra: Tuple[Tuple[str, str], ...] = ()
 
     def penalizacion(self) -> int:
         total = len(self.desconocidas) + (1 if self.dudoso else 0)
@@ -351,7 +353,7 @@ class Parser:
         self._memo_propias: Dict[int, bool] = {}
         self._propias: Optional[Tuple[str, ...]] = None
         self._verbos_propios: Dict[Tuple[str, ...], str] = {}
-        self._analizadores_tras: Dict[Tuple[Tuple[str, Optional[str]], ...], "Parser"] = {}
+        self._analizadores_tras: Dict[Any, "Parser"] = {}
         #: Dónde acaba un paso y empieza el siguiente (se calcula al pedirlo).
         self._cortes_duros: Optional[Tuple[int, ...]] = None
         #: Piezas de la orden que se está construyendo (para las funciones de código).
@@ -2321,17 +2323,24 @@ class Parser:
         nuevos = tuple(
             (nombre, tipo) for s in izquierda.lista for nombre, tipo in s.define if self._es_nuevo(nombre, tipo)
         )
-        if not nuevos:
+        # «crea la carpeta fotos, entra en ella»: lo que nombra la primera es el «ella» de la segunda.
+        rutas = dict(self.sim.rutas)
+        for s in izquierda.lista:
+            rutas.update(s.nombra)
+        nombra = tuple(sorted((clase, codigo) for clase, codigo in rutas.items() if self.sim.rutas.get(clase) != codigo))
+        if not nuevos and not nombra:
             return self
-        sub = self._analizadores_tras.get(nuevos)
+        clave = (nuevos, nombra)
+        sub = self._analizadores_tras.get(clave)
         if sub is None:
             sim = self.sim.copia()
             sim.del_modulo = dict(sim.del_modulo)  # que una lectura descartada no deje rastro
             for nombre, tipo in nuevos:
                 sim.definir(nombre, tipo)
+            sim.rutas.update(nombra)
             sub = Parser(self.dic, sim, self.linea, self.t, tuple(self.continuables))
             sub.condicion = self.condicion
-            self._analizadores_tras[nuevos] = sub
+            self._analizadores_tras[clave] = sub
         return sub
 
     def _empieza_cierre(self, p: int) -> bool:
@@ -2758,4 +2767,5 @@ class Parser:
             entrada=entrada,
             inicio=a,
             fin=b,
+            nombra=tuple(getattr(r, "nombra", ())),
         )

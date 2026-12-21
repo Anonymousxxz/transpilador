@@ -88,6 +88,10 @@ def _tiene_decimales(valores: Iterable[Any]) -> bool:
     return False
 
 
+class Nombres(list):
+    """Nombres de archivos o carpetas: una lista que se enseña con un nombre en cada línea."""
+
+
 class _Pantalla:
     """Hace de salida estándar para un programa de Python: escribe por donde la sesión."""
 
@@ -149,6 +153,9 @@ class Ayudas:
             return repr(valor) if dentro else valor
         if isinstance(valor, range):
             valor = list(valor)
+        if isinstance(valor, Nombres) and not dentro:
+            # «muestra los archivos»: como en una terminal, uno debajo de otro.
+            return "\n".join(str(x) for x in valor) if valor else "(ninguno)"
         if isinstance(valor, (list, tuple, set, frozenset)):
             elementos = list(valor)
             if isinstance(valor, (set, frozenset)):
@@ -506,6 +513,38 @@ class Ayudas:
                     texto = "\n" + texto
         with open(ruta, "a", encoding="utf-8") as archivo:
             archivo.write(texto)
+
+    def nombres(self, nombres: Iterable[Any]) -> "Nombres":
+        """Nombres de archivos o carpetas, por orden alfabético (se enseñan uno en cada línea)."""
+        return Nombres(sorted(str(x) for x in nombres))
+
+    def reemplazar_en_archivo(self, ruta: Any, viejo: Any, nuevo: Any) -> None:
+        """Cambia dentro de un archivo cada trozo ``viejo`` por ``nuevo``."""
+        ruta = str(ruta)
+        with open(ruta, encoding="utf-8") as archivo:
+            texto = archivo.read()
+        with open(ruta, "w", encoding="utf-8") as archivo:
+            archivo.write(texto.replace(self.texto(viejo), self.texto(nuevo)))
+
+    def archivos_de(self, carpeta: Any = None, extension: str = "", carpetas: bool = False) -> "Nombres":
+        """Los archivos (o las carpetas) de una carpeta, por orden alfabético.
+
+        Llevan delante la carpeta («fotos/a.png»), para poder usarlos desde
+        donde se está; los de la carpeta actual, solo el nombre.
+        """
+        import os
+
+        aqui = carpeta is None or str(carpeta) in ("", ".") or os.path.abspath(str(carpeta)) == os.getcwd()
+        base = "." if aqui else str(carpeta)
+        resultado = []
+        for nombre in sorted(os.listdir(base)):
+            ruta = nombre if aqui else os.path.join(base, nombre)
+            if carpetas != os.path.isdir(ruta):
+                continue
+            if extension and not nombre.lower().endswith(extension.lower()):
+                continue
+            resultado.append(ruta)
+        return Nombres(resultado)
 
     def archivos_guardar_csv(self, ruta: Any, filas: Any) -> None:
         """Guarda una tabla en un archivo CSV: cada fila es una lista (o un diccionario columna → valor)."""
