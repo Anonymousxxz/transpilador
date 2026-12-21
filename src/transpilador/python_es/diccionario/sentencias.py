@@ -230,7 +230,12 @@ def _calcular(v: Valores, p: Any) -> Optional[str]:
     """«cuánto es 7 por 6» → ``print(7 * 6)``; «qué es Ana» no es ninguna cuenta."""
     x: Nodo = v["x"]
     if x.desconocido or x.desconocidas:
-        return None
+        # «cuánto vale z», sin «z»: se pregunta por algo guardado, no por la letra
+        # (así, al hacerlo, se dice que «z» no existe todavía).
+        variable = p.como_variable(x)
+        if variable is None:
+            return None
+        x = variable
     return "print(%s)" % x.codigo
 
 
@@ -415,8 +420,9 @@ def _asignar_es(v: Valores, p: Any) -> Optional[Resultado]:
     """«x es 5» guarda; pero «x es mayor que 5» o «x es par» es una pregunta."""
     valor: Nodo = v["valor"]
     destino: Destino = v["destino"]
-    if destino.nuevos and normalizar(destino.texto or destino.codigo) in p.dic.claves_bloque:
-        return None  # «función es par de n...», «mientras es...»: no es guardar nada
+    nombre = normalizar(destino.texto or destino.codigo)
+    if destino.nuevos and len(nombre) > 1 and nombre in p.dic.claves_bloque:
+        return None  # «función es par de n...», «mientras es...»: no es guardar nada («y es 3» sí: es la letra)
     partes = re.split(r"[\s_]+", normalizar(destino.texto or destino.codigo))
     if destino.nuevos and (partes[0] == "no" or any(x in _VERBOS_SER for x in partes)):
         return None  # «hasta que x | (no) sea igual a 10»: «sea» no es una variable nueva
@@ -548,11 +554,21 @@ def _pasa_a_valer(v: Valores, p: Any) -> Optional[Resultado]:
 
 
 def _sumar_a(v: Valores, p: Any) -> Optional[Resultado]:
+    """«suma 1 a contador», «suma a y b a total» (las dos cosas) y «suma los precios al total» (todos)."""
     destino: Destino = v["destino"]
-    valor: Nodo = v["valor"]
-    if destino.tipo == "list" and valor.tipo not in ("list", "tuple"):
-        return Resultado("%s.append(%s)" % (destino.codigo, valor.codigo))
-    return Resultado("%s += %s" % (destino.codigo, valor.codigo), asigna=list(destino.nombres))
+    dicho = v["valor"]
+    valores: List[Nodo] = [dicho] if isinstance(dicho, Nodo) else list(dicho)
+    if len(valores) == 1:
+        valor = valores[0]
+        if destino.tipo == "list" and valor.tipo not in ("list", "tuple"):
+            return Resultado("%s.append(%s)" % (destino.codigo, valor.codigo))
+        if destino.tipo in ("int", "float") and valor.tipo in ("list", "tuple", "set"):
+            return Resultado("%s += sum(%s)" % (destino.codigo, valor.codigo), asigna=list(destino.nombres))
+        return Resultado("%s += %s" % (destino.codigo, valor.codigo), asigna=list(destino.nombres))
+    if destino.tipo == "list":
+        return Resultado("%s.extend([%s])" % (destino.codigo, ", ".join(valor.codigo for valor in valores)))
+    suma = " + ".join(p.envolver(valor) for valor in valores)
+    return Resultado("%s += %s" % (destino.codigo, suma), asigna=list(destino.nombres))
 
 
 def _restar_a(v: Valores, p: Any) -> Optional[Resultado]:
@@ -1657,7 +1673,10 @@ ENTRADAS: List[Entrada] = [
         python="print(expresión)",
         formas=[
             "(cuanto es|cuanto son|cuanto vale|cuanto da|calcula|calcular|que es|que vale|dime cuanto es) {x:expr}",
+            "(cual es|cuales son|cual seria|cuanto seria|cuanto hacen|cuanto dan|cuanto valen|a cuanto equivale|a cuanto equivalen) {x:expr}",
+            "(dime|di|dinos|sabes|sabrias decirme|me dices|me puedes decir|puedes decirme) (cuanto es|cuanto son|cuanto vale|cuanto da|cual es|cuales son|que es) {x:expr}",
             "(el resultado de|resultado de|haz la cuenta) {x:expr}",
+            "(cual es|dime|di|cuanto es|sabes|me dices) el valor de {x:expr}",
         ],
         codigo=_calcular,
         clase="sentencia",
@@ -1764,13 +1783,17 @@ ENTRADAS: List[Entrada] = [
     Entrada(
         python="x += n",
         formas=[
-            "(suma|sumale|sumar) {valor:expr} a {destino:destino}",
+            "(suma|sumale|sumar) {valor:lista} a {destino:destino}",
             "{destino:destino} +=  {valor:expr}",
         ],
         codigo=_sumar_a,
         clase="sentencia",
-        descripcion="Suma una cantidad a una variable",
-        ejemplos=[("suma 1 a contador", "contador += 1"), ("suma precio a total", "total += precio")],
+        descripcion="Suma una cantidad a una variable (o varias: «suma a y b a total»)",
+        ejemplos=[
+            ("suma 1 a contador", "contador += 1"),
+            ("suma precio a total", "total += precio"),
+            ("suma 2 y 3 a total", "total += 2 + 3"),
+        ],
     ),
     Entrada(
         python="x -= n",

@@ -105,6 +105,10 @@ class _Pantalla:
         return False
 
 
+#: Marca de «todavía no se ha enseñado nada» (None también es un valor).
+SIN_ENSENAR: Any = object()
+
+
 class Ayudas:
     """El objeto ``_es`` que ve el código traducido.
 
@@ -122,6 +126,9 @@ class Ayudas:
     ) -> None:
         self._salida = salida
         self._leer = leer
+        #: Lo último que se ha enseñado en pantalla (cuando ha sido una sola
+        #: cosa): la consola lo recuerda como «eso».
+        self.ultimo_ensenado: Any = SIN_ENSENAR
 
     # ------------------------------------------------------------------
     # Mostrar
@@ -186,6 +193,8 @@ class Ayudas:
             if flush:
                 file.flush()
             return
+        if len(valores) == 1:
+            self.ultimo_ensenado = valores[0]
         self.escribir(texto)
 
     def escribir(self, texto: str) -> None:
@@ -201,6 +210,13 @@ class Ayudas:
         if valor is not None:
             self.imprimir(valor)
         return None
+
+    def contestar(self, valor: Any) -> Any:
+        """Contesta a una pregunta: «Sí.» o «No.» si es de sí o no; si no, lo que se pide."""
+        if valor is True or valor is False:
+            self.escribir("Sí.\n" if valor else "No.\n")
+            return None
+        return self.ver(valor)
 
     # ------------------------------------------------------------------
     # Pedir datos
@@ -527,6 +543,85 @@ class Ayudas:
         "noviembre", "diciembre",
     )
 
+    def _numero_entero(self, numero: Any, para_que: str) -> int:
+        """El número entero que se da (o el error, dicho en español, si no lo es)."""
+        if isinstance(numero, str):
+            numero = _numero_de_texto(numero)
+        if isinstance(numero, float) and numero.is_integer():
+            numero = int(numero)
+        if isinstance(numero, bool) or not isinstance(numero, int):
+            raise ErrorEs("Para %s hace falta un número entero, y «%s» no lo es." % (para_que, self.texto(numero)))
+        return numero
+
+    def en_letras(self, numero: Any) -> str:
+        """El número dicho con palabras: 123 → «ciento veintitrés»; 3,5 → «tres coma cinco»."""
+        from . import numeros_es
+
+        if isinstance(numero, str):
+            numero = _numero_de_texto(numero)
+        if isinstance(numero, bool) or not isinstance(numero, (int, float)):
+            raise ErrorEs("Para decirlo con letras hace falta un número, y «%s» no lo es." % self.texto(numero))
+        try:
+            if isinstance(numero, float) and not numero.is_integer():
+                if not math.isfinite(numero):
+                    return _decimal(numero)
+                cifras = ("%.12f" % abs(numero)).rstrip("0")
+                entera, _, decimales = cifras.partition(".")
+                return numeros_es.decimal_en_letras(int(entera), decimales, numero < 0)
+            return numeros_es.en_letras(int(numero))
+        except (ValueError, OverflowError):
+            raise ErrorEs("Ese número es demasiado grande para decirlo con letras.") from None
+
+    def en_romano(self, numero: Any) -> str:
+        """El número en números romanos: 2024 → «MMXXIV» (del 1 al 3999)."""
+        from . import numeros_es
+
+        entero = self._numero_entero(numero, "escribirlo en números romanos")
+        try:
+            return numeros_es.en_romano(entero)
+        except ValueError:
+            raise ErrorEs("En números romanos solo se pueden escribir los números del 1 al 3999.") from None
+
+    def de_romano(self, texto: Any) -> int:
+        """El número que dice un número romano: «MMXXIV» → 2024."""
+        from . import numeros_es
+
+        try:
+            return numeros_es.de_romano(str(texto))
+        except ValueError:
+            raise ErrorEs("«%s» no es un número romano." % self.texto(texto)) from None
+
+    def divisores(self, numero: Any) -> List[int]:
+        """Los números que dividen justo a ``numero``: de 12, [1, 2, 3, 4, 6, 12]."""
+        entero = abs(self._numero_entero(numero, "buscar sus divisores"))
+        if entero == 0:
+            raise ErrorEs("El cero se puede dividir entre cualquier número: no tiene una lista de divisores.")
+        pequenos: List[int] = []
+        grandes: List[int] = []
+        divisor = 1
+        while divisor * divisor <= entero:
+            if entero % divisor == 0:
+                pequenos.append(divisor)
+                if divisor != entero // divisor:
+                    grandes.append(entero // divisor)
+            divisor += 1
+        return pequenos + grandes[::-1]
+
+    def convertir(self, valor: Any, de: str, a: str) -> Any:
+        """Pasa una medida de una unidad a otra: 5 millas son 8,04672 kilómetros."""
+        from . import medidas
+
+        if isinstance(valor, str):
+            valor = _numero_de_texto(valor)
+        if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+            raise ErrorEs("Para cambiar de unidad hace falta un número, y «%s» no lo es." % self.texto(valor))
+        try:
+            resultado = medidas.convertir(float(valor), de, a)
+        except medidas.ErrorMedida as error:
+            raise ErrorEs(str(error)) from None
+        resultado = float("%.10g" % resultado)  # sin el polvo de las cuentas con decimales
+        return int(resultado) if resultado.is_integer() and abs(resultado) < 1e15 else resultado
+
     def es_primo(self, numero: Any) -> bool:
         """Si es un número primo: un entero mayor que 1 que solo se divide entre 1 y entre sí mismo."""
         if isinstance(numero, str):
@@ -615,6 +710,29 @@ class Ayudas:
         if completa:
             texto = "%s, %s" % (self._MODULOS_DIAS[dia.weekday()], texto)
         return texto
+
+    def proxima_fecha(self, mes: int, dia: int) -> Any:
+        """La próxima vez que llega ese día del año (hoy cuenta): para «cuánto falta para Navidad»."""
+        import datetime
+
+        hoy = datetime.date.today()
+        fecha = datetime.date(hoy.year, mes, dia)
+        return fecha if fecha >= hoy else datetime.date(hoy.year + 1, mes, dia)
+
+    def decir_momento(self, que: str) -> str:
+        """La hora o el día de hoy, dichos con una frase: «Son las 10:30.», «Hoy es sábado, 19 de...»."""
+        import datetime
+
+        ahora = datetime.datetime.now()
+        if que == "hora":
+            return "%s %d:%02d." % ("Es la" if ahora.hour == 1 else "Son las", ahora.hour, ahora.minute)
+        if que == "dia":
+            return "Hoy es %s." % self._MODULOS_DIAS[ahora.weekday()]
+        if que == "mes":
+            return "Estamos en %s." % self._MODULOS_MESES[ahora.month - 1]
+        if que == "año":
+            return "Estamos en %d." % ahora.year
+        return "Hoy es %s." % self.fecha_en_letra(ahora.date(), True)
 
     def fecha_mas_meses(self, fecha: Any, meses: Any) -> Any:
         """La misma fecha unos meses después (antes, si son negativos); si ese día no existe, el último del mes."""

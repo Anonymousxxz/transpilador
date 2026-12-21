@@ -140,6 +140,8 @@ class Entrada:
     encadena: bool = False
     nota: str = ""
     id: str = ""
+    #: Módulo del diccionario del que viene («texto», «colecciones»...); lo pone ``cargar``.
+    area: str = ""
     _compiladas: Optional[List[Forma]] = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -279,6 +281,7 @@ def cargar() -> Diccionario:
             for entrada in modulo.ENTRADAS:
                 if not entrada.categoria:
                     entrada.categoria = categoria_por_defecto
+                entrada.area = area
                 entradas.append(entrada)
             pistas.extend(getattr(modulo, "PISTAS", ()))
         _CARGADO = Diccionario(entradas, pistas)

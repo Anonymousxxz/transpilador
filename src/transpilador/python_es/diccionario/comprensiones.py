@@ -27,7 +27,7 @@ from ...normalizar import normalizar
 from ..errores import ErrorEspanol
 from ..formas import RELLENO, definir_macros_py
 from ..lexico import NUMERO, PALABRA, SIMBOLO, ErrorLexico, tokenizar
-from ..nodos import Destino, Nodo, Resultado, nombre
+from ..nodos import Destino, Nodo, Resultado, literal, nombre
 from ..simbolos import tipo_de_valor
 from . import POSTFIJO, Entrada
 
@@ -919,9 +919,29 @@ def _hay_alguno(negado: bool = False) -> Any:
             si = " if %s" % antes if antes else ""
             texto = "any(%s for %s in %s%s)" % (c.codigo, variable, codigo_lista, si)
             return p.nodo(("not " if negado else "") + texto, "bool", [lista, c])
-        return None
+        return _hay_una_cosa(p, regla, lista, negado)
 
     return codigo
+
+
+def _hay_una_cosa(p: Any, regla: Nodo, lista: Nodo, negado: bool) -> Optional[Nodo]:
+    """No es una regla, es una cosa: «hay algún 3 en lista», «no hay ninguna pera en frutas»."""
+    if not _es_coleccion(lista, textos=True):
+        return None
+    cosa = p.expresion_completa(regla.inicio, regla.fin)
+    if cosa is None or cosa.tipo == "bool":
+        return None
+    if cosa.desconocidas or cosa.desconocido:
+        # Una palabra que no se conoce: en una lista se busca como texto («pera»);
+        # en un texto, solo si es una letra («hay alguna a en frase»).
+        palabra = p.palabra_en_lista(cosa, lista)
+        if palabra is None:
+            una_letra = lista.tipo == "str" and cosa.es_literal and isinstance(cosa.valor, str) and len(cosa.valor) == 1
+            if not una_letra:
+                return None
+            palabra = literal(cosa.valor, inicio=cosa.inicio, fin=cosa.fin)
+        cosa = palabra
+    return p.nodo("%s %s %s" % (p.envolver(cosa), "not in" if negado else "in", p.envolver(lista)), "bool", [cosa, lista])
 
 
 def _contar_delante(v: Valores, p: Any) -> Optional[Nodo]:
@@ -1355,6 +1375,7 @@ ENTRADAS: List[Entrada] = [
         python="any(condición for x in lista) (hay alguno)",
         formas=[
             "(hay|existe) (algun|alguno|alguna|algunos|algunas) {regla:texto} (en|entre) {lista}",
+            "{lista} (tiene|tienen|lleva|llevan|contiene|incluye) (algun|alguno|alguna|algunos|algunas) {regla:texto}",
         ],
         codigo=_hay_alguno(),
         precedencia=POSTFIJO,
@@ -1370,7 +1391,10 @@ ENTRADAS: List[Entrada] = [
     ),
     Entrada(
         python="not any(condición for x in lista) (no hay ninguno)",
-        formas=["no (hay|existe) (ningun|ninguno|ninguna) {regla:texto} (en|entre) {lista}"],
+        formas=[
+            "no (hay|existe) (ningun|ninguno|ninguna) {regla:texto} (en|entre) {lista}",
+            "{lista} no (tiene|tienen|lleva|llevan|contiene|incluye) (ningun|ninguno|ninguna) {regla:texto}",
+        ],
         codigo=_hay_alguno(negado=True),
         precedencia=POSTFIJO,
         tipo="bool",

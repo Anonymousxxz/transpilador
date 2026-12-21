@@ -101,6 +101,7 @@ def test_el_ejemplo_del_principio_es_verdad(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     sesion = _readme().split("```text")[1].split("```")[0].strip().splitlines()
     consola, salida = consola_de_prueba()
+    consola.conversa = True  # como cuando se abre el transpilador y se va escribiendo
     esperado = []
     for linea in sesion:
         if linea.startswith("(es) ~> "):
@@ -111,7 +112,10 @@ def test_el_ejemplo_del_principio_es_verdad(tmp_path, monkeypatch):
 
 
 def test_el_programa_de_ejemplo_del_readme_es_el_del_archivo():
-    programa = _readme().split("```text")[3].split("```")[0].strip()
+    # El programa es el bloque que va justo después de nombrar el archivo de ejemplo.
+    despues = _readme().split("[ejemplos/adivina.es](ejemplos/adivina.es)", 1)[1]
+    programa = despues.split("```text", 1)[1].split("```", 1)[0].strip()
+    assert len(programa.splitlines()) > 5
     with open(os.path.join(RAIZ, "ejemplos", "adivina.es"), encoding="utf-8") as archivo:
         assert programa in archivo.read()
 
@@ -129,3 +133,26 @@ def test_el_readme_no_habla_de_bash():
     assert "python_" not in texto
     assert "bash_" not in texto
     assert "diccionario_terminal" not in texto
+
+
+def test_la_charla_da_lo_que_dice(tmp_path, monkeypatch):
+    """La conversación del README, dicha tal cual, contesta justo lo que pone."""
+    monkeypatch.chdir(tmp_path)
+    bloque = _readme().split("<!-- conversacion")[1].split("<!-- /conversacion -->")[0]
+    charla = bloque.split("```text\n")[1].split("```")[0]
+    turnos = []
+    for linea in charla.splitlines():
+        if linea.startswith("(es) ~> "):
+            turnos.append((linea[len("(es) ~> "):], []))
+        else:
+            turnos[-1][1].append(linea)
+    assert len(turnos) >= 10
+    consola, salida = consola_de_prueba()
+    consola.conversa = True  # como en la consola de verdad, donde se está hablando
+    for frase, esperado in turnos:
+        antes = len(salida.getvalue())
+        consola.procesar(frase)
+        assert salida.getvalue()[antes:].splitlines() == esperado, frase
+    assert (tmp_path / "cuentas.es").read_text(encoding="utf-8").splitlines()[3:] == [
+        "x vale 17", "¿x es primo?", "el doble de x", "guarda 34 en total", "muestra total", "lista vale [3, 1, 2]", "ordena lista",
+    ]
