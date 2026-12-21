@@ -84,7 +84,7 @@ class Programa:
 
 @dataclass
 class Pregunta:
-    """Falta algo para saber qué programa crear: se pregunta."""
+    """Falta algo para saber qué programa crear: se dice qué, con ejemplos de cómo pedirlo entero."""
 
     texto: str
     #: «juego» (qué juego), «descripcion» (qué tiene que hacer) o «no_entendido».
@@ -331,15 +331,15 @@ def programa_para(pedido: Pedido):
         return Pregunta(
             "No sé hacer todavía esta parte: %s." % "; ".join("«%s»" % t for t in hecha.no_entendido),
             "no_entendido",
-            ["que pida dos números y muestre la suma", "que pida el nombre y salude", "que cuente del 1 al 10"],
+            ["crea un programa que pida dos números y muestre la suma", "crea un programa que cuente del 1 al 10"],
             hecha.no_entendido,
         )
     if pedido.es_juego:
-        return Pregunta("¿Qué juego quieres?", "juego", _ejemplos_de_juegos())
+        return Pregunta("No me has dicho qué juego quieres.", "juego", _ejemplos_de_juegos())
     return Pregunta(
-        "¿Qué tiene que hacer el programa?",
+        "No me has dicho qué tiene que hacer el programa.",
         "descripcion",
-        ["que pida el nombre y salude", "una calculadora", "un temporizador de 5 minutos"],
+        ["crea un programa que pida el nombre y salude", "créame una calculadora", "hazme un temporizador de 5 minutos"],
     )
 
 

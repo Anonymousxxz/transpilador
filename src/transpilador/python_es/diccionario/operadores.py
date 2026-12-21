@@ -1065,6 +1065,7 @@ ENTRADAS: List[Entrada] = [
             ("para cada n de 5 a 1", "for n in range(5, 0, -1):\n    pass"),
             ("para cada n entre 1 y 3", "for n in range(1, 4):\n    pass"),
             ("para cada i en rango 1 a 3", "for i in range(1, 4):\n    pass"),
+            ("numero vale 5\npara cada n de 1 a numero", "numero = 5\nfor n in range(1, numero + 1):\n    pass"),
         ],
     ),
     Entrada(

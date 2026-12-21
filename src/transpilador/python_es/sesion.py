@@ -74,6 +74,10 @@ class SesionPython:
         """Traduce sin ejecutar (lanza :class:`ErrorEspanol` si no se entiende)."""
         return self.traductor.traducir(texto)
 
+    def olvidar_lo_nombrado(self) -> None:
+        """Olvida la última carpeta y el último archivo nombrados: el «ahí», «en ella»... de la orden siguiente."""
+        self.traductor.rutas = {}
+
     def necesita_mas(self, texto: str) -> bool:
         """True si ``texto`` abre un bloque y faltan las líneas de dentro."""
         try:

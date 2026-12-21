@@ -227,12 +227,12 @@ def _senal_sin_ruta(tokens: Sequence[Any], sim: Simbolos) -> str:
             continue  # solo al final: «ahí» suelto, no «ese número» ni «el total»
         if clase == "carpeta":
             return (
-                "No sé qué carpeta es «%s»: todavía no has nombrado ninguna, o ya has salido de ella."
-                " Di su nombre, por ejemplo: «crea 1.txt en prueba»." % token.original
+                "No sé qué carpeta es «%s»: no se ha nombrado ninguna antes en la misma orden (cada línea"
+                " empieza de cero). Di su nombre, por ejemplo: «crea 1.txt en prueba»." % token.original
             )
         return (
-            "No sé qué archivo es «%s»: todavía no has nombrado ninguno."
-            " Di su nombre, por ejemplo: «escribe hola en notas.txt»." % token.original
+            "No sé qué archivo es «%s»: no se ha nombrado ninguno antes en la misma orden (cada línea"
+            " empieza de cero). Di su nombre, por ejemplo: «escribe hola en notas.txt»." % token.original
         )
     return ""
 

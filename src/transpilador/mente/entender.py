@@ -8,8 +8,7 @@ manera libre de decirlo a la manera telegráfica que entiende el traductor
 con el traductor y solo vale si se entiende entera, sin palabras desconocidas;
 si ninguna vale, no se hace nada.
 
-Lo que la persona enseña («cuando diga *buenos días*, haz *muestra la hora*»)
-se guarda en su memoria, en su ordenador (ver :class:`~transpilador.conversacion.Memoria`).
+Cada frase se entiende sola: no se aprende nada ni se guarda nada de lo dicho.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from ..python_es import ErrorEspanol
 from ..python_es.programa import Traduccion
 from .describir import _sin_definir
 
-__all__ = ["ensenanza", "interpretar", "reescrituras", "se_puede_hacer"]
+__all__ = ["interpretar", "reescrituras"]
 
 #: Verbos de ver o saber: «quiero ver X», «me gustaría saber X» es «muestra X».
 _VER = (
@@ -166,21 +165,6 @@ def _limpia(traduccion: Traduccion, conocidos: Iterable[str]) -> bool:
     return not (_sin_definir(arbol) - set(conocidos))
 
 
-def se_puede_hacer(traduccion: Traduccion, conocidos: Iterable[str] = ()) -> bool:
-    """True si la orden traducida se puede guardar para hacerla más tarde (lo que se enseña con «cuando diga…»).
-
-    Valen las palabras que no conoce, porque se dicen tal cual («muestra hola»),
-    pero no los nombres de cosas que no existen («xyzzy» a secas).
-    """
-    if not traduccion.codigo.strip() or traduccion.pendiente or traduccion.abiertos:
-        return False
-    try:
-        arbol = ast.parse(traduccion.codigo)
-    except SyntaxError:
-        return False
-    return not (_sin_definir(arbol) - set(conocidos))
-
-
 def interpretar(
     texto: str, traducir: Callable[[str], Traduccion], conocidos: Iterable[str] = ()
 ) -> Optional[Tuple[str, Traduccion]]:
@@ -206,33 +190,3 @@ def interpretar(
         if mejor is None or traduccion.dudas < mejor[1].dudas:
             mejor = (candidata, traduccion)
     return mejor
-
-
-# ----------------------------------------------------------------------
-# Aprender de la persona: «cuando diga X, haz Y»
-# ----------------------------------------------------------------------
-_COMILLAS = "\"'«»“”"
-_RE_CUANDO_DIGA = re.compile(
-    r"^(?:cuando|si|siempre que|cada vez que)\s+(?:te\s+)?(?:diga|digo|escriba|escribo|ponga|pongo)\s+"
-    r"(?P<dicho>.+?)\s*,?\s+(?:haz|hazme|ejecuta|quiero decir|me refiero a|quiero que hagas|significa|es)\s+(?P<orden>.+)$",
-    re.IGNORECASE,
-)
-_RE_SIGNIFICA = re.compile(
-    r"^(?P<dicho>[\"«“'][^\"»”']+[\"»”'])\s+(?:significa|quiere decir|es lo mismo que|equivale a)\s+(?P<orden>.+)$",
-    re.IGNORECASE,
-)
-
-
-def ensenanza(texto: str) -> Optional[Tuple[str, str]]:
-    """«cuando diga buenos días, haz muestra la hora» → («buenos días», «muestra la hora»). None si no es eso."""
-    limpio = " ".join(texto.strip().split()).rstrip(".")
-    for regex in (_RE_CUANDO_DIGA, _RE_SIGNIFICA):
-        m = regex.match(limpio)
-        if m:
-            dicho = m.group("dicho").strip().strip(_COMILLAS + ",").strip()
-            orden = m.group("orden").strip()
-            if orden[:1] in _COMILLAS and orden[-1:] in _COMILLAS:
-                orden = orden[1:-1].strip()
-            if dicho and orden:
-                return dicho, orden
-    return None

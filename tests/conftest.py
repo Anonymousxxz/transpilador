@@ -9,11 +9,6 @@ SRC = os.path.join(RAIZ, "src")
 if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
-# Las pruebas no tocan lo que la persona le haya enseñado al transpilador de
-# verdad: aquí la memoria de la conversación no se guarda en ningún archivo
-# (las pruebas que la guardan dicen ellas dónde).
-os.environ["TRANSPILADOR_MEMORIA"] = ""
-
 import socket  # noqa: E402
 
 import pytest  # noqa: E402
@@ -24,7 +19,7 @@ def _sin_red(monkeypatch):
     """Ninguna prueba sale del ordenador: si algo intenta conectarse, la prueba falla.
 
     El transpilador es solo código: nada de lo que se prueba aquí (traducir,
-    ejecutar, conversar, recordar) puede depender de internet ni de un
+    ejecutar, conversar, crear programas) puede depender de internet ni de un
     servicio de nadie.
     """
     intentos = []

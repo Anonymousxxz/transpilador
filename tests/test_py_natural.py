@@ -531,6 +531,32 @@ def test_de_1_a_3_sigue_siendo_un_rango() -> None:
     assert sale(SALUDOS + "muestra de 1 a 3") == ["[1, 2, 3]"]
 
 
+@pytest.mark.parametrize(
+    "programa",
+    [
+        "numero vale 5\npara cada n de 1 a numero:\n    muestra n",
+        "número vale 5\npara cada n de 1 a número:\n    muestra n",
+        "numero vale 5\npara cada n de 1 al numero:\n    muestra n",
+        "numero vale 5\npara cada n de 1 hasta numero:\n    muestra n",
+        "pide numero como número\npara cada n de 1 a numero:\n    muestra n",
+        "total vale 5\npara cada n de 1 a total:\n    muestra n",
+    ],
+)
+def test_de_1_a_una_variable_cuenta_hasta_ella(programa: str) -> None:
+    """Con una variable «numero», «de 1 a numero» cuenta hasta ella (no es «convierte 1 a número»)."""
+    assert [x for x in sale(programa, ["5"]) if x != "Numero: "] == ["1", "2", "3", "4", "5"]
+
+
+def test_de_una_variable_a_otra() -> None:
+    assert sale("inicio vale 2\nnumero vale 4\npara cada n de inicio a numero:\n    muestra n") == ["2", "3", "4"]
+
+
+def test_a_numero_sigue_convirtiendo_textos() -> None:
+    assert sale('muestra "7" a número por 2') == ["14"]
+    assert sale('numero vale 5\ntexto vale "7"\nmuestra texto a numero por 2') == ["14"]
+    assert sale("muestra 7 a número") == ["7"]
+
+
 # ---------------------------------------------------------------------------
 # Todo junto: un programa contado como una historia
 # ---------------------------------------------------------------------------

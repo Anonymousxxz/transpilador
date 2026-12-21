@@ -143,17 +143,19 @@ def test_ahi_sin_carpeta_de_antes_dice_lo_que_falta(frase: str) -> None:
 def test_ahi_sin_carpeta_en_la_consola(carpeta: Path) -> None:
     consola, salida = consola_de_prueba()
     assert consola.procesar("crea 1.txt ahí") == 1
-    assert salida.getvalue().startswith("No sé qué carpeta es «ahí»: todavía no has nombrado ninguna")
+    assert salida.getvalue().startswith(
+        "No sé qué carpeta es «ahí»: no se ha nombrado ninguna antes en la misma orden (cada línea empieza de cero)."
+    )
     assert list(carpeta.iterdir()) == []
 
 
-def test_lo_de_antes_sigue_en_la_orden_siguiente(carpeta: Path) -> None:
-    consola, _ = consola_de_prueba()
+def test_en_la_consola_lo_de_antes_no_pasa_a_la_orden_siguiente(carpeta: Path) -> None:
+    consola, salida = consola_de_prueba()
     assert consola.procesar("crea la carpeta prueba") == 0
-    assert consola.procesar("entra en ella") == 0
-    assert consola.procesar("crea notas.txt") == 0
-    assert consola.procesar("escribe hola en él") == 0
-    assert (carpeta / "prueba" / "notas.txt").read_text(encoding="utf-8").strip() == "hola"
+    assert consola.procesar("entra en ella") == 1  # cada línea empieza de cero: ¿qué carpeta?
+    assert "cada línea empieza de cero" in salida.getvalue()
+    assert consola.procesar("crea la carpeta otra, entra en ella, crea notas.txt, escribe hola en él") == 0
+    assert (carpeta / "otra" / "notas.txt").read_text(encoding="utf-8").strip() == "hola"
 
 
 def test_lo_de_antes_sigue_en_la_linea_siguiente(carpeta: Path) -> None:
@@ -291,6 +293,6 @@ def test_la_consola_corrige_el_paso_que_falla(carpeta: Path) -> None:
     assert salida.getvalue() == (
         "No entiendo «mustra» (en el paso 2).\n¿Querías decir «crea carpeta prueba, muestra hola»?\n"
     )
-    assert list(carpeta.iterdir()) == []  # hasta que se conteste, no se hace nada
-    assert consola.procesar("n") == 0
+    assert list(carpeta.iterdir()) == []
+    assert consola.procesar("sí") == 0  # no es la respuesta a nada: cada línea empieza de cero
     assert list(carpeta.iterdir()) == []

@@ -19,7 +19,6 @@ import warnings
 
 import pytest
 
-from transpilador.conversacion import Memoria
 from transpilador.mente.catalogo import PLANTILLAS, buscar_plantilla, cifras, juegos_que_se_saben, llano, plantilla
 from transpilador.mente.crear import (
     Pedido,
@@ -33,7 +32,7 @@ from transpilador.mente.crear import (
     ruta_libre,
 )
 from transpilador.mente.describir import describir, verbo_de
-from transpilador.mente.entender import ensenanza, interpretar, reescrituras, se_puede_hacer
+from transpilador.mente.entender import interpretar, reescrituras
 from transpilador.mente.exportar import NoSePuedeExportar, programa_python
 from transpilador.python_es import Traductor
 
@@ -566,83 +565,28 @@ def test_lo_que_no_existe_no_se_da_por_entendido():
 
 
 # ----------------------------------------------------------------------
-# Aprender: «cuando diga X, haz Y» y «apréndelo»
+# No aprende nada: cada frase empieza de cero
 # ----------------------------------------------------------------------
-@pytest.mark.parametrize("frase, esperado", [
-    ("cuando diga buenos días, haz muestra la hora", ("buenos días", "muestra la hora")),
-    ("Cuando te diga limpia, borra la carpeta tmp", None),  # sin «haz»: no es enseñar
-    ("si digo «hola equipo» quiero decir muestra la fecha", ("hola equipo", "muestra la fecha")),
-    ('"a trabajar" significa "crea la carpeta trabajo"', ("a trabajar", "crea la carpeta trabajo")),
-    ("muestra la hora", None),
-])
-def test_ensenanza(frase, esperado):
-    assert ensenanza(frase) == esperado
+DE_CERO = "Cada frase empieza de cero: no me acuerdo de lo anterior"
 
 
-def test_se_puede_aprender_una_orden_con_palabras_sueltas_pero_no_un_nombre_que_no_existe():
-    assert se_puede_hacer(traducir("muestra hola"))
-    assert not se_puede_hacer(traducir("xyzzy"))
-    assert se_puede_hacer(traducir("muestra x"), conocidos=["x"])
-
-
-def test_la_memoria_guarda_lo_aprendido(tmp_path):
-    ruta = str(tmp_path / "memoria.json")
-    memoria = Memoria(ruta)
-    memoria.guardar()
-    assert "aprendido" not in json.loads(open(ruta, encoding="utf-8").read())  # solo si hay algo
-    assert memoria.aprender("¿Buenos días?", "muestra la hora") == "Buenos días"
-    memoria.aprender("buenos dias", "muestra hola")  # lo mismo dicho de otra manera: se cambia
-    memoria.guardar()
-    assert json.loads(open(ruta, encoding="utf-8").read())["aprendido"] == {"buenos dias": "muestra hola"}
-    otra = Memoria(ruta)
-    assert otra.aprendida("¡BUENOS DÍAS!") == "muestra hola"
-    assert otra.olvidar_frase("buenos días") == ("buenos dias", "muestra hola")
-    assert otra.aprendida("buenos días") is None
-
-
-def test_ensenar_en_la_consola():
+def test_no_aprende_frases_nuevas():
     consola, salida = consola_de_prueba()
-    assert consola.procesar("cuando diga buenos días, haz muestra hola") == 0
-    assert "Aprendido: cuando digas «buenos días», haré «muestra hola»." in salida.getvalue()
+    assert consola.procesar("cuando diga buenos días, haz muestra hola") == 1
+    assert "No aprendo frases nuevas" in salida.getvalue()
     salida.truncate(0), salida.seek(0)
     assert consola.procesar("¡Buenos días!") == 0
-    assert salida.getvalue() == "hola\n"
+    assert salida.getvalue().startswith("¡Buenos días!")  # el saludo de siempre, no «hola»
 
 
-def test_no_se_aprende_lo_que_no_se_entiende():
-    consola, salida = consola_de_prueba()
-    assert consola.procesar("cuando diga hola equipo, haz blablá cosa rara") == 1
-    assert "no lo puedo aprender" in salida.getvalue()
-    assert not consola.charla.memoria.aprendido
-
-
-def test_aprendelo_despues_de_decirlo_de_otra_manera():
+def test_aprendelo_no_aprende_lo_de_antes():
     consola, salida = consola_de_prueba()
     assert consola.procesar("xyzzy plugh") == 1
     assert consola.procesar("muestra 42") == 0
-    assert consola.procesar("apréndelo") == 0
-    assert "Aprendido: cuando digas «xyzzy plugh», haré «muestra 42»." in salida.getvalue()
     salida.truncate(0), salida.seek(0)
-    assert consola.procesar("xyzzy plugh") == 0
-    assert salida.getvalue() == "42\n"
-
-
-def test_aprendelo_sin_nada_que_aprender():
-    consola, salida = consola_de_prueba()
     assert consola.procesar("apréndelo") == 1
-    assert "No sé qué tengo que aprender" in salida.getvalue()
-
-
-def test_lo_aprendido_se_recuerda_y_se_olvida():
-    consola, salida = consola_de_prueba()
-    consola.procesar("cuando diga a trabajar, haz muestra 7")
-    salida.truncate(0), salida.seek(0)
-    consola.procesar("¿qué recuerdas?")
-    assert "«a trabajar» quiere decir «muestra 7»" in salida.getvalue()
-    salida.truncate(0), salida.seek(0)
-    assert consola.procesar("olvida lo de a trabajar") == 0
-    assert "Olvidado: «a trabajar» ya no quiere decir «muestra 7»." in salida.getvalue()
-    assert consola.charla.memoria.aprendida("a trabajar") is None
+    assert salida.getvalue().startswith(DE_CERO)
+    assert consola.procesar("xyzzy plugh") == 1
 
 
 # ----------------------------------------------------------------------
@@ -663,11 +607,14 @@ def test_dicho_de_otra_manera_se_hace_y_no_se_guarda_como_variable():
     assert salida.getvalue().strip() in {"1", "2", "3", "4", "5", "6"}
 
 
-def test_lo_que_habla_de_lo_de_antes_sigue_usando_el_tema():
+def test_cada_frase_dicha_entera_se_entiende_sola():
     consola, salida = consola_de_prueba()
-    for orden in ("la lista vale 3, 1, 2", "ordénala", "muestra la lista", "el número vale 7", "¿es primo?"):
+    for orden in ("la lista vale 3, 1, 2", "ordena la lista", "muestra la lista", "el número vale 7", "¿es primo el número?"):
         assert consola.procesar(orden) == 0
     assert salida.getvalue() == "[1, 2, 3]\nSí.\n"
+    salida.truncate(0), salida.seek(0)
+    assert consola.procesar("ordénala") == 1  # ¿el qué? Lo de antes no cuenta
+    assert salida.getvalue().startswith(DE_CERO)
 
 
 def test_crear_un_programa_desde_la_consola(tmp_path, monkeypatch):
@@ -681,26 +628,36 @@ def test_crear_un_programa_desde_la_consola(tmp_path, monkeypatch):
     assert (tmp_path / "saludo.py").exists()
     assert correr(tmp_path / "saludo.py", entrada="Eva\n").stdout.endswith("¡Hola, Eva!\n")
     salida.truncate(0), salida.seek(0)
-    assert consola.procesar("pruébalo") == 0  # se pone en marcha aquí mismo, con lo que se escribe
+    assert consola.procesar("pruébalo") == 1  # ¿el qué? Hay que decirlo entero
+    assert salida.getvalue().startswith(DE_CERO)
+    salida.truncate(0), salida.seek(0)
+    assert consola.procesar("ejecuta saludo.py") == 0  # se pone en marcha aquí mismo, con lo que se escribe
     assert salida.getvalue() == "¡Hola, Ana!\n"
 
 
-def test_crear_un_juego_preguntando_cual(tmp_path, monkeypatch):
+def test_un_juego_sin_decir_cual_dice_los_que_sabe_y_no_espera_respuesta(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     consola, salida = consola_de_prueba()
-    assert consola.procesar("hazme un juego") == 0
-    assert "¿Qué juego quieres?" in salida.getvalue()
-    assert consola.procesar("el ahorcado") == 0
+    assert consola.procesar("hazme un juego") == 1
+    assert "No me has dicho qué juego quieres. Sé hacer estos:" in salida.getvalue()
+    assert "el ahorcado" in salida.getvalue() and "Pídemelo entero" in salida.getvalue()
+    assert consola.procesar("el ahorcado") == 1  # no es la respuesta a nada
+    assert os.listdir(tmp_path) == []
+    salida.truncate(0), salida.seek(0)
+    assert consola.procesar("hazme el juego del ahorcado") == 0
     assert "He creado ahorcado.py, el juego del ahorcado." in salida.getvalue()
     assert (tmp_path / "ahorcado.py").exists()
 
 
-def test_crear_un_programa_preguntando_que_hace(tmp_path, monkeypatch):
+def test_un_programa_sin_decir_que_hace_dice_como_pedirlo_y_no_espera_respuesta(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     consola, salida = consola_de_prueba()
-    assert consola.procesar("crea un programa") == 0
-    assert "¿Qué tiene que hacer el programa?" in salida.getvalue()
-    assert consola.procesar("que cuente del 1 al 3") == 0
+    assert consola.procesar("crea un programa") == 1
+    assert "No me has dicho qué tiene que hacer el programa. Pídemelo entero, por ejemplo:" in salida.getvalue()
+    assert consola.procesar("que cuente del 1 al 3") == 1  # no es la respuesta a nada
+    assert os.listdir(tmp_path) == []
+    salida.truncate(0), salida.seek(0)
+    assert consola.procesar("crea un programa que cuente del 1 al 3") == 0
     assert "He creado contar.py" in salida.getvalue()
     assert correr(tmp_path / "contar.py").stdout.split() == ["1", "2", "3"]
 
@@ -740,15 +697,15 @@ def test_crear_un_programa_escribiendo_sus_lineas(tmp_path, monkeypatch):
     assert correr(tmp_path / "doble.py", entrada="21\n").stdout.strip().endswith("42")
 
 
-def test_guardar_lo_que_llevamos_como_programa_de_python(tmp_path, monkeypatch):
+def test_no_se_guarda_lo_que_llevamos_porque_no_se_lleva_nada(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     consola, salida = consola_de_prueba()
     consola.procesar("x vale 5")
     consola.procesar("muestra x por 2")
-    assert consola.procesar("guarda esto como programa diez.py") == 0
-    assert "He creado diez.py: lo que llevamos (2 órdenes), en Python." in salida.getvalue()
-    _sin_codigo(salida.getvalue())
-    assert correr(tmp_path / "diez.py").stdout == "10\n"
+    salida.truncate(0), salida.seek(0)
+    assert consola.procesar("guarda esto como programa diez.py") == 1
+    assert salida.getvalue().startswith(DE_CERO)
+    assert os.listdir(tmp_path) == []
 
 
 def test_crear_archivos_sigue_siendo_crear_archivos(tmp_path, monkeypatch):
