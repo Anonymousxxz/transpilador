@@ -87,7 +87,8 @@ def test_dice_la_verdad_sobre_lo_que_es():
     quien, ia, humano, internet = charla("¿quién eres?", "¿eres una inteligencia artificial?", "¿eres una persona?", "¿usas internet?")
     assert "un programa" in quien and "No soy una persona" in quien
     assert "sin internet" in quien and "reglas" in quien
-    assert "No soy una inteligencia artificial de verdad" in ia
+    assert "inteligencia artificial propia" in ia and "No soy un modelo de lenguaje" in ia
+    assert "créame un programa" in ia and "cuando diga" in ia
     assert humano.startswith("No, soy un programa")
     assert "No dependo de internet ni de ningún servicio" in internet
 
@@ -1005,7 +1006,7 @@ def test_lo_que_la_ayuda_dice_que_se_puede_decir_funciona(tmp_path, monkeypatch)
 def test_la_ayuda_dice_la_verdad_sobre_lo_que_es():
     consola, salida = hablar()
     ayuda = decir(consola, salida, "ayuda")
-    assert "No soy una persona ni una" in ayuda and "inteligencia artificial: soy un programa, y funciono sin internet." in ayuda
+    assert "Soy una inteligencia artificial" in ayuda and "no uso modelos de nadie y funciono sin internet." in ayuda
 
 
 def test_la_bienvenida_invita_a_preguntar():

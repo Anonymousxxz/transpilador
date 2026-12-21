@@ -107,6 +107,7 @@ AREAS = (
     "archivos",
     "sistema",
     "ordenador",
+    "red",
     "modulos",
     "clases",
     "avanzado",

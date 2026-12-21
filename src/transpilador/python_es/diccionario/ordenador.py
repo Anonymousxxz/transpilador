@@ -160,7 +160,7 @@ ENTRADAS: List[Entrada] = [
         ejemplos=[("dónde estoy", "print(os.getcwd())"), ("dime dónde estoy", "print(os.getcwd())")],
     ),
     Entrada(
-        python="print(*sorted(os.listdir()), sep='\\n')",
+        python="print(_es.nombres(os.listdir()))",
         formas=[
             _VER + " [los|las] (archivos|ficheros|cosas) (de|que hay en|dentro de) [la] [<archivos_carpeta>] {r:texto}",
             _VER + " (que|lo que) hay (en|dentro de) [la] [<archivos_carpeta>] {r:texto}",
@@ -174,10 +174,10 @@ ENTRADAS: List[Entrada] = [
         importa=("os",),
         descripcion="Enseña lo que hay en la carpeta en la que se está (o en la que se diga), un nombre en cada línea",
         ejemplos=[
-            ("ver archivos", "print(*sorted(os.listdir()), sep='\\n')"),
-            ("mira qué hay", "print(*sorted(os.listdir()), sep='\\n')"),
-            ("qué hay aquí", "print(*sorted(os.listdir()), sep='\\n')"),
-            ("ver los archivos de la carpeta fotos", "print(*sorted(os.listdir('fotos')), sep='\\n')"),
+            ("ver archivos", "print(_es.nombres(os.listdir()))"),
+            ("mira qué hay", "print(_es.nombres(os.listdir()))"),
+            ("qué hay aquí", "print(_es.nombres(os.listdir()))"),
+            ("ver los archivos de la carpeta fotos", "print(_es.nombres(os.listdir('fotos')))"),
         ],
     ),
     Entrada(

@@ -92,6 +92,37 @@ class Nombres(list):
     """Nombres de archivos o carpetas: una lista que se enseña con un nombre en cada línea."""
 
 
+class Tabla(list):
+    """Una lista que se enseña como una tabla (los puertos abiertos, los aparatos de la red...).
+
+    Como lista tiene lo más útil de cada fila (el número del puerto, la
+    dirección del aparato...), para recorrerla o contarla; al enseñarla salen
+    todas las columnas.
+    """
+
+    def __init__(self, elementos: Iterable[Any] = (), filas: Iterable[Iterable[Any]] = (), cabecera: Iterable[str] = (),
+                 vacia: str = "(ninguno)", nota: str = "") -> None:
+        super().__init__(elementos)
+        self.filas = [tuple("" if c is None else str(c) for c in fila) for fila in filas]
+        self.cabecera = tuple(cabecera)
+        self.vacia = vacia
+        self.nota = nota
+
+    def __str__(self) -> str:
+        if not self.filas:
+            return self.vacia
+        columnas = max(len(fila) for fila in self.filas)
+        # Una columna en la que no hay nada en ninguna fila no se enseña.
+        llenas = [i for i in range(columnas) if any(i < len(fila) and fila[i] for fila in self.filas)]
+        todas = [tuple(fila[i] if i < len(fila) else "" for i in llenas)
+                 for fila in ([self.cabecera] if self.cabecera else []) + self.filas]
+        anchos = [max(len(fila[i]) for fila in todas) for i in range(len(llenas))]
+        lineas = ["  ".join(c.ljust(a) for c, a in zip(fila, anchos)).rstrip() for fila in todas]
+        if self.nota:
+            lineas.append(self.nota)
+        return "\n".join(lineas)
+
+
 class _Pantalla:
     """Hace de salida estándar para un programa de Python: escribe por donde la sesión."""
 
@@ -153,6 +184,8 @@ class Ayudas:
             return repr(valor) if dentro else valor
         if isinstance(valor, range):
             valor = list(valor)
+        if isinstance(valor, Tabla) and not dentro:
+            return str(valor)  # «muestra los puertos abiertos»: con todas sus columnas
         if isinstance(valor, Nombres) and not dentro:
             # «muestra los archivos»: como en una terminal, uno debajo de otro.
             return "\n".join(str(x) for x in valor) if valor else "(ninguno)"
@@ -899,11 +932,18 @@ class Ayudas:
                 import contextlib
                 import runpy
 
-                with contextlib.redirect_stdout(_Pantalla(self)):  # type: ignore[type-var]
-                    try:
-                        runpy.run_path(ruta, run_name="__main__")
-                    except SystemExit:
-                        pass
+                # Lo que pregunte el programa se contesta por donde se habla con la sesión.
+                anterior = builtins.input
+                if self._leer is not None:
+                    builtins.input = lambda mensaje="": self._input(mensaje)
+                try:
+                    with contextlib.redirect_stdout(_Pantalla(self)):  # type: ignore[type-var]
+                        try:
+                            runpy.run_path(ruta, run_name="__main__")
+                        except SystemExit:
+                            pass
+                finally:
+                    builtins.input = anterior
                 return
             from . import modulos_es
             from .sesion import SesionPython
@@ -1074,6 +1114,96 @@ class Ayudas:
             raise ErrorEs("Esa carpeta no la borro: es donde está todo lo tuyo.")
         shutil.rmtree(ruta)
 
+    # ------------------------------------------------------------------
+    # La red y el sistema: puertos, direcciones, aparatos y programas
+    # ------------------------------------------------------------------
+    def puertos_abiertos(self, equipo: Any = None, desde: Any = None, hasta: Any = None) -> Tabla:
+        """«muestra los puertos abiertos»: los puertos en los que escucha algún programa de este ordenador.
+
+        Con ``equipo`` («los puertos abiertos de 192.168.1.1») se prueban los
+        puertos más usados de ese aparato, o los que van de ``desde`` a ``hasta``.
+        """
+        cabecera = ("Puerto", "Tipo", "Quién puede entrar", "Programa", "Para qué suele ser")
+        local = equipo is None or _es_este_ordenador(self.texto(equipo).strip())
+        if local and desde is None and hasta is None:
+            encontrados = _puertos_que_escuchan()
+            if encontrados is not None:
+                filas = [
+                    (puerto, tipo, _quien_puede_entrar(direccion), programa or "?", _PUERTOS_CONOCIDOS.get(puerto, ""))
+                    for puerto, tipo, direccion, programa in encontrados
+                ]
+                nota = ""
+                if any(not programa for _, _, _, programa in encontrados):
+                    nota = "(«?»: es un programa de otro usuario; con permisos de administrador se ve cuál es.)"
+                return Tabla([fila[0] for fila in filas], filas, cabecera, "No hay ningún puerto abierto.", nota)
+        nombre = "127.0.0.1" if equipo is None else self.texto(equipo).strip()
+        puertos = _rango_de_puertos(desde, hasta)
+        abiertos = _probar_puertos(nombre, puertos)
+        filas = [(puerto, "tcp", _PUERTOS_CONOCIDOS.get(puerto, "")) for puerto in abiertos]
+        donde = "este ordenador" if equipo is None else "«%s»" % nombre
+        return Tabla(abiertos, filas, ("Puerto", "Tipo", "Para qué suele ser"),
+                     "No he encontrado puertos abiertos en %s (he probado %d)." % (donde, len(puertos)))
+
+    def puerto_abierto(self, puerto: Any, equipo: Any = None) -> bool:
+        """«¿está abierto el puerto 8080?»: si algo contesta en ese puerto (de aquí o de otro aparato)."""
+        nombre = "127.0.0.1" if equipo is None else self.texto(equipo).strip()
+        return bool(_probar_puertos(nombre, [self._entero(puerto)]))
+
+    def mi_ip(self) -> str:
+        """«mi ip»: la dirección de este ordenador dentro de su red (la que ven los demás aparatos)."""
+        import socket
+
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as conexion:
+                # No se envía nada: solo se pregunta por dónde saldría un mensaje.
+                conexion.connect(("10.254.254.254", 1))
+                return conexion.getsockname()[0]
+        except OSError:
+            pass
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return "127.0.0.1"
+
+    def nombre_del_ordenador(self) -> str:
+        """«el nombre del ordenador»: como se llama este ordenador en la red."""
+        import socket
+
+        return socket.gethostname()
+
+    def dispositivos_de_la_red(self, buscar: bool = True) -> Tabla:
+        """«muestra los dispositivos de mi red»: los aparatos conectados a la misma red que este ordenador.
+
+        Si la red es de casa o de una oficina (direcciones privadas), antes se
+        saluda a cada dirección de la red para que contesten los que están
+        encendidos. A redes de fuera no se le pregunta a nadie.
+        """
+        propia = self.mi_ip()
+        if buscar and _es_privada(propia):
+            _saludar_a_la_red(propia)
+        vecinos = [(ip, mac) for ip, mac in _tabla_de_vecinos() if ip != propia]
+        nombres = _nombres_de(ip for ip, _ in vecinos)
+        filas = [(propia, self.nombre_del_ordenador(), "(este ordenador)")]
+        filas += [(ip, nombres.get(ip, ""), mac) for ip, mac in sorted(vecinos, key=lambda par: _clave_de_ip(par[0]))]
+        return Tabla([fila[0] for fila in filas], filas, ("Dirección", "Nombre", "Aparato (MAC)"))
+
+    def programas_abiertos(self) -> Tabla:
+        """«muestra los programas abiertos»: lo que está funcionando en el ordenador, primero lo que más memoria gasta."""
+        todos = _procesos()
+        # Los que no gastan memoria propia son piezas del sistema (hilos del núcleo): no son programas abiertos.
+        procesos = sorted((p for p in todos if p[2]), key=lambda p: (-p[2], p[1].lower())) or sorted(todos, key=lambda p: p[1].lower())
+        filas = [(pid, nombre, _tamano(memoria) if memoria else "") for pid, nombre, memoria in procesos]
+        return Tabla([nombre for _, nombre, _ in procesos], filas, ("Número", "Programa", "Memoria"))
+
+    def memoria(self) -> str:
+        """«cuánta memoria queda»: la memoria libre y la total del ordenador."""
+        libre, total = _memoria_del_sistema()
+        if not total:
+            raise ErrorEs("No sé ver la memoria de este ordenador.")
+        if libre is None:
+            return "%s en total" % _tamano(total)
+        return "%s libres de %s" % (_tamano(libre), _tamano(total))
+
     def tortuga_relleno(self, tortuga: Any, color: Any = None) -> Any:
         """Para ``with``: lo que se dibuja dentro sale relleno (del color que se diga)."""
         import contextlib
@@ -1089,6 +1219,408 @@ class Ayudas:
                 tortuga.end_fill()
 
         return relleno()
+
+
+# ----------------------------------------------------------------------
+# La red y el sistema (lo que usan los puertos, los aparatos y los programas)
+# ----------------------------------------------------------------------
+#: Para qué se suele usar cada puerto (sale junto al número).
+_PUERTOS_CONOCIDOS = {
+    20: "transferir archivos (FTP)", 21: "transferir archivos (FTP)", 22: "entrar a distancia (SSH)",
+    23: "entrar a distancia sin cifrar (Telnet)", 25: "enviar correo (SMTP)", 53: "nombres de internet (DNS)",
+    67: "repartir direcciones (DHCP)", 68: "pedir dirección (DHCP)", 69: "transferir archivos (TFTP)",
+    80: "páginas web", 110: "recoger correo (POP3)", 111: "carpetas compartidas (RPC)", 123: "la hora (NTP)",
+    135: "servicios de Windows (RPC)", 137: "red de Windows (NetBIOS)", 138: "red de Windows (NetBIOS)",
+    139: "compartir archivos (Windows)", 143: "correo (IMAP)", 161: "vigilar aparatos (SNMP)",
+    389: "directorio de usuarios (LDAP)", 443: "páginas web seguras", 445: "compartir archivos (SMB)",
+    465: "enviar correo seguro", 514: "registros del sistema (syslog)", 548: "compartir archivos (Mac)",
+    554: "cámaras y vídeo (RTSP)", 587: "enviar correo", 631: "impresoras (CUPS)", 853: "DNS seguro",
+    993: "correo seguro (IMAP)", 995: "correo seguro (POP3)", 1080: "proxy (SOCKS)",
+    1194: "red privada (OpenVPN)", 1433: "base de datos SQL Server", 1521: "base de datos Oracle",
+    1883: "mensajes de aparatos (MQTT)", 1900: "descubrir aparatos (UPnP)", 2049: "carpetas compartidas (NFS)",
+    2375: "Docker", 2376: "Docker seguro", 3000: "web de pruebas", 3306: "base de datos MySQL",
+    3389: "escritorio remoto (Windows)", 4200: "web de pruebas", 5000: "web de pruebas",
+    5173: "web de pruebas", 5353: "descubrir aparatos (mDNS)", 5355: "nombres en la red (LLMNR)",
+    5432: "base de datos PostgreSQL", 5672: "colas de mensajes (RabbitMQ)", 5900: "escritorio remoto (VNC)",
+    6379: "base de datos Redis", 6443: "Kubernetes", 7000: "AirPlay", 8000: "web de pruebas",
+    8008: "web", 8080: "web de pruebas", 8081: "web de pruebas", 8443: "web segura de pruebas",
+    8888: "cuadernos (Jupyter)", 9000: "web de pruebas", 9090: "paneles de control", 9100: "impresoras",
+    9200: "buscador (Elasticsearch)", 11211: "caché (Memcached)", 27017: "base de datos MongoDB",
+    51820: "red privada (WireGuard)",
+}
+
+
+def _es_este_ordenador(nombre: str) -> bool:
+    import socket
+
+    if nombre.lower() in ("", "localhost", "127.0.0.1", "::1", "este ordenador", "mi ordenador", "aqui", "aquí"):
+        return True
+    try:
+        return nombre.lower() == socket.gethostname().lower()
+    except OSError:
+        return False
+
+
+def _es_privada(ip: str) -> bool:
+    """192.168.x.x, 10.x.x.x o 172.16-31.x.x: una red de casa o de una oficina."""
+    partes = ip.split(".")
+    if len(partes) != 4 or not all(p.isdigit() for p in partes):
+        return False
+    a, b = int(partes[0]), int(partes[1])
+    return a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+
+
+def _clave_de_ip(ip: str) -> Any:
+    partes = ip.split(".")
+    if len(partes) == 4 and all(p.isdigit() for p in partes):
+        return (0, tuple(int(p) for p in partes))
+    return (1, ip)
+
+
+def _tamano(octetos: float) -> str:
+    """1536 → «1,5 KB»."""
+    for unidad, valor in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+        if octetos >= valor:
+            return "%s %s" % (_decimal(round(octetos / valor, 1)), unidad)
+    return "%d bytes" % octetos
+
+
+def _quien_puede_entrar(direccion: str) -> str:
+    if direccion in ("0.0.0.0", "::", "*", ""):
+        return "toda la red"
+    if direccion.startswith("127.") or direccion == "::1":
+        return "solo este ordenador"
+    return direccion
+
+
+def _rango_de_puertos(desde: Any, hasta: Any) -> List[int]:
+    if desde is None and hasta is None:
+        return sorted(set(_PUERTOS_CONOCIDOS) | set(range(1, 1025)))
+    try:
+        inicio = int(desde if desde is not None else 1)
+        fin = int(hasta if hasta is not None else inicio)
+    except (TypeError, ValueError):
+        raise ErrorEs("Los puertos son números, del 1 al 65535.") from None
+    inicio, fin = min(inicio, fin), max(inicio, fin)
+    if inicio < 1 or fin > 65535:
+        raise ErrorEs("Los puertos van del 1 al 65535.")
+    if fin - inicio >= 5000:
+        raise ErrorEs("Son demasiados puertos de golpe: prueba como mucho 5000 cada vez.")
+    return list(range(inicio, fin + 1))
+
+
+def _probar_puertos(equipo: str, puertos: List[int], espera: float = 0.6) -> List[int]:
+    """Los puertos de ``equipo`` en los que algo contesta (se prueban varios a la vez)."""
+    import socket
+    from concurrent.futures import ThreadPoolExecutor
+
+    try:
+        socket.getaddrinfo(equipo, None)
+    except (OSError, UnicodeError):
+        raise ErrorEs("No encuentro el aparato «%s» en la red." % equipo) from None
+
+    def contesta(puerto: int) -> bool:
+        try:
+            with socket.create_connection((equipo, puerto), timeout=espera):
+                return True
+        except (OSError, ValueError, OverflowError):
+            return False
+
+    if not puertos:
+        return []
+    with ThreadPoolExecutor(max_workers=min(100, len(puertos))) as grupo:
+        resultados = list(grupo.map(contesta, puertos))
+    return [puerto for puerto, abierto in zip(puertos, resultados) if abierto]
+
+
+def _puertos_que_escuchan() -> Optional[List[Any]]:
+    """(puerto, tipo, dirección, programa) de cada puerto abierto aquí; None si no se sabe mirar."""
+    for mirar in (_escuchan_en_linux, _escuchan_con_lsof, _escuchan_con_netstat):
+        try:
+            encontrados = mirar()
+        except Exception:  # cada sistema lo cuenta a su manera: si falla, se prueba otra
+            encontrados = None
+        if encontrados is not None:
+            return _juntar_puertos(encontrados)
+    return None
+
+
+def _juntar_puertos(encontrados: List[Any]) -> List[Any]:
+    """Un puerto abierto a la vez en IPv4 e IPv6 sale una sola vez (y se dice lo más abierto)."""
+    juntos: Dict[Any, List[Any]] = {}
+    for puerto, tipo, direccion, programa in encontrados:
+        clave = (puerto, tipo)
+        if clave not in juntos:
+            juntos[clave] = [puerto, tipo, direccion, programa]
+            continue
+        fila = juntos[clave]
+        if _quien_puede_entrar(direccion) == "toda la red":
+            fila[2] = direccion
+        if not fila[3] and programa:
+            fila[3] = programa
+    return sorted((tuple(fila) for fila in juntos.values()), key=lambda fila: (fila[0], fila[1]))
+
+
+def _ip_de_linux(hexadecimal: str) -> str:
+    """Las direcciones de /proc/net vienen en hexadecimal y con los bytes al revés."""
+    import socket
+
+    datos = bytes.fromhex(hexadecimal)
+    if len(datos) == 4:
+        return socket.inet_ntop(socket.AF_INET, datos[::-1])
+    return socket.inet_ntop(socket.AF_INET6, b"".join(datos[i:i + 4][::-1] for i in range(0, 16, 4)))
+
+
+def _programa_de_linux(pid: str) -> str:
+    """El nombre del programa (con el archivo que ejecuta, si es python, node...)."""
+    try:
+        with open("/proc/%s/comm" % pid, encoding="utf-8", errors="replace") as archivo:
+            nombre = archivo.read().strip()
+    except OSError:
+        return ""
+    if re.match(r"(python|node|java|ruby|perl|php|deno|bun)", nombre):
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as archivo:
+                partes = archivo.read().decode("utf-8", "replace").split("\0")
+        except OSError:
+            partes = []
+        for parte in partes[1:]:
+            if parte and not parte.startswith("-"):
+                return "%s %s" % (nombre, parte.replace("\\", "/").rsplit("/", 1)[-1])
+    return nombre
+
+
+def _escuchan_en_linux() -> Optional[List[Any]]:
+    import os
+
+    if not os.path.exists("/proc/net/tcp"):
+        return None
+    vistos = []
+    for archivo, tipo, escuchando in (("tcp", "tcp", "0A"), ("tcp6", "tcp", "0A"), ("udp", "udp", "07"), ("udp6", "udp", "07")):
+        try:
+            with open("/proc/net/" + archivo, encoding="ascii", errors="replace") as datos:
+                lineas = datos.read().splitlines()[1:]
+        except OSError:
+            continue
+        for linea in lineas:
+            partes = linea.split()
+            if len(partes) < 10 or partes[3] != escuchando:
+                continue
+            if tipo == "udp" and partes[2].rpartition(":")[2] != "0000":
+                continue  # conectado con otro: no espera a nadie
+            direccion, _, puerto = partes[1].rpartition(":")
+            vistos.append((int(puerto, 16), tipo, _ip_de_linux(direccion), partes[9]))
+    programas: Dict[str, str] = {}
+    buscados = {inodo for _, _, _, inodo in vistos}
+    for pid in os.listdir("/proc"):
+        if not buscados:
+            break
+        if not pid.isdigit():
+            continue
+        try:
+            descriptores = os.listdir("/proc/%s/fd" % pid)
+        except OSError:
+            continue  # de otro usuario
+        for descriptor in descriptores:
+            try:
+                destino = os.readlink("/proc/%s/fd/%s" % (pid, descriptor))
+            except OSError:
+                continue
+            if destino.startswith("socket:[") and destino[8:-1] in buscados:
+                programas[destino[8:-1]] = _programa_de_linux(pid)
+                buscados.discard(destino[8:-1])
+    return [(puerto, tipo, direccion, programas.get(inodo, "")) for puerto, tipo, direccion, inodo in vistos]
+
+
+def _orden(*partes: str) -> Optional[str]:
+    """Lo que escribe una orden del sistema; None si no existe o no funciona."""
+    import subprocess
+
+    try:
+        hecho = subprocess.run(list(partes), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               stdin=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return hecho.stdout.decode("utf-8", "replace")
+
+
+def _escuchan_con_lsof() -> Optional[List[Any]]:
+    """macOS y otros: «lsof» dice qué programa tiene abierto cada puerto."""
+    vistos = []
+    for tipo, partes in (("tcp", ("lsof", "-nP", "-iTCP", "-sTCP:LISTEN")), ("udp", ("lsof", "-nP", "-iUDP"))):
+        salida = _orden(*partes)
+        if salida is None:
+            return None
+        for linea in salida.splitlines()[1:]:
+            columnas = linea.split()
+            if len(columnas) < 9 or "->" in linea:
+                continue
+            nombre = columnas[8]
+            direccion, _, puerto = nombre.rpartition(":")
+            if puerto.isdigit():
+                vistos.append((int(puerto), tipo, direccion.strip("[]"), columnas[0].replace("\\x20", " ")))
+    return vistos
+
+
+def _escuchan_con_netstat() -> Optional[List[Any]]:
+    """Windows: «netstat -ano» da los puertos y «tasklist», el nombre de cada programa."""
+    salida = _orden("netstat", "-ano")
+    if salida is None:
+        return None
+    nombres: Dict[str, str] = {}
+    lista = _orden("tasklist", "/FO", "CSV", "/NH") or ""
+    for linea in lista.splitlines():
+        columnas = [c.strip('"') for c in linea.split('","')]
+        if len(columnas) >= 2:
+            nombres[columnas[1]] = columnas[0].strip('"')
+    vistos = []
+    for linea in salida.splitlines():
+        columnas = linea.split()
+        if len(columnas) < 4 or columnas[0].upper() not in ("TCP", "UDP"):
+            continue
+        tipo = columnas[0].lower()
+        local, remota = columnas[1], columnas[2]
+        if tipo == "tcp" and not (remota.endswith(":0") and len(columnas) >= 5):
+            continue  # en TCP, escuchar es no estar conectado con nadie («0.0.0.0:0»)
+        direccion, _, puerto = local.rpartition(":")
+        if puerto.isdigit():
+            vistos.append((int(puerto), tipo, direccion.strip("[]"), nombres.get(columnas[-1], "")))
+    return vistos
+
+
+def _saludar_a_la_red(propia: str) -> None:
+    """Manda un mensaje vacío a cada dirección de la red (de .1 a .254) para que el sistema apunte quién contesta."""
+    import socket
+    import time
+
+    base = propia.rsplit(".", 1)[0]
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as conexion:
+            conexion.setblocking(False)
+            for numero in range(1, 255):
+                destino = "%s.%d" % (base, numero)
+                if destino != propia:
+                    try:
+                        conexion.sendto(b"", (destino, 9))  # el 9 es el puerto «descartar»
+                    except OSError:
+                        pass
+    except OSError:
+        return
+    time.sleep(1.5)
+
+
+def _tabla_de_vecinos() -> List[Any]:
+    """(dirección, MAC) de los aparatos de la red que ha visto el sistema."""
+    import os
+
+    vecinos = []
+    if os.path.exists("/proc/net/arp"):
+        try:
+            with open("/proc/net/arp", encoding="ascii", errors="replace") as datos:
+                for linea in datos.read().splitlines()[1:]:
+                    columnas = linea.split()
+                    if len(columnas) >= 4 and columnas[2] != "0x0" and columnas[3] != "00:00:00:00:00:00":
+                        vecinos.append((columnas[0], columnas[3].lower()))
+            return vecinos
+        except OSError:
+            pass
+    salida = _orden("arp", "-a") or ""
+    patron = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3})\)?\s+(?:at\s+)?([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})")
+    for encontrado in patron.finditer(salida):
+        mac = encontrado.group(2).replace("-", ":").lower()
+        if mac not in ("ff:ff:ff:ff:ff:ff",) and not encontrado.group(1).endswith(".255"):
+            vecinos.append((encontrado.group(1), mac))
+    return vecinos
+
+
+def _nombres_de(direcciones: Iterable[str], espera: float = 2.0) -> Dict[str, str]:
+    """El nombre de cada aparato (si lo dice pronto)."""
+    import socket
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    direcciones = list(direcciones)
+    if not direcciones:
+        return {}
+
+    def nombre(ip: str) -> str:
+        try:
+            return socket.gethostbyaddr(ip)[0]
+        except (OSError, UnicodeError):
+            return ""
+
+    grupo = ThreadPoolExecutor(max_workers=min(32, len(direcciones)))
+    tareas = {ip: grupo.submit(nombre, ip) for ip in direcciones}
+    wait(list(tareas.values()), timeout=espera)
+    grupo.shutdown(wait=False)
+    return {ip: tarea.result() for ip, tarea in tareas.items() if tarea.done() and tarea.result()}
+
+
+def _procesos() -> List[Any]:
+    """(número, nombre, memoria en bytes) de cada programa que está funcionando."""
+    import os
+
+    procesos = []
+    if os.path.isdir("/proc/self"):
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            nombre = _programa_de_linux(pid)
+            if not nombre:
+                continue
+            memoria = 0
+            try:
+                with open("/proc/%s/status" % pid, encoding="utf-8", errors="replace") as datos:
+                    for linea in datos:
+                        if linea.startswith("VmRSS:"):
+                            memoria = int(linea.split()[1]) * 1024
+                            break
+            except (OSError, ValueError):
+                pass
+            procesos.append((int(pid), nombre, memoria))
+        return procesos
+    salida = _orden("ps", "-axo", "pid=,rss=,comm=")
+    if salida is not None:
+        for linea in salida.splitlines():
+            columnas = linea.split(None, 2)
+            if len(columnas) == 3 and columnas[0].isdigit() and columnas[1].isdigit():
+                procesos.append((int(columnas[0]), columnas[2].rsplit("/", 1)[-1], int(columnas[1]) * 1024))
+        return procesos
+    for linea in (_orden("tasklist", "/FO", "CSV", "/NH") or "").splitlines():
+        columnas = [c.strip('"') for c in linea.split('","')]
+        if len(columnas) >= 5 and columnas[1].isdigit():
+            memoria = re.sub(r"\D", "", columnas[4])
+            procesos.append((int(columnas[1]), columnas[0], int(memoria or 0) * 1024))
+    return procesos
+
+
+def _memoria_del_sistema() -> Any:
+    """(libre, total) en bytes; libre es None si solo se sabe la total."""
+    import os
+
+    if os.path.exists("/proc/meminfo"):
+        valores = {}
+        with open("/proc/meminfo", encoding="ascii", errors="replace") as datos:
+            for linea in datos:
+                nombre, _, resto = linea.partition(":")
+                if resto.split():
+                    valores[nombre] = int(resto.split()[0]) * 1024
+        return valores.get("MemAvailable", valores.get("MemFree")), valores.get("MemTotal")
+    if sys.platform == "win32":
+        import ctypes
+
+        class _Estado(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+        estado = _Estado()
+        estado.dwLength = ctypes.sizeof(_Estado)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(estado))  # type: ignore[attr-defined]
+        return estado.ullAvailPhys, estado.ullTotalPhys
+    total = (_orden("sysctl", "-n", "hw.memsize") or "").strip()
+    return None, int(total) if total.isdigit() else None
 
 
 def crear_espacio(

@@ -18,6 +18,9 @@ Se escribe en la consola del transpilador («muestra hola»), o en un programa `
   - [Repetir](#repetir)
   - [Repetir hasta conseguirlo: bucle](#repetir-hasta-conseguirlo-bucle)
   - [Si algo falla](#si-algo-falla)
+  - [Crear programas: «créame un programa que…»](#crear-programas-creame-un-programa-que)
+  - [Enseñarle frases nuevas: «cuando diga…»](#ensenarle-frases-nuevas-cuando-diga)
+  - [Dilo con tus palabras](#dilo-con-tus-palabras)
 - [Recetas para automatizar](#recetas-para-automatizar)
   - [Ordenar las fotos](#ordenar-las-fotos)
   - [Un archivo para cada día](#un-archivo-para-cada-dia)
@@ -37,6 +40,7 @@ Se escribe en la consola del transpilador («muestra hola»), o en un programa `
   - [Archivos](#archivos)
   - [Carpetas, sistema y datos](#carpetas-sistema-y-datos)
   - [El ordenador](#el-ordenador)
+  - [La red y el sistema](#la-red-y-el-sistema)
   - [Azar](#azar)
   - [Matemáticas](#matematicas)
   - [Fechas y horas](#fechas-y-horas)
@@ -167,6 +171,44 @@ Si un paso falla, los de después no se hacen: te dice qué paso ha fallado y cu
 | «crea carpeta prueba, entra en noexiste, crea 1.txt» | Falla el paso 2: «prueba» ya está creada, pero «1.txt» no se crea. | Error en el paso 2 de 3: No existe el archivo o carpeta «noexiste».<br>» entra en noexiste<br>(El paso 1 ya está hecho; los de después, no.) |
 | «crea carpeta prueba, mustra hola»<br>«s» | No conoce «mustra»: propone «muestra» y, al contestar «s», hace los dos pasos. | No entiendo «mustra» (en el paso 2).<br>¿Querías decir «crea carpeta prueba, muestra hola»?<br>hola |
 
+<a id="crear-programas-creame-un-programa-que"></a>
+
+### Crear programas: «créame un programa que…»
+
+Pide un programa como se lo pedirías a una persona y lo crea en un archivo de Python, en la carpeta en la que estás o en la que digas. No lo pone en marcha: te dice cómo se usa, y con «pruébalo» lo prueba aquí mismo. Lo que describes con pasos sencillos se convierte en órdenes; si es algo que ya sabe hacer entero (una calculadora, un temporizador, un escáner de puertos, una lista de tareas, una agenda, un juego...), lo hace con lo que le pidas además. El programa funciona solo, con Python, sin el transpilador. Nunca enseña el código.
+
+| Escribes | Qué pasa | Sale en pantalla |
+|---|---|---|
+| «créame un programa que cuente del 1 al 3» | Crea «contar.py», que cuenta del 1 al 3. | He creado contar.py, un programa que cuente del 1 al 3.<br>Para usarlo: ejecuta contar.py   (o en la terminal: python3 contar.py)<br>Ejecútalo y verás el resultado. |
+| «crea un programa que pida el nombre y salude»<br>«pruébalo» | Lo crea y, con «pruébalo», lo pone en marcha (aquí se contesta «Ana»). | He creado saludo.py, un programa que pida el nombre y salude.<br>Para usarlo: ejecuta saludo.py   (o en la terminal: python3 saludo.py)<br>Ejecútalo y contesta a lo que te pregunte.<br>Nombre: Ana<br>¡Hola, Ana! |
+| «hazme un programa que calcule el área de un círculo»<br>«pruébalo» | Sabe fórmulas: áreas, perímetros, volúmenes, el IMC, el IVA, descuentos, propinas, grados y millas. Pide lo que falta y da el resultado redondeado. | He creado area.py, un programa que calcule el área de un círculo.<br>Para usarlo: ejecuta area.py   (o en la terminal: python3 area.py)<br>Ejecútalo y contesta a lo que te pregunte.<br>Radio: 5<br>El área del círculo es 78,54 |
+| «hazme un temporizador de 10 minutos» | Lo que pides además («de 10 minutos», «del 1 al 50», «en el puerto 8080») va dentro del programa. | He creado temporizador.py, un temporizador: cuenta atrás y avisa con un pitido al acabar.<br>(de 10 minutos)<br>Para usarlo: ejecuta temporizador.py   (o en la terminal: python3 temporizador.py)<br>Ejecútalo y espera; también se le puede dar otro tiempo: python3 temporizador.py 90 |
+| «crea en la carpeta juegos un juego de adivinar el número del 1 al 50» | Si la carpeta no está, la crea. | He creado la carpeta juegos.<br>He creado juegos/adivina_el_numero.py, un juego en el que el ordenador piensa un número y tú lo adivinas.<br>(del 1 al 50, con 7 intentos)<br>Para usarlo: ejecuta juegos/adivina_el_numero.py   (o en la terminal: python3 juegos/adivina_el_numero.py)<br>Escribe un número en cada intento; te dice si es más grande o más pequeño. |
+| «hazme un juego»<br>«el ahorcado» | Si falta saber algo, lo pregunta. | ¿Qué juego quieres? Sé hacer estos: adivina el número, dados, piedra, papel o tijera, el ahorcado, tres en raya, preguntas de cultura general, la serpiente.<br>He creado ahorcado.py, el juego del ahorcado.<br>Para usarlo: ejecuta ahorcado.py   (o en la terminal: python3 ahorcado.py)<br>Escribe una letra (o la palabra entera) en cada turno. |
+| «x vale 5»<br>«muestra x por 2»<br>«guarda esto como programa doble.py» | Lo que llevas hecho en la consola, en un programa de Python. | 10<br>He creado doble.py: lo que llevamos (2 órdenes), en Python. Funciona solo, sin el transpilador.<br>Para usarlo: ejecuta doble.py   (o en la terminal: python3 doble.py) |
+
+<a id="ensenarle-frases-nuevas-cuando-diga"></a>
+
+### Enseñarle frases nuevas: «cuando diga…»
+
+Le puedes enseñar tus propias frases: «cuando diga X, haz Y». Y si no entiende algo, se lo dices de otra manera y sale bien, «apréndelo» hace que la próxima vez entienda lo primero. Se acuerda también otro día; «¿qué recuerdas?» enseña lo aprendido y «olvida lo de X» lo borra.
+
+| Escribes | Qué pasa | Sale en pantalla |
+|---|---|---|
+| «cuando diga buenos días, haz muestra hola»<br>«buenos días» | Desde ahora, «buenos días» enseña «hola». | Aprendido: cuando digas «buenos días», haré «muestra hola».<br>hola |
+| «haz magia»<br>«muestra 42»<br>«apréndelo»<br>«haz magia» | No entiende «haz magia»; «muestra 42» sí, y con «apréndelo» «haz magia» pasa a querer decir eso. | Entiendo «haz», pero a la frase le falta algo.<br>Por ejemplo: haz una pausa   ·   haz una pausa de 3 segundos<br>Escribe «ayuda haz» para ver todas las maneras de decirlo.<br>42<br>Aprendido: cuando digas «haz magia», haré «muestra 42».<br>42 |
+
+<a id="dilo-con-tus-palabras"></a>
+
+### Dilo con tus palabras
+
+No hace falta decirlo como una orden: «quiero que…», «¿me creas…?», «necesito…», «quiero ver…» también valen. Si dicho de otra manera se entiende entero, lo hace.
+
+| Escribes | Qué pasa | Sale en pantalla |
+|---|---|---|
+| «quiero que crees la carpeta fotos» | Crea la carpeta «fotos». | (nada) |
+| «¿me creas la carpeta música?» | Crea la carpeta «música». | (nada) |
+
 <a id="recetas-para-automatizar"></a>
 
 ## Recetas para automatizar
@@ -296,7 +338,7 @@ acertaste
 
 ## Todo lo que sé hacer
 
-Son 878 cosas, por temas. Para leer las tablas:
+Son 891 cosas, por temas. Para leer las tablas:
 
 - **‹x›** es el sitio de lo tuyo: un número, un texto, una variable, un archivo...
 - **[palabra]** se puede poner o quitar: «muestra [el] total».
@@ -1002,6 +1044,26 @@ En la consola, «ayuda ordenar» enseña las frases que tienen que ver con una p
 | Guarda aquí un archivo que está en una dirección de internet<br><em>Si no se dice con qué nombre guardarlo, se usa el que tiene en la dirección.</em> | (descarga / descargar / baja / bajar / bajate / descargate) [el archivo / la pagina / la imagen / la foto] [de] ‹u› (como / en / a) [el] [archivo…] ‹d› . ‹d_ext›<br>(descarga / descargar / baja / bajar / bajate / descargate) [el archivo / la pagina / la imagen / la foto] [de] ‹u›<br>(descarga / descargar / baja / bajar / bajate / descargate) ‹u› (como / en) [el] [archivo…] ‹d› . ‹d_ext›<br>(descarga / descargar / bajate / descargate) ‹u› | «descarga https://ejemplo.com/foto.png»<br>«descarga https://ejemplo.com/datos.csv como datos.csv» |
 | El texto que hay en una dirección de internet | (contenido / el contenido / texto / el texto) de [la] (pagina / web / dirección) [web / de internet] ‹u›<br>(lo que hay en / lo que pone en) [la] (pagina / web / dirección) [web / de internet] ‹u›<br>(pagina / la pagina / web / la web) [web / de internet] ‹u› | «texto vale el contenido de la página https://ejemplo.com» |
 | Añade a Python una librería hecha por otras personas, para poder usarla con «importa»<br><em>Hace falta internet. Después se usa como cualquier otra: «importa requests».</em> | (instala / instalar / instalame / instalate) [la / el / una / un] [librería / biblioteca / módulo / paquete] [de python] ‹m› | «instala requests»<br>«instala la librería numpy» |
+
+<a id="la-red-y-el-sistema"></a>
+
+### La red y el sistema
+
+| Qué hace | Cómo se dice | Ejemplos |
+|---|---|---|
+| Los puertos de este ordenador en los que escucha algún programa: el número, si es TCP o UDP, quién puede entrar (toda la red o solo este ordenador), qué programa es y para qué se suele usar<br><em>Como lista son los números de los puertos: se pueden recorrer, contar o preguntar si está uno.</em> | (los puertos / mis puertos) (abiertos / cercanos / en uso / activos / locales / que escuchan / que están escuchando / que están abiertos / que hay abiertos / que tengo abiertos / que están en uso) [de este ordenador / de mi ordenador / del ordenador / de este equipo / de mi equipo / del equipo / de mi pc / del pc / de este pc / de aquí / aquí / en este ordenador / en mi ordenador / en mi equipo / en mi pc]<br>mis puertos<br>los puertos [de este ordenador / de mi ordenador / del ordenador / de este equipo / de mi equipo / del equipo / de mi pc / del pc / de este pc / de aquí / aquí / en este ordenador / en mi ordenador / en mi equipo / en mi pc] | «muestra los puertos abiertos»<br>«muestra mis puertos cercanos»<br>«abiertos vale los puertos abiertos» |
+| Enseña los puertos abiertos de este ordenador, con el programa que usa cada uno | (que / cuales) puertos (tengo / hay / están / tiene el ordenador / tiene mi ordenador / tiene este ordenador / uso) [abiertos / en uso] [de este ordenador / de mi ordenador / del ordenador / de este equipo / de mi equipo / del equipo / de mi pc / del pc / de este pc / de aquí / aquí / en este ordenador / en mi ordenador / en mi equipo / en mi pc]<br>(escanea / escanear / escaneame / analiza / analizar / revisa / revisar / comprueba / comprobar / mira / mirar / busca / buscar) [los / mis] puertos [abiertos] [de este ordenador / de mi ordenador / del ordenador / de este equipo / de mi equipo / del equipo / de mi pc / del pc / de este pc / de aquí / aquí / en este ordenador / en mi ordenador / en mi equipo / en mi pc] | «qué puertos tengo abiertos»<br>«escanea mis puertos» |
+| Los puertos abiertos de otro aparato de la red (un router, un servidor...): se prueba a conectar con los más usados, o con los que se digan<br><em>Mira solo un aparato cada vez, y como mucho 5000 puertos.</em> | (los puertos / puertos) [abiertos / que están abiertos / que tiene abiertos / en uso] (de / del / en) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e›<br>(los puertos / puertos) [abiertos] (del / de / desde el / desde) ‹a› (al / a / hasta el / hasta) ‹b› (de / del / en) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e›<br>(los puertos / puertos) [abiertos] (de / del / en) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e› (del / de / desde el / desde) [puerto] ‹a› (al / a / hasta el / hasta) [puerto] ‹b›<br>(los puertos / puertos) [abiertos] (del / de / desde el / desde) ‹a› (al / a / hasta el / hasta) ‹b› | «muestra los puertos abiertos de 192.168.1.1»<br>«muestra los puertos del 8000 al 8100»<br>«muestra los puertos de 192.168.1.1 del 20 al 80» |
+| Enseña los puertos abiertos de otro aparato de la red | (muestra… / ver / mira / mirar / enséñame / muéstrame / a ver) (los puertos / puertos) [abiertos / que están abiertos / que tiene abiertos / en uso] (de / del / en) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e›<br>(escanea / escanear / escaneame / analiza / analizar / revisa / revisar / comprueba / comprobar / mira / mirar / busca / buscar) [los] puertos [abiertos] (de / del / en) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e›<br>(escanea / escanear / escaneame / analiza / analizar / revisa / revisar / comprueba / comprobar / mira / mirar / busca / buscar) [los] puertos [abiertos] (de / del / en) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e› (del / de / desde el / desde) [puerto] ‹a› (al / a / hasta el / hasta) [puerto] ‹b›<br>(escanea / escanear / escaneame) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e›<br>(que / cuales) puertos (tiene / hay) [abiertos] (en) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e›<br>(que / cuales) puertos tiene abiertos [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e› | «escanea los puertos de 192.168.1.1»<br>«escanea el router 192.168.1.1» |
+| Si hay algo escuchando en ese puerto (de este ordenador o del aparato que se diga) | (esta / sigue) abierto el puerto ‹n› [(de / del / en) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e›]<br>el puerto ‹n› (esta / sigue) abierto [(de / del / en) [la maquina / el equipo / el ordenador / el servidor / el aparato / el router / la dirección / la ip / el host / maquina / equipo / ordenador / servidor / aparato / router / host] ‹e›] | «¿está abierto el puerto 8080?»<br>«si el puerto 22 está abierto muestra hay acceso» |
+| La dirección de este ordenador dentro de su red (la que ven los demás aparatos de casa o de la oficina)<br><em>Se mira en el propio ordenador: no se pregunta a ningún servicio de internet.</em> | (mi / la) (ip / dirección ip) [local / privada / de red / en la red / de mi ordenador / del ordenador / de este ordenador]<br>mi dirección [ip / local / de red / en la red] | «muéstrame mi ip»<br>«ip vale mi ip» |
+| Dice cómo se llama este ordenador en la red | como se llama (mi / este / el) (ordenador / equipo / pc / maquina) | «cómo se llama mi ordenador» |
+| Los aparatos conectados a la misma red que este ordenador: su dirección, su nombre y su MAC<br><em>En una red de casa o de oficina se saluda antes a cada dirección para que contesten los que están encendidos. A redes de fuera no se le pregunta a nadie.</em> | (los / mis) (dispositivos / aparatos / equipos / ordenadores) (de / en / conectados a / conectados en) (mi / la / esta) (red / wifi) [local / de casa / wifi]<br>(los / mis) (dispositivos / aparatos / equipos) (cercanos / conectados / de la red / de mi red) | «muestra los dispositivos de mi red»<br>«muestra los aparatos conectados a la wifi» |
+| Enseña los aparatos conectados a la misma red que este ordenador | (quien / que aparatos / que dispositivos / que equipos) (esta / están / hay) (conectado / conectados) (a / en) (mi / la) (red / wifi)<br>(quien / que aparatos / que dispositivos / que equipos) (hay) (en) (mi / la) (red / wifi)<br>(escanea / escanear / analiza / analizar) (mi / la) (red / wifi) [local / de casa] | «quién está conectado a mi wifi» |
+| Los programas que están funcionando en el ordenador, primero los que más memoria gastan | (los / mis) (programas / procesos / aplicaciones) (abiertos / abiertas / en marcha / activos / activas / en ejecución / que están funcionando / que se están ejecutando / que están abiertos / que están abiertas) | «muestra los programas abiertos» |
+| Enseña los programas que están funcionando, con lo que gasta cada uno | (que / cuales) (programas / procesos / aplicaciones) (hay / tengo / están / se están) (abiertos / abiertas / en marcha / funcionando / ejecutando) | «qué programas hay abiertos» |
+| La memoria que queda libre y la que tiene el ordenador en total | la memoria [ram] (libre / que queda / disponible / del ordenador / de mi ordenador / de este ordenador)<br>la (ram / memoria ram) | «muestra la memoria libre» |
+| Dice cuánta memoria queda libre | (cuanta / que) memoria [ram] (queda / tengo / hay / me queda / tiene el ordenador) [libre] | «cuánta memoria queda» |
 
 <a id="azar"></a>
 

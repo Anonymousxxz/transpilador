@@ -490,6 +490,119 @@ REGLAS: Tuple[Regla, ...] = (
             ),
         ),
     ),
+    Regla(
+        "Crear programas: «créame un programa que…»",
+        "Pide un programa como se lo pedirías a una persona y lo crea en un archivo de Python, en la carpeta"
+        " en la que estás o en la que digas. No lo pone en marcha: te dice cómo se usa, y con «pruébalo» lo"
+        " prueba aquí mismo. Lo que describes con pasos sencillos se convierte en órdenes; si es algo que ya"
+        " sabe hacer entero (una calculadora, un temporizador, un escáner de puertos, una lista de tareas, una"
+        " agenda, un juego...), lo hace con lo que le pidas además. El programa funciona solo, con Python, sin"
+        " el transpilador. Nunca enseña el código.",
+        (
+            Ejemplo(
+                "créame un programa que cuente del 1 al 3",
+                "Crea «contar.py», que cuenta del 1 al 3.",
+                "He creado contar.py, un programa que cuente del 1 al 3.\n"
+                "Para usarlo: ejecuta contar.py   (o en la terminal: python3 contar.py)\n"
+                "Ejecútalo y verás el resultado.",
+                ("contar.py",),
+            ),
+            Ejemplo(
+                "crea un programa que pida el nombre y salude\npruébalo",
+                "Lo crea y, con «pruébalo», lo pone en marcha (aquí se contesta «Ana»).",
+                "He creado saludo.py, un programa que pida el nombre y salude.\n"
+                "Para usarlo: ejecuta saludo.py   (o en la terminal: python3 saludo.py)\n"
+                "Ejecútalo y contesta a lo que te pregunte.\n"
+                "Nombre: Ana\n"
+                "¡Hola, Ana!",
+                ("saludo.py",),
+                ("Ana",),
+            ),
+            Ejemplo(
+                "hazme un programa que calcule el área de un círculo\npruébalo",
+                "Sabe fórmulas: áreas, perímetros, volúmenes, el IMC, el IVA, descuentos, propinas, grados y millas."
+                " Pide lo que falta y da el resultado redondeado.",
+                "He creado area.py, un programa que calcule el área de un círculo.\n"
+                "Para usarlo: ejecuta area.py   (o en la terminal: python3 area.py)\n"
+                "Ejecútalo y contesta a lo que te pregunte.\n"
+                "Radio: 5\n"
+                "El área del círculo es 78,54",
+                ("area.py",),
+                ("5",),
+            ),
+            Ejemplo(
+                "hazme un temporizador de 10 minutos",
+                "Lo que pides además («de 10 minutos», «del 1 al 50», «en el puerto 8080») va dentro del programa.",
+                "He creado temporizador.py, un temporizador: cuenta atrás y avisa con un pitido al acabar.\n"
+                "(de 10 minutos)\n"
+                "Para usarlo: ejecuta temporizador.py   (o en la terminal: python3 temporizador.py)\n"
+                "Ejecútalo y espera; también se le puede dar otro tiempo: python3 temporizador.py 90",
+                ("temporizador.py",),
+            ),
+            Ejemplo(
+                "crea en la carpeta juegos un juego de adivinar el número del 1 al 50",
+                "Si la carpeta no está, la crea.",
+                "He creado la carpeta juegos.\n"
+                "He creado juegos/adivina_el_numero.py, un juego en el que el ordenador piensa un número y tú lo"
+                " adivinas.\n"
+                "(del 1 al 50, con 7 intentos)\n"
+                "Para usarlo: ejecuta juegos/adivina_el_numero.py   (o en la terminal: python3"
+                " juegos/adivina_el_numero.py)\n"
+                "Escribe un número en cada intento; te dice si es más grande o más pequeño.",
+                ("juegos/", "juegos/adivina_el_numero.py"),
+            ),
+            Ejemplo(
+                "hazme un juego\nel ahorcado",
+                "Si falta saber algo, lo pregunta.",
+                "¿Qué juego quieres? Sé hacer estos: adivina el número, dados, piedra, papel o tijera, el ahorcado,"
+                " tres en raya, preguntas de cultura general, la serpiente.\n"
+                "He creado ahorcado.py, el juego del ahorcado.\n"
+                "Para usarlo: ejecuta ahorcado.py   (o en la terminal: python3 ahorcado.py)\n"
+                "Escribe una letra (o la palabra entera) en cada turno.",
+                ("ahorcado.py",),
+            ),
+            Ejemplo(
+                "x vale 5\nmuestra x por 2\nguarda esto como programa doble.py",
+                "Lo que llevas hecho en la consola, en un programa de Python.",
+                "10\n"
+                "He creado doble.py: lo que llevamos (2 órdenes), en Python. Funciona solo, sin el transpilador.\n"
+                "Para usarlo: ejecuta doble.py   (o en la terminal: python3 doble.py)",
+                ("doble.py",),
+            ),
+        ),
+    ),
+    Regla(
+        "Enseñarle frases nuevas: «cuando diga…»",
+        "Le puedes enseñar tus propias frases: «cuando diga X, haz Y». Y si no entiende algo, se lo dices de"
+        " otra manera y sale bien, «apréndelo» hace que la próxima vez entienda lo primero. Se acuerda también"
+        " otro día; «¿qué recuerdas?» enseña lo aprendido y «olvida lo de X» lo borra.",
+        (
+            Ejemplo(
+                "cuando diga buenos días, haz muestra hola\nbuenos días",
+                "Desde ahora, «buenos días» enseña «hola».",
+                "Aprendido: cuando digas «buenos días», haré «muestra hola».\nhola",
+            ),
+            Ejemplo(
+                "haz magia\nmuestra 42\napréndelo\nhaz magia",
+                "No entiende «haz magia»; «muestra 42» sí, y con «apréndelo» «haz magia» pasa a querer decir eso.",
+                "Entiendo «haz», pero a la frase le falta algo.\n"
+                "Por ejemplo: haz una pausa   ·   haz una pausa de 3 segundos\n"
+                "Escribe «ayuda haz» para ver todas las maneras de decirlo.\n"
+                "42\n"
+                "Aprendido: cuando digas «haz magia», haré «muestra 42».\n"
+                "42",
+            ),
+        ),
+    ),
+    Regla(
+        "Dilo con tus palabras",
+        "No hace falta decirlo como una orden: «quiero que…», «¿me creas…?», «necesito…», «quiero ver…» también"
+        " valen. Si dicho de otra manera se entiende entero, lo hace.",
+        (
+            Ejemplo("quiero que crees la carpeta fotos", "Crea la carpeta «fotos».", quedan=("fotos/",)),
+            Ejemplo("¿me creas la carpeta música?", "Crea la carpeta «música».", quedan=("música/",)),
+        ),
+    ),
 )
 
 

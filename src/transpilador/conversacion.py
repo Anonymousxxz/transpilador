@@ -15,7 +15,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .normalizar import normalizar
 
@@ -137,6 +137,8 @@ class Memoria:
         self.ruta = ruta
         self.nombre = ""
         self.hechos: List[str] = []
+        #: Lo que se ha aprendido a entender: la frase (como se dijo) → la orden que quiere decir.
+        self.aprendido: Dict[str, str] = {}
         self._cargar()
 
     def _cargar(self) -> None:
@@ -154,6 +156,11 @@ class Memoria:
         hechos = datos.get("hechos", [])
         if isinstance(hechos, list):
             self.hechos = [h for h in hechos if isinstance(h, str) and h.strip()]
+        aprendido = datos.get("aprendido", {})
+        if isinstance(aprendido, dict):
+            for dicho, orden in aprendido.items():
+                if isinstance(dicho, str) and isinstance(orden, str) and llano(dicho) and orden.strip():
+                    self.aprender(dicho, orden)
 
     def guardar(self) -> bool:
         """Escribe la memoria en su archivo. False si no se ha podido (se sigue recordando mientras tanto)."""
@@ -162,7 +169,10 @@ class Memoria:
         temporal = self.ruta + ".tmp"
         try:
             with open(temporal, "w", encoding="utf-8") as archivo:
-                json.dump({"nombre": self.nombre, "hechos": self.hechos}, archivo, ensure_ascii=False, indent=2)
+                datos: Dict[str, Any] = {"nombre": self.nombre, "hechos": self.hechos}
+                if self.aprendido:
+                    datos["aprendido"] = self.aprendido
+                json.dump(datos, archivo, ensure_ascii=False, indent=2)
                 archivo.write("\n")
             os.replace(temporal, self.ruta)
         except OSError:
@@ -205,9 +215,33 @@ class Memoria:
         self.hechos = [h for h in self.hechos if h not in fuera]
         return fuera
 
+    def aprender(self, dicho: str, orden: str) -> str:
+        """Apunta que ``dicho`` quiere decir ``orden`` (si ya quería decir otra cosa, se cambia). Devuelve la frase apuntada."""
+        dicho = " ".join(dicho.split()).strip(" ¿?¡!.,;:\"'«»“”")
+        self.olvidar_frase(dicho)
+        self.aprendido[dicho] = orden.strip()
+        return dicho
+
+    def aprendida(self, texto: str) -> Optional[str]:
+        """La orden que quiere decir ``texto``, si se aprendió (da igual con tildes o sin ellas, o con signos)."""
+        buscado = llano(texto)
+        for dicho, orden in self.aprendido.items():
+            if llano(dicho) == buscado:
+                return orden
+        return None
+
+    def olvidar_frase(self, texto: str) -> Optional[Tuple[str, str]]:
+        """Deja de entender ``texto`` como lo que se aprendió. Devuelve ``(frase, orden)``, o None si no se había aprendido."""
+        buscado = llano(texto)
+        for dicho in list(self.aprendido):
+            if llano(dicho) == buscado:
+                return dicho, self.aprendido.pop(dicho)
+        return None
+
     def vaciar(self) -> None:
         self.nombre = ""
         self.hechos = []
+        self.aprendido = {}
 
 
 _RE_VERBO = re.compile(
@@ -402,10 +436,10 @@ _CHARLA: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
         r"cuentame algo de ti|cuentame algo sobre ti|dime quien eres|dime que eres)",
         (
             "Soy el Transpilador: un programa que entiende órdenes y preguntas en español, las convierte en un "
-            "programa y lo ejecuta en tu ordenador.\n"
-            "No soy una persona ni una inteligencia artificial de las que aprenden solas: todo lo que sé son reglas "
-            "escritas en mi propio código. Por eso funciono sin internet, sin depender de nadie, y con la misma frase "
-            "hago siempre lo mismo.",
+            "programa y lo ejecuta en tu ordenador. También creo programas de Python: «créame un programa que...».\n"
+            "No soy una persona. Soy una inteligencia artificial propia, hecha solo con código: todo lo que sé son "
+            "reglas escritas en mi propio código y lo que tú me enseñas. No uso modelos ni servicios de nadie; por "
+            "eso funciono sin internet, sin depender de nadie, y con la misma frase hago siempre lo mismo.",
         ),
     ),
     (
@@ -422,10 +456,13 @@ _CHARLA: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
         r"eres inteligente|eres listo|eres lista|eres muy listo|piensas|puedes pensar|sabes pensar|aprendes|puedes aprender|"
         r"aprendes solo|eres consciente|tienes conciencia|tienes cerebro",
         (
-            "No soy una inteligencia artificial de verdad: no pienso ni aprendo por mi cuenta. Soy un programa con "
-            "muchísimas reglas de español escritas a mano.\n"
-            "Lo bueno de eso: no necesito internet ni ningún servicio, nadie puede apagarme desde fuera, y lo que "
-            "entiendo hoy lo entenderé igual mañana. Lo que sí puedo es recordar lo que tú me enseñes («recuerda que...»).",
+            "Soy una inteligencia artificial propia, hecha solo con código: muchísimas reglas de español escritas a "
+            "mano. No soy un modelo de lenguaje como los de internet: no me invento las cosas ni pienso por mi cuenta.\n"
+            "Entiendo lo que me pides aunque lo digas de varias maneras, creo programas de Python («créame un "
+            "programa que...») y aprendo lo que me enseñas («cuando diga buenos días, haz muestra la hora», o "
+            "«apréndelo» después de decírmelo de otra manera).\n"
+            "Lo bueno de ser así: no necesito internet ni ningún servicio, nadie puede apagarme desde fuera, y lo que "
+            "entiendo hoy lo entenderé igual mañana.",
         ),
     ),
     (
@@ -807,7 +844,7 @@ class Conversacion:
         if _RE_QUE_RECUERDAS.fullmatch(n):
             return self._lo_que_recuerdo()
         if _RE_OLVIDA_TODO.fullmatch(n):
-            if not memoria.nombre and not memoria.hechos:
+            if not memoria.nombre and not memoria.hechos and not memoria.aprendido:
                 return Respuesta(["No tengo nada apuntado que olvidar."])
             if self._confirmar is not None and not self._confirmar("que olvide tu nombre y todo lo que me has enseñado"):
                 return Respuesta(["De acuerdo, no olvido nada."])
@@ -825,6 +862,10 @@ class Conversacion:
             que = crudo[m.start("que") : m.end("que")]
             if "_".join(llano(que).split()) in {normalizar(nombre) for nombre in nombres_propios}:
                 return None  # «olvídate de total»: es una variable suya, la borra el programa
+            olvidada = memoria.olvidar_frase(re.sub(r"^(?:lo de|que cuando diga|cuando diga|la frase)\s+", "", llano(que)))
+            if olvidada is not None:
+                memoria.guardar()
+                return Respuesta(["Olvidado: «%s» ya no quiere decir «%s»." % olvidada])
             fuera = memoria.olvidar(que)
             if not fuera:
                 return Respuesta(["No tengo apuntado nada sobre eso."], codigo=1)
@@ -853,7 +894,7 @@ class Conversacion:
 
     def _lo_que_recuerdo(self) -> Respuesta:
         memoria = self.memoria
-        if not memoria.nombre and not memoria.hechos:
+        if not memoria.nombre and not memoria.hechos and not memoria.aprendido:
             return Respuesta(
                 ["Todavía no me has enseñado nada."],
                 "Dime tu nombre («me llamo...») o algo para recordar («recuerda que...») y no se me olvidará.",
@@ -864,6 +905,9 @@ class Conversacion:
         if memoria.hechos:
             lineas.append("Me has pedido que recuerde:" if len(memoria.hechos) > 1 else "Me has pedido que recuerde esto:")
             lineas.extend("  · " + _frase(_en_segunda_persona(h)) for h in memoria.hechos)
+        if memoria.aprendido:
+            lineas.append("He aprendido a entender:")
+            lineas.extend("  · «%s» quiere decir «%s»" % (dicho, orden) for dicho, orden in memoria.aprendido.items())
         return Respuesta(lineas)
 
     # ------------------------------------------------------------------

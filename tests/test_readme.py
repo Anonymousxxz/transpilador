@@ -183,3 +183,39 @@ def test_la_charla_da_lo_que_dice(tmp_path, monkeypatch):
     assert (tmp_path / "cuentas.es").read_text(encoding="utf-8").splitlines()[3:] == [
         "x vale 17", "¿x es primo?", "el doble de x", "guarda 34 en total", "muestra total", "lista vale [3, 1, 2]", "ordena lista",
     ]
+
+
+def _sesion(marca: str):
+    """Los turnos de una sesión del README: ``[(frase, [líneas que salen])]``."""
+    bloque = _readme().split("<!-- %s" % marca)[1].split("<!-- /%s -->" % marca)[0]
+    turnos = []
+    for linea in bloque.split("```text\n")[1].split("```")[0].splitlines():
+        if linea.startswith("(es) ~> "):
+            turnos.append((linea[len("(es) ~> "):], []))
+        else:
+            turnos[-1][1].append(linea)
+    return turnos
+
+
+def test_la_sesion_de_la_ia_da_lo_que_dice(tmp_path, monkeypatch):
+    """Crear programas, entender frases libres y aprender: la sesión del README, dicha tal cual."""
+    monkeypatch.chdir(tmp_path)
+    turnos = _sesion("ia")
+    assert len(turnos) >= 10
+    consola, salida = consola_de_prueba()
+    consola.conversa = True
+    for frase, esperado in turnos:
+        antes = len(salida.getvalue())
+        consola.procesar(frase)
+        assert salida.getvalue()[antes:].splitlines() == esperado, frase
+    assert sorted(os.listdir(tmp_path)) == ["ahorcado.py", "carpetas.py", "contar.py", "fotos", "trabajo"]
+
+
+@pytest.mark.parametrize("frase, archivo", [tuple(fila) for fila in _filas("crear")])
+def test_cada_forma_de_pedir_un_programa_crea_su_archivo(frase, archivo, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    consola, salida = consola_de_prueba()
+    assert consola.procesar(frase) == 0, salida.getvalue()
+    assert salida.getvalue().startswith("He creado ")
+    assert (tmp_path / archivo).is_file()
+    compile((tmp_path / archivo).read_text(encoding="utf-8"), archivo, "exec")

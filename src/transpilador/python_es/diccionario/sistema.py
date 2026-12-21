@@ -131,7 +131,7 @@ def _listar_orden(v: Valores, p: Any) -> Optional[Resultado]:
         carpeta = v["r"]
     else:
         carpeta = p.nodo("os.getcwd()", "str", importa=("os",))
-    return Resultado("print(*sorted(%s), sep='\\n')" % _listado(carpeta))
+    return Resultado("print(_es.nombres(%s))" % _listado(carpeta))  # vacía: «(ninguno)»
 
 
 def con_comillas(formas: List[str]) -> List[str]:
@@ -592,8 +592,8 @@ ENTRADAS: List[Entrada] = [
         importa=("os",),
         descripcion="Enseña lo que hay en una carpeta, un nombre en cada línea",
         ejemplos=[
-            ("lista los archivos de la carpeta fotos", "print(*sorted(os.listdir('fotos')), sep='\\n')"),
-            ("lista los archivos", "print(*sorted(os.listdir()), sep='\\n')"),
+            ("lista los archivos de la carpeta fotos", "print(_es.nombres(os.listdir('fotos')))"),
+            ("lista los archivos", "print(_es.nombres(os.listdir()))"),
         ],
     ),
     Entrada(

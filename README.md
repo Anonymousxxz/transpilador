@@ -51,8 +51,10 @@ concentras en lo importante, que es pensar cómo resolver el problema.
 - Da igual escribir con mayúsculas o sin ellas, con tildes o sin ellas.
 - Funciona en **Linux, macOS, WSL (Windows) y Termux (Android)**. Solo necesita
   Python 3.8 o más nuevo. Sin dependencias.
-- Todo es código propio: funciona sin internet y no depende de ninguna
-  inteligencia artificial ni de ningún servicio que alguien pueda quitar.
+- Le pides un programa y lo crea: «créame un programa que pida dos números y
+  muestre la suma» deja `suma.py` en la carpeta, listo para usar.
+- Todo es código propio, también su inteligencia artificial: funciona sin
+  internet y no usa modelos ni servicios de nadie que alguien pueda quitar.
 
 ## Instalación
 
@@ -136,6 +138,7 @@ También sirve para el día a día con el ordenador:
 | `muestra el contenido de notas.txt` | ves lo que pone |
 | `copia notas.txt a copia.txt` | hace una copia del archivo |
 | `vuelve atrás` | sales a la carpeta de arriba |
+| `muestra los puertos abiertos` | ves qué puertos de tu ordenador están abiertos y qué programa usa cada uno |
 | `ejecuta juego.es` | pone en marcha un programa guardado |
 <!-- /frases -->
 
@@ -253,6 +256,7 @@ Para volver a hacerlo todo, cuando quieras: ejecuta cuentas.es
 | «¿por qué?» | explica el último fallo y qué se puede hacer |
 | «me llamo Ana», «recuerda que el wifi es abc123» | se lo apunta, y se acuerda otro día |
 | «¿qué recuerdas?», «olvida lo del wifi» | enseña o borra lo que tiene apuntado |
+| «cuando diga buenos días, haz muestra la hora», «apréndelo» | aprende frases tuyas (más abajo, en [Una inteligencia artificial propia](#una-inteligencia-artificial-propia)) |
 | «¿qué llevamos?» | enseña las órdenes que han salido bien: el programa que llevas escrito |
 | «guarda esto como programa agenda» | lo guarda en `agenda.es`, para volver a ejecutarlo cuando quieras |
 | «empieza de cero» | borra lo guardado en la conversación (antes pregunta) |
@@ -260,15 +264,123 @@ Para volver a hacerlo todo, cuando quieras: ejecuta cuentas.es
 Lo que le pides recordar se guarda en un archivo tuyo, en tu ordenador
 (`.transpilador_memoria.json`, en tu carpeta personal). Nadie más lo ve.
 
-**No es una inteligencia artificial**, y no finge serlo: no aprende sola ni
-sabe cosas del mundo. Es un programa con muchísimas reglas de español escritas
-a mano. Lo que no sabe, lo dice («Eso no lo sé: no tengo enciclopedia ni
-internet...»), y te propone que se lo enseñes.
+### Una inteligencia artificial propia
+
+El transpilador es una inteligencia artificial hecha solo con código propio,
+desde cero: no usa modelos de nadie ni servicios de internet. Entiende lo que
+le pides con reglas de español escritas a mano y con lo que tú le enseñas.
+
+- **Entiende lo que quieres aunque no lo digas como una orden.** «quiero ver
+  mis puertos cercanos», «¿me creas la carpeta fotos?», «pon la fecha de hoy»:
+  prueba a decirlo de otras maneras y, si así lo entiende entero, lo hace.
+- **Crea programas de Python.** «créame un programa que pida dos números y
+  muestre la suma» crea `suma.py` en la carpeta. No lo pone en marcha: te dice
+  cómo se usa, y con «pruébalo» lo prueba ahí mismo. Lo que describes con pasos
+  sencillos se convierte en el programa, y sabe hacer enteros una calculadora,
+  un temporizador, un cronómetro, un reloj, un conversor de unidades, un
+  generador de contraseñas, un escáner de puertos, un servidor web, un monitor
+  del sistema, una lista de tareas, una agenda, un diario, un control de
+  gastos, un organizador de archivos, copias de seguridad, un buscador de
+  texto, un renombrador de archivos y juegos (el ahorcado, tres en raya,
+  adivina el número, piedra, papel o tijera, la serpiente...). Lo que pides
+  además («de 10 minutos», «del 1 al 50», «en el puerto 8080», «en la carpeta
+  proyectos») va dentro. Los programas funcionan solos, con Python, sin el
+  transpilador.
+- **Aprende de ti.** «cuando diga buenos días, haz muestra la hora» le enseña
+  una frase. Y si no te entiende, se lo dices de otra manera y sale bien,
+  «apréndelo» hace que la próxima vez entienda lo primero. Se acuerda también
+  otro día.
+
+<!-- ia: esta sesión se comprueba en tests/test_readme.py -->
+```text
+(es) ~> créame un programa que cuente del 1 al 3
+He creado contar.py, un programa que cuente del 1 al 3.
+Para usarlo: ejecuta contar.py   (o en la terminal: python3 contar.py)
+Ejecútalo y verás el resultado.
+(Di «pruébalo» y lo pongo en marcha ahora.)
+(es) ~> pruébalo
+1
+2
+3
+(es) ~> hazme un juego
+¿Qué juego quieres? Sé hacer estos: adivina el número, dados, piedra, papel o tijera, el ahorcado, tres en raya, preguntas de cultura general, la serpiente.
+(es) ~> el ahorcado
+He creado ahorcado.py, el juego del ahorcado.
+Para usarlo: ejecuta ahorcado.py   (o en la terminal: python3 ahorcado.py)
+Escribe una letra (o la palabra entera) en cada turno.
+(Di «pruébalo» y lo pongo en marcha ahora.)
+(es) ~> crea un programa que vuele
+No sé hacer todavía esta parte: «vuele».
+Dímelo con pasos sencillos, por ejemplo: que pida dos números y muestre la suma   ·   que pida el nombre y salude   ·   que cuente del 1 al 10
+(es) ~> ¿me creas la carpeta fotos?
+(Entiendo: crea la carpeta fotos)
+Hecho.
+(es) ~> cuando diga a trabajar, haz crea la carpeta trabajo
+Aprendido: cuando digas «a trabajar», haré «crea la carpeta trabajo».
+(es) ~> a trabajar
+(Entiendo: crea la carpeta trabajo)
+Hecho.
+(es) ~> chequea los archivos
+No entiendo esta frase.
+  Prueba a empezar con una orden: muestra, guarda, si, repite, para cada, función...
+Escribe «ayuda» para ver lo que sé hacer, o pregúntame: cómo ordeno una lista
+(Si me lo dices de otra manera y sale bien, di «apréndelo» y la próxima vez lo entenderé.)
+(es) ~> muestra los archivos
+ahorcado.py
+contar.py
+fotos
+trabajo
+(es) ~> apréndelo
+Aprendido: cuando digas «chequea los archivos», haré «muestra los archivos».
+(es) ~> chequea los archivos
+(Entiendo: muestra los archivos)
+ahorcado.py
+contar.py
+fotos
+trabajo
+(es) ~> guarda esto como programa carpetas.py
+He creado carpetas.py: lo que llevamos (4 órdenes), en Python. Funciona solo, sin el transpilador.
+Para usarlo: ejecuta carpetas.py   (o en la terminal: python3 carpetas.py)
+(Di «pruébalo» y lo pongo en marcha ahora.)
+```
+<!-- /ia -->
+
+Más maneras de pedirlo, cada una crea su archivo:
+
+<!-- crear: estas también se comprueban en tests/test_readme.py -->
+| Escribes | Crea |
+|---|---|
+| `créame un programa que pida el nombre y salude` | `saludo.py` |
+| `hazme un programa que pida dos números y muestre la suma` | `suma.py` |
+| `crea un programa que pida un número y diga si es primo` | `primo.py` |
+| `créame un programa que me diga la hora` | `hora.py` |
+| `hazme un programa para calcular el área de un círculo` | `area.py` |
+| `crea un programa que pase de grados celsius a fahrenheit` | `fahrenheit.py` |
+| `créame una calculadora` | `calculadora.py` |
+| `hazme un temporizador de 5 minutos` | `temporizador.py` |
+| `crea un juego de adivinar el número del 1 al 50` | `adivina_el_numero.py` |
+| `créame un escáner de puertos para 192.168.1.1` | `escaner_de_puertos.py` |
+| `crea una lista de tareas` | `tareas.py` |
+| `crea el programa hola.py en la carpeta proyectos que diga hola` | `proyectos/hola.py` |
+<!-- /crear -->
+
+También se puede escribir el programa en español, línea a línea, y que lo
+deje en Python: «crea el programa doble.py:» y debajo sus órdenes («pide n
+como número», «muestra n por 2»), con una línea vacía para acabar. Y lo que
+llevas hecho en la consola, igual: «guarda esto como programa cuentas.py».
+
+**Lo que no es:** no es un modelo de lenguaje como los que hay en internet.
+No se inventa las cosas, no sabe del mundo más que lo que tiene escrito y no
+aprende sola: aprende lo que tú le enseñas. Lo que no sabe hacer, lo dice
+(«No sé hacer todavía esta parte...», «Eso no lo sé: no tengo enciclopedia ni
+internet...») y te propone cómo decirlo con pasos sencillos. A cambio, con la
+misma frase hace siempre lo mismo, funciona sin internet y nadie te lo puede
+quitar.
 
 ### Sin internet y sin depender de nadie
 
 Todo lo que hace el transpilador está escrito en su propio código. No llama a
-ninguna inteligencia artificial, ni a servicios de internet, ni necesita
+ninguna inteligencia artificial de fuera, ni a servicios de internet, ni necesita
 cuentas, claves ni permisos de nadie: solo usa Python y lo que Python trae de
 serie. Por eso nadie lo puede apagar desde fuera, y lo que entiende hoy lo
 entenderá igual mañana, con internet o sin él.
@@ -491,6 +603,8 @@ enseña código.
 | «otra vez», «deshaz», «¿por qué?» | repite lo último, lo deshace o te explica el último fallo |
 | «¿qué llevamos?» | las órdenes que han salido bien, que son tu programa hasta ahora |
 | «guarda esto como programa agenda» | guarda ese programa para volver a ejecutarlo |
+| «guarda esto como programa agenda.py» | lo pasa a un programa de Python que funciona solo |
+| «créame un programa que...» | crea un programa de Python en la carpeta |
 | «empieza de cero» | borra lo guardado (antes pregunta) |
 | «tutorial» | aprende a programar paso a paso |
 | «historial» | lo que has escrito antes (también con las flechas ↑ ↓) |
